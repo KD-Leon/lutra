@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
 import { History, RotateCcw, X, GitBranch, Plus, Trash2, GitMerge, Check, Loader2 } from "lucide-react";
 import { useAdapter } from "@/context/adapter-context";
+import { flushNote } from "@/lib/note-flush";
 import type { NoteVersion, NoteBranch, NoteTree } from "@/lib/adapter";
 import { languageLocales, useLanguage, useT, type TranslationKey, type TranslationParams } from "@/i18n";
 import { motion } from "motion/react";
@@ -186,6 +187,7 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
         if (restoringId) return;
         setRestoringId(version.id);
         try {
+            await flushNote(noteId);
             saveGuardRef.current = true;
             await adapter.restoreVersion(noteId, version.id);
             await onContentReset();
@@ -200,6 +202,7 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
     const handleCreateBranch = async () => {
         if (!newBranchName.trim()) return;
         try {
+            await flushNote(noteId);
             await adapter.createBranch(noteId, newBranchName.trim());
             setNewBranchName("");
             setShowNewBranch(false);
@@ -212,6 +215,7 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
     const handleCheckout = async (branch: NoteBranch) => {
         if (branch.is_current) return;
         try {
+            await flushNote(noteId);
             saveGuardRef.current = true;
             await adapter.checkoutBranch(noteId, branch.id);
             await onContentReset();
@@ -230,6 +234,7 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
 
     const handleMerge = async (branch: NoteBranch) => {
         try {
+            await flushNote(noteId);
             saveGuardRef.current = true;
             await adapter.mergeBranch(noteId, branch.id);
             await onContentReset();

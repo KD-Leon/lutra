@@ -81,6 +81,10 @@ function isValidShareToken(value: unknown): value is string {
     return typeof value === "string" && SHARE_TOKEN_PATTERN.test(value);
 }
 
+function canPreviewShare(share: { permission: string; sharedWithId: string | null; sharedWithEmail: string | null }) {
+    return !share.sharedWithId && !share.sharedWithEmail && (share.permission === "view" || share.permission === "edit");
+}
+
 function escapeJsonForHtml(value: string): string {
     return JSON.stringify(value).replace(/</g, "\\u003c");
 }
@@ -347,12 +351,12 @@ export async function buildApp(services: Services) {
             cachePublicRender(cacheKey, entry);
         }
         if (req.headers["if-none-match"] === entry.etag) {
-            return reply.code(304).header("ETag", entry.etag).header("Cache-Control", "public, max-age=60").send();
+            return reply.code(304).header("ETag", entry.etag).header("Cache-Control", "public, no-cache").send();
         }
         return reply
             .type(contentType)
             .header("ETag", entry.etag)
-            .header("Cache-Control", "public, max-age=60")
+            .header("Cache-Control", "public, no-cache")
             .send(entry.body);
     }
 
@@ -373,12 +377,15 @@ export async function buildApp(services: Services) {
     async function resolveNoteAccess(userId: string, userEmail: string | undefined, noteId: string, shareToken?: string) {
         const ownStore = services.store(userId);
         const check = await ownStore.fetch(new Request(`https://local/notes/${noteId}`, { method: "HEAD" }));
-        if (check.status === 200) {
+        if (!shareToken && check.status === 200) {
             return { store: ownStore, ownerId: userId, permission: "owner" as "owner" | "edit" | "view" };
         }
         if (shareToken && isValidShareToken(shareToken)) {
             const share = services.auth.shareByToken(shareToken);
             if (share && share.noteId === noteId) {
+                if (share.ownerId === userId && check.ok) return { store: ownStore, ownerId: userId, permission: "owner" as const };
+                if (share.sharedWithId ? share.sharedWithId !== userId :
+                    share.sharedWithEmail && share.sharedWithEmail.toLowerCase() !== userEmail?.toLowerCase()) return null;
                 if (share.permission === "collab") {
                     // A collaborator-only link grants no new access: it only lets
                     // someone who already has a share open the note in another
@@ -395,6 +402,7 @@ export async function buildApp(services: Services) {
                 return { store: services.store(share.ownerId), ownerId: share.ownerId, permission: share.permission };
             }
         }
+        if (shareToken) return null;
         const resolved = services.auth.resolveShareForUser(noteId, userId, userEmail);
         if (resolved) {
             return { store: services.store(resolved.ownerId), ownerId: resolved.ownerId, permission: resolved.permission as "owner" | "edit" | "view" };
@@ -531,11 +539,10 @@ export async function buildApp(services: Services) {
         const page = await resolvePublicPage(username);
         if (!page) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
         if (!isValidId(noteId)) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
-        const noteRes = await page.store.fetch(new Request(`https://local/notes/${noteId}`));
+        const noteRes = await page.store.fetch(new Request(`https://local/public-notes/${noteId}`));
         if (!noteRes.ok) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
         const note = await noteRes.json() as any;
-        if (!note.published || note.deleted_at) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
-        reply.type("text/html; charset=utf-8").send(
+        reply.header("Cache-Control", "public, no-cache").type("text/html; charset=utf-8").send(
             renderPublicNote(page.profile, note, publicBaseUrl(username), language, authBaseUrl())
         );
     });
@@ -856,6 +863,25 @@ export async function buildApp(services: Services) {
         return reply.send(services.auth.sharesForNote(noteId, session.user.id));
     });
 
+    app.patch("/api/shares/:id", async (req, reply) => {
+        const session = await services.auth.getSession(toWebRequest(req));
+        if (!session) return reply.code(401).send();
+        const { id } = req.params as { id: string };
+        const { permission } = (req.body ?? {}) as { permission?: string };
+        if (!isValidId(id) || (permission !== "view" && permission !== "edit" && permission !== "collab")) return reply.code(400).send();
+        const ownerId = session.user.id;
+        const link = services.auth.changeLinkPermission(id, ownerId, permission);
+        if (!link) return reply.code(404).send();
+        for (const ws of services.hub.byNote(ownerId, link.noteId)) {
+            const meta = services.hub.meta(ws);
+            if (!meta || meta.userId === ownerId) continue;
+            if (meta.shareToken && meta.shareToken !== link.token && services.auth.shareByToken(meta.shareToken)?.permission !== "collab") continue;
+            meta.permission = "revoked";
+            ws.close(4000, "permission-changed");
+        }
+        return reply.send({ ok: true });
+    });
+
     app.delete("/api/shares/:id", async (req, reply) => {
         const session = await services.auth.getSession(toWebRequest(req));
         if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
@@ -915,7 +941,7 @@ export async function buildApp(services: Services) {
         const language = detectLanguage(req.headers["accept-language"] as string);
         if (!isValidShareToken(token)) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
         const share = services.auth.shareByToken(token);
-        if (!share || share.permission === "collab") return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
+        if (!share || !canPreviewShare(share)) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
 
         const noteRes = await services.store(share.ownerId).fetch(new Request(`https://local/notes/${share.noteId}`));
         if (!noteRes.ok) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.notFound"));
@@ -939,7 +965,7 @@ export async function buildApp(services: Services) {
             }
             png = await pending;
         }
-        return reply.type("image/png").header("Cache-Control", "public, max-age=3600").send(png);
+        return reply.type("image/png").header("Cache-Control", "public, no-cache").send(png);
     });
 
     app.get("/api/shared/:token", async (req, reply) => {
@@ -960,16 +986,16 @@ export async function buildApp(services: Services) {
             return reply.send({ noteId: share.noteId, token });
         }
 
-        const noteRes = await services.store(share.ownerId).fetch(new Request(`https://local/notes/${share.noteId}`));
+        const preview = canPreviewShare(share);
+        const noteRes = preview ? await services.store(share.ownerId).fetch(new Request(`https://local/notes/${share.noteId}`)) : null;
         let title = translate(language, "public.sharedNote");
-        if (share.permission !== "collab" && noteRes.ok) {
+        if (noteRes?.ok) {
             const note = await noteRes.json() as any;
             title = publicDisplayTitle(publicNoteTitle(note), language);
         }
 
         const ogImageUrl = `${authBaseUrl()}/api/shared/${token}/og-image.png`;
         const redirectUrl = `${publicOrigin()}/note/${share.noteId}?share=${token}`;
-        const isCollab = share.permission === "collab";
         const safeOgImageUrl = escapeAttr(ogImageUrl);
 
         reply.type("text/html; charset=utf-8").send(`<!DOCTYPE html>
@@ -977,7 +1003,7 @@ export async function buildApp(services: Services) {
 <meta charset="utf-8">
 <meta property="og:title" content="${escapeAttr(title)}">
 <meta property="og:description" content="${escapeAttr(translate(language, "public.sharedViaApp"))}">
-${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
+${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta name="twitter:card" content="summary_large_image">
@@ -1122,8 +1148,8 @@ ${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
 
     const mediaNotFound = (reply: FastifyReply) =>
         reply.code(404).type("text/plain; charset=utf-8").send("Not found");
-    const PRIVATE_MEDIA_CACHE = "private, max-age=3600";
-    const PUBLIC_MEDIA_CACHE = "public, max-age=31536000, immutable";
+    const PRIVATE_MEDIA_CACHE = "private, no-cache";
+    const PUBLIC_MEDIA_CACHE = "public, no-cache";
 
     app.get("/api/media", (req, reply) => forward(req, reply, storeOf(req), "/media"));
 
@@ -1134,12 +1160,18 @@ ${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
         let mime = "application/octet-stream";
         let width: number | undefined;
         let height: number | undefined;
+        let noteId: string | undefined;
+        let shareToken: string | undefined;
         try {
             for await (const part of req.parts()) {
                 if (part.type === "file") {
                     fileBuf = await part.toBuffer();
                     filename = part.filename;
                     mime = (part.mimetype || "application/octet-stream").split(";")[0]!.trim().toLowerCase();
+                } else if (part.fieldname === "noteId") {
+                    noteId = String(part.value);
+                } else if (part.fieldname === "share") {
+                    shareToken = String(part.value);
                 } else if (part.fieldname === "width") {
                     width = parseInt(String(part.value), 10) || undefined;
                 } else if (part.fieldname === "height") {
@@ -1159,8 +1191,19 @@ ${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
         }
         const uploaded = fileBuf;
 
-        return withUploadLock(user.id, async () => {
-            const store = services.store(user.id);
+        if ((noteId !== undefined && !isValidId(noteId)) || (shareToken !== undefined && (!noteId || !isValidShareToken(shareToken)))) {
+            return reply.code(400).send();
+        }
+        const access = noteId ? await resolveNoteAccess(user.id, user.email, noteId, shareToken) : null;
+        if (shareToken && !access) return reply.code(404).send();
+        if (access?.permission === "view") return reply.code(403).send();
+        const ownerId = access?.ownerId ?? user.id;
+        return withUploadLock(ownerId, async () => {
+            const store = services.store(ownerId);
+            if (ownerId !== user.id && noteId) {
+                const current = await resolveNoteAccess(user.id, user.email, noteId, shareToken);
+                if (current?.permission !== "edit" || current.ownerId !== ownerId || !store.getNoteMeta(noteId)) return reply.code(403).send();
+            }
             const listRes = await store.fetch(new Request("https://local/media"));
             const items = await listRes.json() as { size?: number }[];
             const used = items.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
@@ -1169,7 +1212,7 @@ ${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
             }
 
             const id = crypto.randomUUID();
-            const r2Key = `${user.id}/${id}.${ext}`;
+            const r2Key = `${ownerId}/${id}.${ext}`;
             const type = mime.startsWith("video/") ? "video" : mime === "application/pdf" ? "pdf" : "image";
             await services.storage.put(r2Key, uploaded, { httpMetadata: { contentType: mime } });
             try {
@@ -1224,7 +1267,9 @@ ${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
         if (shareToken && isValidShareToken(shareToken)) {
             const share = services.auth.shareByToken(shareToken);
             if (share) {
-                const ownerStore = services.store(share.ownerId);
+                const access = await resolveNoteAccess(user.id, user.email, share.noteId, shareToken);
+                if (!access) return mediaNotFound(reply);
+                const ownerStore = access.store;
                 const item = await findMediaItem(ownerStore, id);
                 if (item && ownerStore.noteReferencesMedia(share.noteId, id)) {
                     return sendMediaFile(req, reply, item, PRIVATE_MEDIA_CACHE);
@@ -1305,7 +1350,7 @@ ${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
         if (indexHtml === null) return reply.code(404).type("text/plain; charset=utf-8").send("Frontend build not found");
         let html = indexHtml.replace(/<html lang="[^"]*"/, () => `<html lang="${languageLocales[language]}"`);
 
-        if (share && share.permission !== "collab") {
+        if (share && canPreviewShare(share)) {
             const noteRes = await services.store(share.ownerId).fetch(new Request(`https://local/notes/${share.noteId}`));
             let title = translate(language, "public.sharedNote");
             if (noteRes.ok) {
@@ -1386,7 +1431,7 @@ ${isCollab ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
 
             let access = await resolveNoteAccess(userId, userEmail, noteId, shareToken);
             if (!access) {
-                if (shareToken) {
+                if (shareToken || url.searchParams.get("shared") === "1") {
                     // The link was revoked while this viewer was offline. Complete
                     // the upgrade and close 4403 so the client stops retrying and
                     // shows the revoked state instead of a bare 403.

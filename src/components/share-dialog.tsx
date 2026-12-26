@@ -137,6 +137,7 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
         if (!email.trim() || inviting) return;
         setInviting(true);
         try {
+            await flushNote(noteId);
             await adapter.createShare(noteId, { email: email.trim(), permission: emailPermission });
             setEmail("");
             await refreshShares();
@@ -162,9 +163,12 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
         if (linkBusy) return;
         setLinkBusy(true);
         try {
-            const current = shares.filter(isLinkShare);
-            await Promise.all(current.map((s) => adapter.deleteShare(s.id)));
-            await adapter.createShare(noteId, { permission: mode });
+            if (linkShares.length) {
+                await Promise.all(linkShares.map(s => adapter.changeLinkPermission(s.id, mode)));
+            } else {
+                await flushNote(noteId);
+                await adapter.createShare(noteId, { permission: mode });
+            }
             await refreshShares();
         } catch (e) {
             console.error("Update link access failed:", e);
@@ -178,6 +182,7 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
         if (linkBusy) return;
         setLinkBusy(true);
         try {
+            await flushNote(noteId);
             let link = shares.find(isLinkShare);
             if (!link) {
                 await adapter.createShare(noteId, { permission: linkMode });
@@ -207,8 +212,9 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
         }
         setPublishing(true);
         try {
-            await flushNote(noteId).catch(() => {});
+            await flushNote(noteId);
             await adapter.publishNote(noteId, true);
+            if (isPublished) toast.success(t("share.publish.updated"));
             patchNote(noteId, { published: 1, published_at: Math.floor(Date.now() / 1000) } as any);
             if (!profileLoaded) {
                 setProfileLoaded(true);
@@ -607,6 +613,14 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
                             )}
                         </div>
 
+                        <button
+                            onClick={handlePublish}
+                            disabled={publishing}
+                            className="mt-3 w-full h-9 rounded-[9px] bg-[var(--color-ink)] text-[var(--color-paper)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-all hover:opacity-90 active:scale-[0.99] disabled:opacity-30"
+                        >
+                            {publishing && <Loader2 size={13} className="animate-spin" />}
+                            {publishing ? t("share.publish.creating") : isPublished ? t("share.publish.update") : t("share.publish.createLink")}
+                        </button>
                         {isPublished ? (
                             <div className="mt-3 space-y-2.5">
                                 {publicUrl ? (
@@ -646,22 +660,8 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
                                     {t("share.publish.unpublish")}
                                 </button>
                             </div>
-                        ) : (
-                            <div className="mt-3 space-y-2">
-                                <button
-                                    onClick={handlePublish}
-                                    disabled={publishing}
-                                    className="w-full h-9 rounded-[9px] bg-[var(--color-ink)] text-[var(--color-paper)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-all hover:opacity-90 active:scale-[0.99] disabled:opacity-30"
-                                >
-                                    {publishing && <Loader2 size={13} className="animate-spin" />}
-                                    {publishing ? t("share.publish.creating") : t("share.publish.createLink")}
-                                </button>
-                                {isAnonymous && (
-                                    <p className="text-[11px] text-[var(--color-ink-muted)]">
-                                        {t("share.publish.needAccount")}
-                                    </p>
-                                )}
-                            </div>
+                        ) : isAnonymous && (
+                            <p className="mt-3 text-[11px] text-[var(--color-ink-muted)]">{t("share.publish.needAccount")}</p>
                         )}
                     </section>
                 </div>

@@ -7,6 +7,7 @@ import { NoteHistory } from "@/components/note-history";
 import { useNotes } from "@/context/notes-context";
 import { useFolders } from "@/context/folders-context";
 import { useAdapter } from "@/context/adapter-context";
+import type { Note } from "@/lib/adapter";
 import { useAuth } from "@/context/auth-context";
 import { useHotkeys } from "@/lib/hotkeys";
 import { StorageBadge, OfflineBanner } from "@/components/sync-status";
@@ -126,18 +127,20 @@ function NoteMenu({
 }
 
 export function NotePage() {
-    const t = useT();
     const { id } = useParams<{ id: string }>();
     const [searchParams] = useSearchParams();
+    const shareToken = searchParams.get("share") || undefined;
+    const shared = !!shareToken || searchParams.get("shared") === "1";
+    return <NoteWorkspace key={`${id}:${shared}:${shareToken ?? ""}`} id={id} shared={shared} shareToken={shareToken} folderId={searchParams.get("folder") ?? undefined} />;
+}
+
+function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shared: boolean; shareToken?: string; folderId?: string }) {
+    const t = useT();
     const navigate = useNavigate();
     const { notes, setNoteFavorite } = useNotes();
     const { folders, selectFolder } = useFolders();
     const adapter = useAdapter();
     const { user, loading: authLoading, failed: authFailed, retry: retryAuth } = useAuth();
-    const shareToken = searchParams.get("share") || undefined;
-
-    // Only pass folder_id on first save (new note) — undefined means "don't change"
-    const folderId = searchParams.get("folder") ?? undefined;
 
     const [showShare, setShowShare] = useState(false);
     const [showComments, setShowComments] = useState(false);
@@ -145,8 +148,8 @@ export function NotePage() {
     const [showHistory, setShowHistory] = useState(false);
     const [showMenu, setShowMenu] = useState(false);
     const [editorKey, setEditorKey] = useState(0);
-    const [noteState, setNoteState] = useState<"checking" | "ready" | "not-found">("checking");
-    const [noteMeta, setNoteMeta] = useState<any>(null);
+    const [noteState, setNoteState] = useState<"checking" | "ready" | "not-found" | "failed">("checking");
+    const [noteMeta, setNoteMeta] = useState<Partial<Note> | null>(null);
     const [accessRevoked, setAccessRevoked] = useState(false);
 
     // Save guard: blocks editor saves during checkout/restore/merge
@@ -167,13 +170,28 @@ export function NotePage() {
     // Called AFTER the API call completes (guard already set by NoteHistory).
     // Cleans up stale state and remounts the editor.
     const handleContentReset = useCallback(async () => {
+        if (!id) return;
         setShowHistory(false);
+        if (shared || (noteMeta?.permission && noteMeta.permission !== "owner")) {
+            const meta = await adapter.getNoteMeta(id, shareToken).catch(() => {
+                setNoteState("failed");
+                return undefined;
+            });
+            if (meta === undefined) return;
+            if (!meta) {
+                setAccessRevoked(true);
+                return;
+            }
+            setNoteMeta(meta);
+            setEditorKey(k => k + 1);
+            return;
+        }
         await new Promise<void>((resolve) => {
             const req = indexedDB.deleteDatabase(`kern-${id}`);
             req.onsuccess = req.onerror = req.onblocked = () => resolve();
         });
         setEditorKey((k) => k + 1);
-    }, [id]);
+    }, [id, adapter, shared, shareToken, noteMeta?.permission]);
 
     const handleAccessRevoked = useCallback(() => {
         setAccessRevoked(true);
@@ -184,22 +202,21 @@ export function NotePage() {
 
     // Check note access + lock state — wait for auth first
     useEffect(() => {
-        setAccessRevoked(false);
-    }, [id, shareToken]);
-
-    useEffect(() => {
         if (!id || authLoading || !user) return;
+        let cancelled = false;
         adapter.getNoteMeta(id, shareToken).then((meta) => {
+            if (cancelled) return;
             if (!meta) {
-                setNoteState(shareToken ? "not-found" : "ready");
+                setNoteState(shared ? "not-found" : "ready");
                 return;
             }
             setNoteMeta(meta);
             setNoteState("ready");
         }).catch(() => {
-            setNoteState(!shareToken ? "ready" : "not-found");
+            if (!cancelled) setNoteState(shared ? "failed" : "ready");
         });
-    }, [id, adapter, shareToken, authLoading, user]);
+        return () => { cancelled = true; };
+    }, [id, adapter, shared, shareToken, authLoading, user]);
 
     const handleBack = useCallback(() => {
         if (effectiveFolderId) selectFolder(effectiveFolderId);
@@ -247,17 +264,16 @@ export function NotePage() {
         );
     }
 
-    if (noteState === "checking") {
-        // Auth never resolved a user — don't spin forever, tell the user.
-        if (authFailed) {
+    if (noteState === "checking" || noteState === "failed") {
+        if (authFailed || noteState === "failed") {
             return (
                 <div className="min-h-full flex flex-col items-center justify-center gap-4 p-8 text-center">
-                    <p className="font-serif text-xl text-[var(--color-ink)]">{t("editor.note.loadFailed")}</p>
-                    <p className="text-sm text-[var(--color-ink-muted)] max-w-sm">
+                    <p role="alert" className="font-serif text-xl text-[var(--color-ink)]">{t("editor.note.loadFailed")}</p>
+                    {authFailed && <p className="text-sm text-[var(--color-ink-muted)] max-w-sm">
                         {t("editor.note.loadFailedDescription")}
-                    </p>
+                    </p>}
                     <button
-                        onClick={retryAuth}
+                        onClick={authFailed ? retryAuth : () => navigate(0)}
                         className="px-4 py-2 rounded-lg bg-[var(--color-ink)] text-[var(--color-paper)] text-sm font-medium"
                     >
                         {t("common.retry")}

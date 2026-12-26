@@ -348,6 +348,7 @@ export class DesktopAdapter implements KernAdapter {
     // Sharing — not available on desktop
     async createShare(): Promise<{ id: string; shareToken: string }> { throw new Error(t("errors.desktop.sharingRequiresCloud")); }
     async listShares(): Promise<Share[]> { return []; }
+    async changeLinkPermission(): Promise<void> { throw new Error(t("errors.desktop.sharingRequiresCloud")); }
     async deleteShare(): Promise<void> {}
     async getSharedWithMe(): Promise<SharedNote[]> { return []; }
 

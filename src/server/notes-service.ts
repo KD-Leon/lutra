@@ -10,6 +10,7 @@ import { DEFAULT_NOTE_TITLE, deriveTitleAndPreview, deriveNoteFields, isEmptyDoc
 import { openSqlite, type SqliteHandle, type SqliteSql } from "./sqlite";
 import type { ObjectStorage } from "./storage";
 import { SocketHub } from "./realtime";
+import { seedDocument, threadSnapshot } from "./note-document";
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
@@ -63,6 +64,7 @@ export class UserNotesService {
     private readonly handle: SqliteHandle;
     private readonly sql: SqliteSql;
     private readonly docs = new Map<string, Y.Doc>();
+    private readonly pendingBodyDeletions = new WeakSet<Y.Doc>();
     private readonly saveTimers = new Map<string, ReturnType<typeof setTimeout>>();
     private readonly noteLocks = new Map<string, Promise<void>>();
     private readonly resettingNotes = new Set<string>();
@@ -153,6 +155,7 @@ export class UserNotesService {
             // 'r2' = full snapshot in R2, `data` holds the object key
             migrate("ALTER TABLE note_versions ADD COLUMN storage TEXT NOT NULL DEFAULT 'sqlite'");
             migrate("ALTER TABLE note_versions ADD COLUMN content_hash TEXT");
+            migrate("ALTER TABLE note_versions ADD COLUMN threads BLOB");
 
             // Branches — like git refs, just named pointers to version heads
             this.sql.exec(`
@@ -169,6 +172,13 @@ export class UserNotesService {
             migrate("ALTER TABLE notes ADD COLUMN current_branch_id TEXT");
             migrate("ALTER TABLE notes ADD COLUMN deleted_at INTEGER");
             migrate("ALTER TABLE notes ADD COLUMN yjs_initialized_at INTEGER");
+            migrate("ALTER TABLE notes ADD COLUMN published_content TEXT");
+            migrate("ALTER TABLE notes ADD COLUMN published_title TEXT");
+            migrate("ALTER TABLE notes ADD COLUMN published_folder TEXT");
+            migrate("ALTER TABLE notes ADD COLUMN publication_id TEXT");
+            this.sql.exec(`UPDATE notes SET published_content = content, published_title = title,
+                published_folder = (SELECT name FROM folders WHERE id = notes.folder_id), publication_id = hex(randomblob(16))
+                WHERE published = 1 AND deleted_at IS NULL AND publication_id IS NULL`);
 
             this.sql.exec(`
                 CREATE TABLE IF NOT EXISTS edit_sessions (
@@ -273,11 +283,22 @@ export class UserNotesService {
         if (doc) return doc;
 
         doc = new Y.Doc();
-        const rows = this.sql.exec("SELECT yjs_state FROM notes WHERE id = ?", noteId).toArray();
+        const rows = this.sql.exec("SELECT yjs_state, content FROM notes WHERE id = ?", noteId).toArray();
         if (rows[0]?.yjs_state) {
             Y.applyUpdate(doc, new Uint8Array(rows[0].yjs_state as ArrayBuffer));
         }
+        const content = rows[0]?.content;
+        if (content && (!doc.getXmlFragment("default").length ||
+            (!isEmptyDoc(content) && isEmptyDoc(this.documentContent(doc))))) {
+            if (seedDocument(doc, content)) {
+                this.sql.exec("UPDATE notes SET yjs_state = ?, yjs_initialized_at = unixepoch() WHERE id = ?",
+                    Y.encodeStateAsUpdate(doc), noteId);
+            }
+        }
 
+        doc.getXmlFragment("default").observeDeep((_, transaction) => {
+            if (transaction.deleteSet.clients.size) this.pendingBodyDeletions.add(transaction.doc);
+        });
         doc.on("update", (update: Uint8Array, origin: any) => {
             // Broadcast to all connected clients except the sender.
             // origin is the WebSocket that caused this update (null for DB loads).
@@ -300,19 +321,9 @@ export class UserNotesService {
         return doc;
     }
 
-    // Persist a live Yjs doc to the notes row: yjs_state always; content +
-    // title when serialization yields a non-empty doc. Never replaces
-    // non-empty column content with an empty doc — if serialization ever
-    // regresses (or the doc is transiently blank), losing the row content is
-    // the worst outcome. Shared by the debounced save and the last-close flush
-    // so the content column can never lag behind yjs_state.
     private persistDocNow(noteId: string, doc: Y.Doc) {
         const state = Y.encodeStateAsUpdate(doc);
-        let content = this.extractContentJson(noteId);
-        if (content && isEmptyDoc(content)) {
-            const existing = this.sql.exec("SELECT content FROM notes WHERE id = ?", noteId).toArray()[0] as any;
-            if (existing?.content && !isEmptyDoc(existing.content)) content = null;
-        }
+        const content = this.documentContent(doc);
         if (content && !isEmptyDoc(content)) {
             // Real content: UPSERT so a brand-new note persists even when the HTTP
             // autosave never created the row (or failed, e.g. a transient 503).
@@ -332,20 +343,24 @@ export class UserNotesService {
                    preview = excluded.preview,
                    search_text = excluded.search_text,
                    yjs_initialized_at = COALESCE(notes.yjs_initialized_at, unixepoch()),
-                   updated_at = unixepoch()`,
+                   updated_at = unixepoch() WHERE notes.deleted_at IS NULL`,
                 noteId, title, fields.preview, fields.searchText, content, state
             );
-            const row = this.sql.exec("SELECT published, deleted_at FROM notes WHERE id = ?", noteId).toArray()[0] as { published?: number; deleted_at?: number | null } | undefined;
-            if (row?.published && !row.deleted_at) this.syncPublishedMediaFlags();
-        } else {
-            // Empty doc (or guarding existing content from an empty regression):
-            // only refresh yjs_state on a row that already exists. Never create an
-            // empty "Untitled" row — that's the "don't persist blank notes" rule.
+        } else if (content && this.pendingBodyDeletions.has(doc)) {
+            // An empty starter document cannot clear stored text. Only a deletion
+            // in the synchronized body can clear an existing draft and its index.
             this.sql.exec(
-                "UPDATE notes SET yjs_state = ?, yjs_initialized_at = COALESCE(yjs_initialized_at, unixepoch()), updated_at = unixepoch() WHERE id = ?",
+                `UPDATE notes SET title = ?, preview = '', search_text = '', content = ?, yjs_state = ?,
+                 updated_at = unixepoch() WHERE id = ? AND deleted_at IS NULL AND yjs_initialized_at IS NOT NULL`,
+                DEFAULT_NOTE_TITLE, content, state, noteId
+            );
+        } else {
+            this.sql.exec(
+                "UPDATE notes SET yjs_state = ?, yjs_initialized_at = COALESCE(yjs_initialized_at, unixepoch()), updated_at = unixepoch() WHERE id = ? AND deleted_at IS NULL",
                 state, noteId
             );
         }
+        this.pendingBodyDeletions.delete(doc);
     }
 
     private scheduleDocPersist(noteId: string, doc: Y.Doc, delayMs: number, attempt = 0) {
@@ -405,10 +420,24 @@ export class UserNotesService {
 
     // --- Version creation (branch-aware) ---
 
-    private async createVersion(noteId: string, title: string, content: string, createdBy = "system", kind = "manual", summary: string | null = null): Promise<string | null> {
+    private currentThreads(noteId: string) {
+        const live = this.docs.get(noteId);
+        if (live) return threadSnapshot(live);
+        const state = this.sql.exec("SELECT yjs_state FROM notes WHERE id = ?", noteId).toArray()[0]?.yjs_state;
+        if (!state) return null;
+        const doc = new Y.Doc();
+        Y.applyUpdate(doc, state);
+        return threadSnapshot(doc);
+    }
+
+    private versionThreads(noteId: string, versionId: string): Uint8Array | null {
+        return this.sql.exec("SELECT threads FROM note_versions WHERE note_id = ? AND id = ?", noteId, versionId).toArray()[0]?.threads ?? null;
+    }
+
+    private async createVersion(noteId: string, title: string, content: string, createdBy = "system", kind = "manual", summary: string | null = null, threads = this.currentThreads(noteId)): Promise<string | null> {
         const branch = this.getCurrentBranch(noteId);
         const parentId = branch.head_version_id;
-        const hash = this.contentHash(content);
+        const hash = this.contentHash(content, threads);
 
         const head = parentId ? this.sql.exec(
             "SELECT id, kind, storage, data, content_hash, created_at FROM note_versions WHERE id = ?", parentId
@@ -417,15 +446,9 @@ export class UserNotesService {
         // Identical to head → nothing to record
         if (head?.content_hash && head.content_hash === hash) return null;
 
-        // Defense-in-depth: never record an accidental wipe as a version. A
-        // transient empty doc (load race, reconnect, stale beacon) snapshotted
-        // over real content is what corrupts history into "deleted everything"
-        // diffs. If the new content is blank but the previous version had text,
-        // skip — the client-side guard should already prevent this, but old
-        // clients and the unmount beacon can still slip an empty doc through.
-        // Fail closed: if we can't read the previous version (R2 blip), don't
-        // record the empty doc either.
-        if (head && isEmptyDoc(content)) {
+        // Never amend a nonempty session snapshot with a blank autosave.
+        // Explicit branch operations must still capture the exact draft.
+        if (kind === "session" && head && isEmptyDoc(content)) {
             let prevContent: string;
             try {
                 prevContent = await this.reconstructVersion(head.id, noteId, { strict: true });
@@ -451,8 +474,8 @@ export class UserNotesService {
         ) {
             await this.bucket.put(head.data, content, { httpMetadata: { contentType: "application/json" } });
             this.sql.exec(
-                "UPDATE note_versions SET title = ?, summary = ?, content_hash = ?, created_at = unixepoch() WHERE id = ?",
-                title, summary, hash, head.id
+                "UPDATE note_versions SET title = ?, summary = ?, content_hash = ?, threads = ?, created_at = unixepoch() WHERE id = ?",
+                title, summary, hash, threads, head.id
             );
             return head.id;
         }
@@ -463,8 +486,8 @@ export class UserNotesService {
         this.sql.exec("BEGIN IMMEDIATE");
         try {
             this.sql.exec(
-                "INSERT INTO note_versions (id, note_id, parent_id, branch_id, title, is_checkpoint, data, created_by, kind, summary, storage, content_hash) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'r2', ?)",
-                id, noteId, parentId, branch.id, title, key, createdBy, kind, summary, hash
+                "INSERT INTO note_versions (id, note_id, parent_id, branch_id, title, is_checkpoint, data, created_by, kind, summary, storage, content_hash, threads) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'r2', ?, ?)",
+                id, noteId, parentId, branch.id, title, key, createdBy, kind, summary, hash, threads
             );
             this.sql.exec("UPDATE note_branches SET head_version_id = ? WHERE id = ?", id, branch.id);
             this.sql.exec("COMMIT");
@@ -517,8 +540,14 @@ export class UserNotesService {
         }
     }
 
-    private contentHash(content: string): string {
-        return createHash("sha256").update(content).digest("hex");
+    private contentHash(content: string, threads: Uint8Array | null): string {
+        const hash = createHash("sha256").update(content);
+        if (threads) {
+            const snapshot = new Y.Doc();
+            Y.applyUpdate(snapshot, threads);
+            hash.update("\0").update(JSON.stringify(snapshot.getMap("threads").toJSON()));
+        }
+        return hash.digest("hex");
     }
 
     private beginEditSession(noteId: string): { sessionId: string } {
@@ -536,7 +565,7 @@ export class UserNotesService {
         this.sql.exec(
             `INSERT INTO edit_sessions (id, note_id, branch_id, base_content, base_version_id)
              VALUES (?, ?, ?, ?, ?)`,
-            sessionId, noteId, branch.id, this.contentHash((note?.content as string) || ""), branch.head_version_id
+            sessionId, noteId, branch.id, this.contentHash(note?.content || "", this.currentThreads(noteId)), branch.head_version_id
         );
         return { sessionId };
     }
@@ -550,7 +579,7 @@ export class UserNotesService {
 
         const note = this.getNote(noteId);
         const currentContent = (note?.content as string) || "";
-        if (!note || this.contentHash(currentContent) === (session.base_content || "")) {
+        if (!note || this.contentHash(currentContent, this.currentThreads(noteId)) === (session.base_content || "")) {
             this.sql.exec("DELETE FROM edit_sessions WHERE id = ?", sessionId);
             return {};
         }
@@ -631,8 +660,8 @@ export class UserNotesService {
 
     /** Flush live edits and fence off sockets while a destructive mutation runs. */
     private beginNoteMutation(noteId: string) {
-        this.resettingNotes.add(noteId);
         this.flushPendingSave(noteId);
+        this.resettingNotes.add(noteId);
         this.resetNoteSync(noteId);
     }
 
@@ -678,7 +707,7 @@ export class UserNotesService {
 
     /** Keep media publication aligned with the published, non-deleted notes that reference it. */
     private syncPublishedMediaFlags() {
-        const notes = this.sql.exec("SELECT content FROM notes WHERE published = 1 AND deleted_at IS NULL").toArray() as { content?: string }[];
+        const notes = this.sql.exec("SELECT published_content AS content FROM notes WHERE published = 1 AND deleted_at IS NULL").toArray() as { content?: string }[];
         const referenced = new Set<string>();
         for (const note of notes) {
             for (const id of this.extractMediaIds(note.content || "")) referenced.add(id);
@@ -692,7 +721,7 @@ export class UserNotesService {
         }
     }
 
-    private flushPendingSave(noteId: string) {
+    private flushPendingSave(noteId: string, lastConnection = false) {
         const timer = this.saveTimers.get(noteId);
         if (!timer) return;
         clearTimeout(timer);
@@ -707,6 +736,8 @@ export class UserNotesService {
         try {
             this.persistDocNow(noteId, doc);
         } catch (e) {
+            this.scheduleDocPersist(noteId, doc, 500);
+            if (!lastConnection) throw e;
             console.error(`Failed to flush pending save for note ${noteId}:`, e);
         }
     }
@@ -766,15 +797,17 @@ export class UserNotesService {
             return Response.json(note);
         }
         if (request.method === "POST" && path === "/notes") {
-            const body = (await request.json()) as { id?: string; title?: string; content?: string; folder_id?: string | null; sync_mode?: string };
+            const body = (await request.json()) as { id?: string; title?: string; content?: string; folder_id?: string | null; sync_mode?: string; fromEditor?: boolean };
             const id = body.id || crypto.randomUUID();
             return this.withNoteLock(id, async () => {
+                this.flushPendingSave(id);
                 const existing = this.getNote(id);
+                if (existing?.deleted_at) return new Response("Not found", { status: 404 });
                 if (existing) {
                     const hasActiveYjs = this.hub.byNote(this.userId, id).length > 0;
-                    if (hasActiveYjs) {
-                        // The live Yjs doc is the single content writer while
-                        // someone is connected; HTTP saves may only touch metadata.
+                    // An unload beacon can arrive after the last socket persisted newer edits.
+                    if (hasActiveYjs || body.content === undefined || existing.content === body.content ||
+                        (body.fromEditor === true && this.getNoteMeta(id)?.yjs_initialized_at != null)) {
                         this.sql.exec(
                             `UPDATE notes SET folder_id = ?, sync_mode = ?, updated_at = unixepoch() WHERE id = ?`,
                             body.folder_id !== undefined ? body.folder_id : existing.folder_id,
@@ -785,14 +818,13 @@ export class UserNotesService {
                         const content = body.content || "";
                         const fields = deriveNoteFields(content);
                         this.sql.exec(
-                            `UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = NULL, folder_id = ?, sync_mode = ?, updated_at = unixepoch() WHERE id = ?`,
-                            body.title || DEFAULT_NOTE_TITLE, fields.preview, fields.searchText, content,
+                            `UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = ?, folder_id = ?, sync_mode = ?, updated_at = unixepoch() WHERE id = ?`,
+                            body.title || DEFAULT_NOTE_TITLE, fields.preview, fields.searchText, content, this.currentThreads(id),
                             body.folder_id !== undefined ? body.folder_id : existing.folder_id,
                             body.sync_mode !== undefined ? body.sync_mode : existing.sync_mode,
                             id
                         );
                         this.resetNoteSync(id);
-                        this.syncPublishedMediaFlags();
                     }
                 } else {
                     const content = body.content || "";
@@ -815,8 +847,11 @@ export class UserNotesService {
                 // recovers everything the user typed.
                 this.beginNoteMutation(id);
                 try {
-                    this.sql.exec("UPDATE notes SET deleted_at = unixepoch(), published = 0 WHERE id = ?", id);
-                    this.syncPublishedMediaFlags();
+                    this.handle.db.transaction(() => {
+                        this.sql.exec(`UPDATE notes SET deleted_at = unixepoch(), published = 0, published_content = NULL,
+                            published_title = NULL, published_folder = NULL, publication_id = NULL WHERE id = ?`, id);
+                        this.syncPublishedMediaFlags();
+                    })();
                 } finally {
                     this.endNoteMutation(id);
                 }
@@ -875,33 +910,25 @@ export class UserNotesService {
             const id = path.split("/")[2];
             const { published } = (await request.json()) as { published: boolean };
             return this.withNoteLock(id, async () => {
+                if (published) this.flushPendingSave(id);
                 const note = this.getNote(id);
                 if (!note || note.deleted_at) return new Response("Not found", { status: 404 });
-                if (published) {
-                    // Sync Yjs content AND title so the public page never renders a
-                    // stale "Untitled" — the debounced Yjs save may not have fired yet
-                    // when the user hits publish right after typing.
-                    this.flushPendingSave(id);
-                    const content = this.extractContentJson(id) || (note.content as string) || "";
-                    // Refuse to publish a blank page. If neither the live Yjs doc nor
-                    // the content column has text, the note hasn't reached the server
-                    // (dead session, offline, sync failure) — publishing would ship an
-                    // empty public page. Tell the client instead.
-                    if (isEmptyDoc(content)) {
-                        return new Response("Note content hasn't synced to the server yet", { status: 409 });
-                    }
-                    const fields = deriveNoteFields(content);
-                    const title = fields.title || (note.title as string) || DEFAULT_NOTE_TITLE;
-                    this.sql.exec(
-                        "UPDATE notes SET content = ?, title = ?, preview = ?, search_text = ? WHERE id = ?",
-                        content, title, fields.preview, fields.searchText, id
-                    );
+                const live = this.docs.get(id);
+                const content = live ? this.documentContent(live) : note.content;
+                if (published && isEmptyDoc(content)) {
+                    return new Response("Note content hasn't synced to the server yet", { status: 409 });
                 }
-                this.sql.exec(
-                    `UPDATE notes SET published = ?, published_at = CASE WHEN ? THEN unixepoch() ELSE published_at END, updated_at = unixepoch() WHERE id = ?`,
-                    published ? 1 : 0, published ? 1 : 0, id
-                );
-                this.syncPublishedMediaFlags();
+                this.handle.db.transaction(() => {
+                    this.sql.exec(
+                        `UPDATE notes SET published = ?, published_at = CASE WHEN ? THEN unixepoch() ELSE published_at END,
+                            published_title = ?, published_content = ?, publication_id = ?,
+                            published_folder = CASE WHEN ? THEN (SELECT name FROM folders WHERE id = notes.folder_id) END,
+                            updated_at = unixepoch() WHERE id = ?`,
+                        published, published, published ? deriveTitleAndPreview(content).title || note.title : null,
+                        published ? content : null, published ? crypto.randomUUID() : null, published, id
+                    );
+                    this.syncPublishedMediaFlags();
+                })();
                 const updated = this.getNote(id);
                 if (updated) this.broadcastNoteUpdate(updated);
                 return Response.json({ ok: true });
@@ -959,19 +986,20 @@ export class UserNotesService {
             if (!name || !/^[a-zA-Z0-9_-]+$/.test(name)) {
                 return new Response("Invalid branch name", { status: 400 });
             }
-            // Branch from current branch HEAD
-            const current = this.getCurrentBranch(noteId);
-            const id = crypto.randomUUID();
-            try {
-                this.sql.exec(
-                    "INSERT INTO note_branches (id, note_id, name, head_version_id) VALUES (?, ?, ?, ?)",
-                    id, noteId, name, current.head_version_id
-                );
-            } catch (e: any) {
-                if (e.message?.includes("UNIQUE")) return new Response("Branch already exists", { status: 409 });
-                throw e;
-            }
-            return Response.json({ id, name, head_version_id: current.head_version_id });
+            return this.withNoteLock(noteId, async () => {
+                this.flushPendingSave(noteId);
+                const note = this.getNote(noteId);
+                if (!note || note.deleted_at) return new Response("Not found", { status: 404 });
+                if (this.sql.exec("SELECT 1 FROM note_branches WHERE note_id = ? AND name = ?", noteId, name).toArray().length) {
+                    return new Response("Branch already exists", { status: 409 });
+                }
+                await this.createVersion(noteId, note.title, note.content, "auto-backup", "backup", "Branch point");
+                const current = this.getCurrentBranch(noteId);
+                const id = crypto.randomUUID();
+                this.sql.exec("INSERT INTO note_branches (id, note_id, name, head_version_id) VALUES (?, ?, ?, ?)",
+                    id, noteId, name, current.head_version_id);
+                return Response.json({ id, name, head_version_id: current.head_version_id });
+            });
         }
         if (request.method === "POST" && path.match(/^\/notes\/[^/]+\/branches\/checkout$/)) {
             const noteId = path.split("/")[2];
@@ -1001,15 +1029,11 @@ export class UserNotesService {
                         await this.createVersion(noteId, (currentNote.title as string) || DEFAULT_NOTE_TITLE, currentNote.content as string, "auto-backup", "backup", "Auto-backup before branch checkout");
                     }
 
-                    // Switch current branch
-                    this.sql.exec("UPDATE notes SET current_branch_id = ?, updated_at = unixepoch() WHERE id = ?", branch_id, noteId);
-
                     const checkout = deriveNoteFields(content);
                     this.sql.exec(
-                        "UPDATE notes SET content = ?, title = COALESCE(NULLIF(?, ''), title), preview = ?, search_text = ?, yjs_state = NULL, updated_at = unixepoch() WHERE id = ?",
-                        content, checkout.title, checkout.preview, checkout.searchText, noteId
+                        "UPDATE notes SET current_branch_id = ?, content = ?, title = ?, preview = ?, search_text = ?, yjs_state = ?, updated_at = unixepoch() WHERE id = ?",
+                        branch_id, content, checkout.title || DEFAULT_NOTE_TITLE, checkout.preview, checkout.searchText, this.versionThreads(noteId, branch.head_version_id), noteId
                     );
-                    this.syncPublishedMediaFlags();
                 } finally {
                     this.endNoteMutation(noteId);
                 }
@@ -1070,14 +1094,14 @@ export class UserNotesService {
                     }
 
                     // Create a merge version on the current branch
-                    await this.createVersion(noteId, `Merge ${source.name}`, sourceContent, "merge", "merge", `Merged ${source.name}`);
+                    const threads = this.versionThreads(noteId, source.head_version_id);
+                    await this.createVersion(noteId, `Merge ${source.name}`, sourceContent, "merge", "merge", `Merged ${source.name}`, threads);
 
                     const merge = deriveNoteFields(sourceContent);
                     this.sql.exec(
-                        "UPDATE notes SET content = ?, title = COALESCE(NULLIF(?, ''), title), preview = ?, search_text = ?, yjs_state = NULL, updated_at = unixepoch() WHERE id = ?",
-                        sourceContent, merge.title, merge.preview, merge.searchText, noteId
+                        "UPDATE notes SET content = ?, title = ?, preview = ?, search_text = ?, yjs_state = ?, updated_at = unixepoch() WHERE id = ?",
+                        sourceContent, merge.title || DEFAULT_NOTE_TITLE, merge.preview, merge.searchText, threads, noteId
                     );
-                    this.syncPublishedMediaFlags();
                 } finally {
                     this.endNoteMutation(noteId);
                 }
@@ -1164,12 +1188,11 @@ export class UserNotesService {
 
                     const restored = deriveNoteFields(restoredContent);
                     this.sql.exec(
-                        "UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = NULL, updated_at = unixepoch() WHERE id = ?",
-                        restoredTitle, restored.preview, restored.searchText, restoredContent, noteId
+                        "UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = ?, updated_at = unixepoch() WHERE id = ?",
+                        restoredTitle, restored.preview, restored.searchText, restoredContent, this.versionThreads(noteId, version_id), noteId
                     );
 
                     await this.createVersion(noteId, restoredTitle, restoredContent, "restore", "restore", "Restored version");
-                    this.syncPublishedMediaFlags();
                 } finally {
                     this.endNoteMutation(noteId);
                 }
@@ -1179,13 +1202,14 @@ export class UserNotesService {
         }
 
         // Public notes (no auth required — used by public page renderer)
-        if (request.method === "GET" && path === "/public-notes") {
+        if (request.method === "GET" && (path === "/public-notes" || path.startsWith("/public-notes/"))) {
+            const id = path.split("/")[2];
             const rows = this.sql.exec(
-                `SELECT n.id, n.title, n.content, n.published_at, n.created_at, f.name as folder_name
-                 FROM notes n LEFT JOIN folders f ON n.folder_id = f.id
-                 WHERE n.published = 1 AND n.deleted_at IS NULL
-                 ORDER BY n.published_at DESC`
+                `SELECT id, published_title AS title, published_content AS content, published_at, created_at, published_folder AS folder_name
+                 FROM notes WHERE published = 1 AND deleted_at IS NULL AND publication_id IS NOT NULL ${id ? "AND id = ?" : ""}
+                 ORDER BY published_at DESC`, ...(id ? [id] : [])
             ).toArray();
+            if (id) return rows[0] ? Response.json(rows[0]) : new Response("Not found", { status: 404 });
             // Derive the title from content when the stored column is stale —
             // the public page and RSS should never show "Untitled" for a note
             // that has real text.
@@ -1291,7 +1315,7 @@ export class UserNotesService {
             }
             // Flush pending save if this was the last connection for this note
             if (this.hub.byNote(this.userId, noteId).length === 0) {
-                this.flushPendingSave(noteId);
+                this.flushPendingSave(noteId, true);
                 if (awareness) {
                     awareness.destroy();
                     this.awarenessMap.delete(noteId);
@@ -1358,6 +1382,15 @@ export class UserNotesService {
         // View-only users can't save
         if (permission === "view" || permission === "revoked") return;
 
+        if (/^flush:[a-f0-9-]{36}$/.test(message)) {
+            const noteId = this.hub.meta(ws)?.noteId;
+            if (noteId) {
+                this.flushPendingSave(noteId);
+                ws.send(message);
+            }
+            return;
+        }
+
         let msg: any;
         try { msg = JSON.parse(message); } catch { return; }
 
@@ -1375,8 +1408,8 @@ export class UserNotesService {
         const noteId = this.hub.meta(ws)?.noteId;
         if (!noteId || this.resettingNotes.has(noteId)) return;
         if (this.getWsPermission(ws) === "revoked") return;
-        const exists = this.sql.exec("SELECT 1 FROM notes WHERE id = ? AND deleted_at IS NULL", noteId).toArray().length > 0;
-        if (!exists) return;
+        const row = this.sql.exec("SELECT deleted_at FROM notes WHERE id = ?", noteId).toArray()[0];
+        if (row?.deleted_at != null || (!row && (permission !== "owner" || this.hub.meta(ws)?.userId !== this.userId))) return;
 
         const data = message;
         const decoder = decoding.createDecoder(data);
@@ -1428,7 +1461,9 @@ export class UserNotesService {
         if (!/^[a-zA-Z0-9-]+$/.test(mediaId)) return false;
         const note = this.getNote(noteId);
         if (!note || note.deleted_at) return false;
-        return typeof note.content === "string" && note.content.includes(`/api/media/${mediaId}`);
+        const live = this.docs.get(noteId);
+        const content = live ? this.documentContent(live) : note.content;
+        return typeof content === "string" && content.includes(`/api/media/${mediaId}/file`);
     }
 
     /** Merge another user's notes store into this one (anonymous account sign-in). */
@@ -1554,12 +1589,9 @@ export class UserNotesService {
     /** Changes whenever any published note changes, for public page/RSS caches. */
     publicRevision(): string {
         const row = this.sql.exec(
-            "SELECT COUNT(*) AS c, COALESCE(MAX(updated_at), 0) AS u, COALESCE(MAX(published_at), 0) AS p FROM notes WHERE published = 1 AND deleted_at IS NULL"
-        ).toArray()[0] as { c?: number; u?: number; p?: number } | undefined;
-        const media = this.sql.exec(
-            "SELECT COUNT(*) AS c, COALESCE(MAX(updated_at), 0) AS u FROM media WHERE published = 1"
-        ).toArray()[0] as { c?: number; u?: number } | undefined;
-        return `${row?.c ?? 0}:${row?.u ?? 0}:${row?.p ?? 0}:${media?.c ?? 0}:${media?.u ?? 0}`;
+            "SELECT group_concat(publication_id ORDER BY id) AS ids FROM notes WHERE published = 1 AND deleted_at IS NULL"
+        ).toArray()[0];
+        return createHash("sha256").update(row.ids ?? "").digest("hex");
     }
 
     private getNote(id: string) {
@@ -1570,18 +1602,17 @@ export class UserNotesService {
     }
 
     // Extract TipTap JSON from Yjs state so public pages can render it
-    private extractContentJson(noteId: string): string | null {
+    private documentContent(doc: Y.Doc): string | null {
         try {
-            const doc = this.getYDoc(noteId);
             const fragment = doc.getXmlFragment("default");
-            if (fragment.length === 0) return null;
+            if (fragment.length === 0) return this.pendingBodyDeletions.has(doc) ? JSON.stringify({ type: "doc", content: [] }) : null;
             // toArray(), NOT Array.from() — Y.XmlFragment isn't iterable, and
             // Array.from used to produce [undefined, ...], which serialized
             // every note to {"type":"doc","content":[]} and then OVERWROTE the
             // real content column with it on the debounced save. This was the
             // "published note is completely blank / Untitled" bug.
             const json = { type: "doc", content: fragment.toArray().map(yNodeToTiptap).flat().filter(Boolean) };
-            return JSON.stringify(json);
+            return json.content.length ? JSON.stringify(json) : null;
         } catch {
             return null;
         }

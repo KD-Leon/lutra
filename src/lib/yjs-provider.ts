@@ -25,6 +25,7 @@ export class KernProvider {
     readonly whenSynced: Promise<void>;
 
     private shareToken: string | undefined;
+    private readonly shared: boolean;
     private authToken: string | undefined;
     private offlineOnly: boolean;
     private onContentReset: (() => void) | undefined;
@@ -38,19 +39,20 @@ export class KernProvider {
     constructor(
         private noteId: string,
         doc: Y.Doc,
-        options?: { connect?: boolean; shareToken?: string; token?: string; skipPersistence?: boolean; onContentReset?: () => void; onAccessRevoked?: () => void }
+        options?: { connect?: boolean; shared?: boolean; shareToken?: string; token?: string; skipPersistence?: boolean; onContentReset?: () => void; onAccessRevoked?: () => void }
     ) {
         this.doc = doc;
         this.awareness = new awarenessProtocol.Awareness(doc);
         this.offlineOnly = options?.connect === false;
         this.shareToken = options?.shareToken;
+        this.shared = !!options?.shared || !!this.shareToken;
         this.authToken = options?.token;
         this.onContentReset = options?.onContentReset;
         this.onAccessRevoked = options?.onAccessRevoked;
         this.whenSynced = new Promise(resolve => { this.syncResolve = resolve; });
 
         // Skip persistence for shared notes and desktop (which uses local SQLite)
-        this.persistence = (options?.shareToken || options?.skipPersistence)
+        this.persistence = (this.shared || options?.skipPersistence)
             ? null
             : new IndexeddbPersistence(`kern-${noteId}`, doc);
 
@@ -100,13 +102,13 @@ export class KernProvider {
                 wsOrigin = `${serverUrl.startsWith("https") ? "wss:" : "ws:"}//${serverUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
             }
             wsUrl = `${wsOrigin}/api/sync?noteId=${this.noteId}`;
-            if (this.shareToken) wsUrl += `&share=${encodeURIComponent(this.shareToken)}`;
             if (this.authToken) wsUrl += `&token=${encodeURIComponent(this.authToken)}`;
         } else {
             const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
             wsUrl = `${proto}//${window.location.host}/api/sync?noteId=${this.noteId}`;
-            if (this.shareToken) wsUrl += `&share=${encodeURIComponent(this.shareToken)}`;
         }
+        if (this.shareToken) wsUrl += `&share=${encodeURIComponent(this.shareToken)}`;
+        else if (this.shared) wsUrl += "&shared=1";
         const ws = new WebSocket(wsUrl);
         ws.binaryType = "arraybuffer";
         this.ws = ws;
@@ -177,6 +179,7 @@ export class KernProvider {
             const wasConnected = this.connected;
             this.ws = null;
             this.connected = false;
+            this.synced = false;
             if (this.destroyed) return;
             if (event.code === 4000) {
                 // Server reset this note's content (restore/checkout/merge/
@@ -231,6 +234,30 @@ export class KernProvider {
         encoding.writeVarUint(encoder, MSG_SYNC);
         syncProtocol.writeUpdate(encoder, update);
         this.ws.send(encoding.toUint8Array(encoder));
+    }
+
+    // Ordered on the same socket as the edits, unlike a parallel HTTP save.
+    async flush() {
+        const ws = this.ws;
+        if (!this.connected || !this.synced || this.reset || ws?.readyState !== WebSocket.OPEN) {
+            throw Object.assign(new Error("Note not synced"), { status: 409 });
+        }
+        const request = `flush:${crypto.randomUUID()}`;
+        await new Promise<void>((resolve, reject) => {
+            const controller = new AbortController();
+            const finish = (ok: boolean) => {
+                controller.abort();
+                clearTimeout(timer);
+                if (ok) resolve();
+                else reject(Object.assign(new Error("Note sync interrupted"), { status: 409 }));
+            };
+            const timer = setTimeout(() => finish(false), 5000);
+            ws.addEventListener("message", event => {
+                if (event.data === request) finish(true);
+            }, { signal: controller.signal });
+            ws.addEventListener("close", () => finish(false), { signal: controller.signal });
+            ws.send(request);
+        });
     }
 
     private broadcastMessage(data: Uint8Array) {

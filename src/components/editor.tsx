@@ -9,7 +9,8 @@ import "@/styles/blocknote-overrides.css";
 import { withCollaboration, _prosemirrorJSONToBlocks, blocksToYXmlFragment, YjsThreadStore } from "@blocknote/core/yjs";
 import { zh as zhDictionary, en as enDictionary } from "@blocknote/core/locales";
 import { useDebouncedCallback } from "use-debounce";
-import { deriveTitle, isEmptyDoc } from "@/lib/note-preview";
+import { normalizeSeedDoc, type PMJson } from "@/lib/note-seed";
+import { deriveTitle } from "@/lib/note-preview";
 import { uploadImageFile } from "@/lib/upload-media";
 import { SaveIndicator } from "./sync-status";
 import { registerNoteFlusher } from "@/lib/note-flush";
@@ -27,7 +28,7 @@ import { useLanguage, useT } from "@/i18n";
 import { useIsDark } from "@/lib/dark-mode";
 
 type EditorInstance = BlockNoteEditor;
-type PMJson = { type?: string; text?: string; content?: any[]; attrs?: any };
+
 
 export type Collaborator = { name: string; color: string; id: string; editing?: boolean };
 
@@ -168,76 +169,6 @@ function hasMeaningfulContent(json: any): boolean {
     return found;
 }
 
-// Wrap any entity block into BlockNote's blockContainer structure.
-function toContainer(node: any): any | null {
-    if (!node) return null;
-    if (node.type === "blockContainer") return node;
-    if (node.type === "bulletList" || node.type === "orderedList" || node.type === "taskList") return null;
-    return { type: "blockContainer", content: [node] };
-}
-
-function convertLegacyList(listNode: any): any[] {
-    const isTask = listNode.type === "taskList";
-    const type = isTask ? "checkListItem" : listNode.type === "orderedList" ? "numberedListItem" : "bulletListItem";
-    const out: any[] = [];
-    for (const item of listNode.content || []) {
-        if (item.type !== "listItem" && item.type !== "taskItem") continue;
-        const inner = (item.content || []).filter((c: any) => c.type !== "bulletList" && c.type !== "orderedList" && c.type !== "taskList");
-        const inline = inner.flatMap((c: any) => (c.type === "paragraph" ? (c.content || []) : [c]));
-        const childrenLists = (item.content || []).filter((c: any) => c.type === "bulletList" || c.type === "orderedList" || c.type === "taskList");
-        const childContainers = childrenLists.flatMap(convertLegacyList);
-        out.push({
-            type: "blockContainer",
-            content: [
-                { type, attrs: isTask ? { checked: Boolean(item.attrs?.checked) } : undefined, content: inline },
-                ...(childContainers.length ? [{ type: "blockGroup", content: childContainers }] : []),
-            ].map((part) => {
-                // Strip undefined attrs key for clean JSON
-                if (part && part.attrs === undefined) {
-                    const { attrs: _omit, ...rest } = part;
-                    return rest;
-                }
-                return part;
-            }),
-        });
-    }
-    return out;
-}
-
-// Normalize stored PM JSON (BlockNote PM JSON, legacy bare PM JSON, or plain text)
-// into BlockNote's doc -> blockGroup -> blockContainer structure for seeding.
-function normalizeSeedDoc(raw: unknown): PMJson | null {
-    if (!raw) return null;
-    let parsed: any = raw;
-    if (typeof raw === "string") {
-        try { parsed = JSON.parse(raw); } catch {
-            const paragraphs = raw.split(/\n{2,}/).map((b) => b.replace(/\n/g, " ").trim()).filter(Boolean)
-                .map((text) => ({ type: "paragraph", content: [{ type: "text", text }] }));
-            return paragraphs.length ? wrapContainers(paragraphs.map((p) => ({ type: "blockContainer", content: [p] }))) : null;
-        }
-    }
-    if (!parsed || typeof parsed !== "object") return null;
-    const topChildren: any[] = Array.isArray(parsed.content) ? parsed.content : [];
-    if (!topChildren.length) return null;
-    // Already wrapped in BlockNote's blockGroup structure
-    if (topChildren.some((c) => c?.type === "blockGroup")) return parsed;
-
-    const containers: any[] = [];
-    for (const child of topChildren) {
-        if (child?.type === "bulletList" || child?.type === "orderedList" || child?.type === "taskList") {
-            containers.push(...convertLegacyList(child));
-        } else {
-            const c = toContainer(child);
-            if (c) containers.push(c);
-        }
-    }
-    return containers.length ? wrapContainers(containers) : null;
-}
-
-function wrapContainers(containers: any[]): PMJson {
-    return { type: "doc", content: [{ type: "blockGroup", content: containers }] };
-}
-
 function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, compact = false, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; compact?: boolean; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean }) {
     const t = useT();
     const language = useLanguage();
@@ -246,7 +177,9 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const adapter = useAdapter();
     const { user } = useAuth();
     const isTauri = "__TAURI_INTERNALS__" in window;
+    const shared = !!shareToken || initialMeta?.permission === "view" || initialMeta?.permission === "edit";
     const [ready, setReady] = useState(false);
+    const [syncDelayed, setSyncDelayed] = useState(false);
     const [commentsSidebarEl, setCommentsSidebarEl] = useState<HTMLElement | null>(null);
     const editorRef = useRef<EditorInstance | null>(null);
     const latestContentRef = useRef<string>("");
@@ -299,7 +232,8 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const provider = useMemo(
         () => new KernProvider(noteId, ydoc, {
             connect: false,
-            skipPersistence: "__TAURI_INTERNALS__" in window,
+            skipPersistence: isTauri,
+            shared,
             shareToken,
             onContentReset: () => {
                 if (saveGuardRef) saveGuardRef.current = true;
@@ -310,7 +244,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                 accessRevokedRef.current?.();
             },
         }),
-        [noteId, ydoc, shareToken, saveGuardRef]
+        [noteId, ydoc, shareToken, shared, saveGuardRef]
     );
 
     const userIdRef = useRef(user?.id || "anon");
@@ -348,7 +282,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const editor = useCreateBlockNote(withCollaboration({
         dictionary,
         isEditable: !readOnlyRef.current,
-        uploadFile: async (file: File) => uploadImageFile(file),
+        uploadFile: (file: File) => uploadImageFile(file, noteId, shareToken),
         extensions: commentThreadStore ? [CommentsExtension({ threadStore: commentThreadStore, resolveUsers: commentUserStore })] : [],
         collaboration: {
             fragment: ydoc.getXmlFragment("default"),
@@ -364,7 +298,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     }, [editor, readOnly]);
 
     const ensureSession = useCallback(async () => {
-        if (shareToken || readOnlyRef.current) return null;
+        if (shared || readOnlyRef.current) return null;
         if (sessionRef.current) return sessionRef.current;
         if (!sessionStartingRef.current) {
             sessionStartingRef.current = adapter.beginEditSession(noteId)
@@ -381,7 +315,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                 });
         }
         return sessionStartingRef.current;
-    }, [adapter, noteId, shareToken]);
+    }, [adapter, noteId, shared]);
 
     const finalizeSession = useCallback(async (reason: string) => {
         clearTimeout(sessionIdleTimerRef.current);
@@ -390,13 +324,13 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         }
         const sessionId = sessionRef.current;
         sessionRef.current = null;
-        if (!sessionId || shareToken || readOnlyRef.current) return;
+        if (!sessionId || shared || readOnlyRef.current) return;
         try {
             await adapter.finalizeEditSession(noteId, sessionId, reason);
         } catch (e) {
             console.warn("[kern] Failed to finalize edit session:", e);
         }
-    }, [adapter, noteId, shareToken]);
+    }, [adapter, noteId, shared]);
 
     const scheduleSessionIdle = useCallback(() => {
         clearTimeout(sessionIdleTimerRef.current);
@@ -409,7 +343,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     // avoids touching ProseMirror state during transactions or unmount.
     const saveNow = useCallback(() => {
         const desktop = "__TAURI_INTERNALS__" in window;
-        if ((!user && !desktop) || shareToken || readOnlyRef.current || saveGuardRef?.current || provider.reset) return Promise.resolve();
+        if ((!user && !desktop) || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return Promise.resolve();
         const content = latestContentRef.current;
         if (!content) return Promise.resolve();
         if (!contentLoadedRef.current && !deriveTitle(content).trim()) return Promise.resolve();
@@ -442,8 +376,8 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             if (savePromiseRef.current === tracked) savePromiseRef.current = null;
         });
         savePromiseRef.current = tracked;
-        return run;
-    }, [ensureSession, noteId, saveNote, scheduleSessionIdle, shareToken, user]);
+        return tracked;
+    }, [ensureSession, noteId, saveNote, scheduleSessionIdle, shared, user, provider]);
 
     const debouncedSave = useDebouncedCallback(() => {
         saveNow().catch((e) => console.error("Save failed:", e));
@@ -518,17 +452,17 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     }, [finalizeSession, saveNow]);
 
     useEffect(() => {
-        if (shareToken) return;
+        if (shared) return;
         const onBeforeUnload = () => {
             if (saveGuardRef?.current || contentLoadedRef.current === false) return;
             if (!isTauri && latestContentRef.current && latestContentRef.current !== lastSavedRef.current) {
                 const content = latestContentRef.current;
-                try { navigator.sendBeacon(apiUrl("/api/notes"), JSON.stringify({ id: noteId, title: deriveTitle(content), content })); } catch {}
+                try { navigator.sendBeacon(apiUrl("/api/notes"), new Blob([JSON.stringify({ id: noteId, title: deriveTitle(content), content, fromEditor: true })], { type: "application/json" })); } catch {}
             }
         };
         window.addEventListener("beforeunload", onBeforeUnload);
         return () => window.removeEventListener("beforeunload", onBeforeUnload);
-    }, [noteId, shareToken]);
+    }, [noteId, shared]);
 
     useEffect(() => {
         const interval = setInterval(() => {
@@ -541,7 +475,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     // page has a visible title row and a writable content row right away.
     const ensureStarterDoc = useCallback((): boolean => {
         const ed = editorRef.current;
-        if (!ed || shareToken || readOnlyRef.current) return false;
+        if (!ed || shared || readOnlyRef.current) return false;
         try {
             const currentJson = ed.prosemirrorState?.doc.toJSON();
             if (currentJson && hasMeaningfulContent(currentJson)) return false;
@@ -558,7 +492,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             console.warn("[kern] Failed to seed starter blocks:", e);
             return false;
         }
-    }, [shareToken]);
+    }, [shared]);
 
     // Focus the title (first block) for a freshly created/empty note once the
     // BlockNote view is mounted.
@@ -650,32 +584,18 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         let cancelled = false;
         contentLoadedRef.current = false;
 
-        const hasContent = () => {
-            const fragLen = ydoc.getXmlFragment("default").length;
-            let docJson: any = null;
-            try { docJson = editor.prosemirrorState?.doc.toJSON(); } catch {}
-            return fragLen > 1 || hasMeaningfulContent(docJson);
-        };
-        const seed = (raw: unknown) => {
-            const parsed = normalizeSeedDoc(raw);
-            if (cancelled || !parsed || hasContent()) return;
-            const applied = applySnapshot(parsed);
-            if (!applied) {
-                bootstrapRef.current = parsed;
-                // Retry next animation frame in case BlockNoteView just mounted.
-                requestAnimationFrame(() => {
-                    if (cancelled) return;
-                    if (applySnapshot(parsed)) bootstrapRef.current = null;
-                });
-            } else {
-                bootstrapRef.current = null;
-            }
-        };
-
-        if (shareToken) {
-            setReady(true);
-            contentLoadedRef.current = true;
-            return () => { cancelled = true; };
+        if (shared && !isTauri) {
+            const timeout = setTimeout(() => setSyncDelayed(true), 8000);
+            provider.whenSynced.then(() => {
+                clearTimeout(timeout);
+                if (cancelled) return;
+                setReady(true);
+                contentLoadedRef.current = true;
+            });
+            return () => {
+                cancelled = true;
+                clearTimeout(timeout);
+            };
         }
 
         if (isTauri) {
@@ -707,51 +627,16 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         Promise.race([persistenceReady, new Promise((r) => setTimeout(r, compact ? 400 : 150))])
             .then(() => { if (!cancelled) setReady(true); });
 
-        (async () => {
-            try {
-                const [data, meta] = await Promise.all([
-                    adapter.getNote(noteId).catch((e) => { console.warn("[kern] HTTP bootstrap fetch failed:", e); return null; }),
-                    initialMeta !== undefined
-                        ? Promise.resolve(initialMeta)
-                        : adapter.getNoteMeta(noteId).catch(() => null),
-                ]);
-                if (cancelled) return;
-                const rawContent = (data as any)?.content;
-                const definitelyFresh = meta !== null && !meta.yjs_initialized_at;
-
-                if (!rawContent) {
-                    // Empty content column: either a brand-new note or a stale row
-                    // whose body lives in yjs_state. Wait for Yjs sync unless fresh.
-                    if (!definitelyFresh) {
-                        await Promise.race([provider.whenSynced, new Promise((r) => setTimeout(r, 3000))]);
-                        await new Promise((r) => setTimeout(r, 50));
-                        if (cancelled) return;
-                    }
-                    const hasMeaning = () => {
-                        try {
-                            const json: any = editor.prosemirrorState?.doc.toJSON();
-                            return hasMeaningfulContent(json);
-                        } catch {
-                            return false;
-                        }
-                    };
-                    if (!hasMeaning() && !readOnlyRef.current) ensureStarterDoc();
-                    return;
-                }
-
-                if (hasContent()) return;
-                if (!definitelyFresh) {
-                    await Promise.race([provider.whenSynced, new Promise((r) => setTimeout(r, 3000))]);
-                    if (cancelled || hasContent()) return;
-                }
-                seed(rawContent);
-            } finally {
-                if (!cancelled) contentLoadedRef.current = true;
-            }
-        })();
+        // Only the server converts stored JSON to Yjs. Independently seeding
+        // the same content on two clients would merge two copies of every block.
+        Promise.all([persistenceReady, provider.whenSynced]).then(() => {
+            if (cancelled) return;
+            if (!ydoc.getXmlFragment("default").length) ensureStarterDoc();
+            contentLoadedRef.current = true;
+        });
 
         return () => { cancelled = true; };
-    }, [noteId, ydoc, provider, adapter, editor, compact, applySnapshot, ensureStarterDoc]);
+    }, [noteId, ydoc, provider, shared, compact, applySnapshot, ensureStarterDoc]);
 
     useEffect(() => {
         if (user && !isTauri) provider.connect();
@@ -762,8 +647,10 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
 
     useEffect(() => registerNoteFlusher(noteId, async () => {
         debouncedSave.cancel();
+        if (!isTauri && !readOnlyRef.current) await provider.flush();
+        await savePromiseRef.current;
         await saveNowRef.current();
-    }), [noteId, debouncedSave]);
+    }), [noteId, debouncedSave, provider, isTauri]);
 
     useEffect(() => () => {
         if (saveGuardRef?.current) {
@@ -795,7 +682,12 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     if (!ready) {
         return (
             <div className="flex items-center justify-center min-h-[500px] text-[var(--color-ink-muted)] text-sm">
-                {t("editor.loading")}
+                {syncDelayed ? (
+                    <div role="alert" className="space-y-4 text-center">
+                        <p>{t("editor.note.loadFailed")}</p>
+                        <button className="text-[var(--color-ink)] underline" onClick={() => window.location.reload()}>{t("common.retry")}</button>
+                    </div>
+                ) : t("editor.loading")}
             </div>
         );
     }

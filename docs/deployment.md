@@ -151,8 +151,10 @@ flushes pending Yjs saves, and closes SQLite handles.
 Data lives in `DATA_DIR`:
 
 - `auth.db` — users, sessions, passkeys, shares, profiles
-- `users/<userId>.db` — each user's notes, folders, versions metadata
+- `users/<userId>.db` — each user's notes, folders, public copies, version metadata and comment snapshots
 - `uploads/` — media files and version snapshots (unless S3 is configured)
+
+Deploy the web client and server together so the editor can confirm saves before sharing or publishing. On first opening each database, the server copies the currently visible text, title and folder of each published note into its public version. Older versions have no comment snapshots. Existing uploads stay in their original storage accounts.
 
 Use the bundled script (SQLite backup API + uploads copy):
 

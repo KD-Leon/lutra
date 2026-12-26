@@ -195,19 +195,15 @@ export class WebAdapter implements KernAdapter {
     }
 
     async getNoteMeta(id: string, shareToken?: string): Promise<Partial<Note> | null> {
-        try {
-            const params = shareToken ? `?share=${encodeURIComponent(shareToken)}` : "";
-            const res = await this.request(`/api/notes/${id}/meta${params}`);
-            if (res.status === 404) return null;
-            if (!res.ok) return null;
-            return res.json();
-        } catch {
-            return null;
-        }
+        const params = shareToken ? `?share=${encodeURIComponent(shareToken)}` : "";
+        const res = await this.request(`/api/notes/${id}/meta${params}`);
+        if (res.status === 404 || res.status === 403) return null;
+        await assertOk(res, "editor.note.loadFailed");
+        return res.json();
     }
 
     async saveNote(id: string, title: string, content: string, folderId?: string | null): Promise<SaveResult> {
-        const body: Record<string, any> = { id, title, content };
+        const body: Record<string, unknown> = { id, title, content, fromEditor: true };
         if (folderId !== undefined) body.folder_id = folderId;
         const res = await this.request("/api/notes", {
             method: "POST",
@@ -318,6 +314,15 @@ export class WebAdapter implements KernAdapter {
         return res.json();
     }
 
+    async changeLinkPermission(id: string, permission: "collab" | "view" | "edit"): Promise<void> {
+        const res = await this.request(`/api/shares/${id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ permission }),
+        });
+        await assertOk(res, "errors.adapter.createShare");
+    }
+
     async deleteShare(id: string): Promise<void> {
         const res = await this.request(`/api/shares/${id}`, { method: "DELETE" });
         await assertOk(res, "errors.adapter.deleteShare");
@@ -424,8 +429,10 @@ export class WebAdapter implements KernAdapter {
         return res.json();
     }
 
-    async uploadMedia(file: File, dimensions?: { width: number; height: number }): Promise<MediaItem> {
+    async uploadMedia(file: File, dimensions?: { width: number; height: number }, noteId?: string, shareToken?: string): Promise<MediaItem> {
         const form = new FormData();
+        if (noteId) form.append("noteId", noteId);
+        if (shareToken) form.append("share", shareToken);
         form.append("file", file);
         if (dimensions) {
             form.append("width", String(dimensions.width));

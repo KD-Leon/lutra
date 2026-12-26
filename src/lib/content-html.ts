@@ -209,7 +209,13 @@ export function renderContentHtml(
         const doc = typeof content === "string" ? JSON.parse(content) : content;
         if (!doc) return "";
         const items = topLevelItems(doc);
-        return renderSequence(options?.skipFirst ? items.slice(1) : items, options?.transformImageSrc);
+        if (options?.skipFirst && items.length) {
+            const { inner, nested } = unwrapBlock(items[0]);
+            if (inner?.type === "heading" || inner?.type === "paragraph") {
+                return renderNestedGroups(nested, options.transformImageSrc) + renderSequence(items.slice(1), options.transformImageSrc);
+            }
+        }
+        return renderSequence(items, options?.transformImageSrc);
     } catch {
         return escapeHtml(content || "");
     }

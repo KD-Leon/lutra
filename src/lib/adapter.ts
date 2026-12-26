@@ -1,5 +1,6 @@
 export type Note = {
     id: string;
+    permission?: "owner" | "view" | "edit";
     title: string;
     content: string;
     /** Short snippet of body text for list rows; populated by the list endpoint. */
@@ -157,6 +158,7 @@ export interface KernAdapter {
     // Sharing
     createShare(noteId: string, opts: { email?: string; permission?: string }): Promise<{ id: string; shareToken: string }>;
     listShares(noteId: string): Promise<Share[]>;
+    changeLinkPermission(id: string, permission: "collab" | "view" | "edit"): Promise<void>;
     deleteShare(id: string): Promise<void>;
     getSharedWithMe(): Promise<SharedNote[]>;
 
@@ -177,7 +179,7 @@ export interface KernAdapter {
 
     // Media
     getMedia(): Promise<MediaItem[]>;
-    uploadMedia(file: File, dimensions?: { width: number; height: number }): Promise<MediaItem>;
+    uploadMedia(file: File, dimensions?: { width: number; height: number }, noteId?: string, shareToken?: string): Promise<MediaItem>;
     deleteMedia(id: string): Promise<void>;
     publishMedia(id: string, published: boolean): Promise<void>;
     updateMediaCaption(id: string, caption: string): Promise<void>;

@@ -2,7 +2,7 @@
 // its TipTap JSON. Used both server-side (DO list endpoint, debounced save) and
 // client-side (editor title extraction) so they never disagree.
 
-type TipTapNode = { type?: string; text?: string; content?: TipTapNode[] };
+type TipTapNode = { type?: string; text?: string; attrs?: { url?: string; src?: string }; content?: TipTapNode[] };
 
 export const DEFAULT_NOTE_TITLE = "Untitled";
 
@@ -110,10 +110,16 @@ export function getEntityBlockTexts(content: string | object | null | undefined)
     return out;
 }
 
-/** True when the doc has no text at all (empty/blank). */
 export function isEmptyDoc(content: string | object | null | undefined): boolean {
-    const { title, preview } = deriveTitleAndPreview(content);
-    return title === "" && preview === "";
+    if (!content) return true;
+    let doc: TipTapNode;
+    try {
+        doc = typeof content === "string" ? JSON.parse(content) : content;
+    } catch {
+        return true;
+    }
+    return !getEntityBlocks(doc).some(block => blockOwnText(block) ||
+        (block.type === "image" && (block.attrs?.url || block.attrs?.src)));
 }
 
 // Bodies larger than this are truncated in the search index. A note long enough

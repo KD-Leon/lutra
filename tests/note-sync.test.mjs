@@ -1,0 +1,199 @@
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import test from 'node:test';
+import Database from 'better-sqlite3';
+import * as Y from 'yjs';
+import * as sync from 'y-protocols/sync';
+import * as encoding from 'lib0/encoding';
+import * as decoding from 'lib0/decoding';
+import { UserNotesService } from '../src/server/notes-service.ts';
+import { SocketHub } from '../src/server/realtime.ts';
+import { LocalDiskStorage } from '../src/server/storage.ts';
+import { renderContentHtml } from '../src/lib/content-html.ts';
+
+function fixture(t) {
+    const dir = mkdtempSync(join(tmpdir(), 'lutra-'));
+    const store = new UserNotesService(join(dir, 'notes.db'), 'owner', new LocalDiskStorage(dir), new SocketHub());
+    t.after(() => {
+        store.shutdown();
+        rmSync(dir, { recursive: true, force: true });
+    });
+    const request = async (path, body, method = body ? 'POST' : 'GET') => {
+        const result = await store.fetch(new Request(`https://local${path}`, { method, body: JSON.stringify(body) }));
+        assert.equal(result.status, 200, `${method} ${path}`);
+        return result.json();
+    };
+    function connect(permission = 'owner') {
+        const doc = new Y.Doc();
+        const socket = new EventEmitter();
+        socket.close = () => socket.emit('close');
+        socket.send = data => {
+            const decoder = decoding.createDecoder(data);
+            if (decoding.readVarUint(decoder) === 0) sync.readSyncMessage(decoder, encoding.createEncoder(), doc, socket);
+        };
+        store.attachWebSocket(socket, 'n', permission, permission);
+        function send(write, payload) {
+            const encoder = encoding.createEncoder();
+            encoding.writeVarUint(encoder, 0);
+            write(encoder, payload);
+            socket.emit('message', encoding.toUint8Array(encoder), true);
+        }
+        send(sync.writeSyncStep1, doc);
+        doc.on('update', (update, origin) => {
+            if (origin !== socket) send(sync.writeUpdate, update);
+        });
+        return { doc, close: socket.close };
+    }
+    return { request, connect, store };
+}
+
+function body(text, image) {
+    const content = [{ type: 'paragraph', content: [{ type: 'text', text }] }];
+    if (image) content.push({ type: 'image', attrs: { url: `/api/media/${image}/file` } });
+    return JSON.stringify({ type: 'doc', content });
+}
+
+test('first sync before HTTP creation is readable by a new viewer', async t => {
+    const { connect, request } = fixture(t);
+    const owner = connect();
+    const paragraph = new Y.XmlElement('paragraph');
+    owner.doc.getXmlFragment('default').push([paragraph]);
+    paragraph.push([new Y.XmlText('first')]);
+    await request('/notes', { id: 'n', content: body('first') });
+    owner.close();
+    const viewer = connect('view');
+    assert.match(viewer.doc.getXmlFragment('default').toString(), /first/);
+    viewer.doc.getXmlFragment('default').delete(0, 1);
+    viewer.close();
+    assert.match(connect().doc.getXmlFragment('default').toString(), /first/);
+});
+
+test('an image without any text persists on first sync and can be published', async t => {
+    const { request, connect } = fixture(t);
+    const owner = connect();
+    const image = new Y.XmlElement('image');
+    image.setAttribute('url', '/api/media/aaa/file');
+    owner.doc.getXmlFragment('default').push([image]);
+    owner.close();
+    await request('/notes/n/published', { published: true }, 'PATCH');
+    const { content } = await request('/public-notes/n');
+    assert.match(renderContentHtml(content, { skipFirst: true }), /<img src="\/api\/media\/aaa\/file"/);
+});
+
+test('a delayed editor autosave cannot overwrite the last WebSocket update after close', async t => {
+    const { connect, request } = fixture(t);
+    const owner = connect();
+    const paragraph = new Y.XmlElement('paragraph');
+    owner.doc.getXmlFragment('default').push([paragraph]);
+    paragraph.push([new Y.XmlText('latest')]);
+    owner.close();
+    await request('/notes', { id: 'n', content: body('stale'), fromEditor: true });
+    assert.match(connect('view').doc.getXmlFragment('default').toString(), /latest/);
+});
+
+test('a shared JSON-only snapshot seeds one persistent collaborative document', async t => {
+    const { connect, request } = fixture(t);
+    await request('/notes', { id: 'n', content: body('snapshot') });
+    const first = connect('view');
+    const vector = Y.encodeStateVector(first.doc);
+    assert.match(first.doc.getXmlFragment('default').toString(), /snapshot/);
+    first.close();
+    assert.deepEqual(Y.encodeStateVector(connect('edit').doc), vector);
+});
+
+test('clearing a synced draft removes it from shared reads and search without changing its public copy', async t => {
+    const { request, connect } = fixture(t);
+    await request('/notes', { id: 'n', content: body('removeThisText') });
+    await request('/notes/n/published', { published: true }, 'PATCH');
+    const original = await request('/notes/n/branches', { name: 'original' });
+    const owner = connect();
+    const root = owner.doc.getXmlFragment('default');
+    const paragraph = root.get(0).get(0).get(0);
+    paragraph.delete(0, paragraph.length);
+    owner.close();
+    assert.doesNotMatch((await request('/notes/n')).content, /removeThisText/);
+    assert.deepEqual(await request('/notes/search?q=removeThisText'), []);
+    assert.doesNotMatch(connect('view').doc.getXmlFragment('default').toString(), /removeThisText/);
+    assert.match((await request('/public-notes/n')).content, /removeThisText/);
+    const draft = await request('/notes/n/branches', { name: 'cleared' });
+    const checkout = branch => request('/notes/n/branches/checkout', { branch_id: branch.id });
+    assert.match((await checkout(original)).content, /removeThisText/);
+    assert.doesNotMatch((await checkout(draft)).content, /removeThisText/);
+    assert.doesNotMatch((await request('/notes/n')).title, /removeThisText/);
+});
+
+test('branch creation captures current text and checkout restores branch-specific discussions', async t => {
+    const { request, connect } = fixture(t);
+    await request('/notes', { id: 'n', content: body('review') });
+    const [main] = await request('/notes/n/branches');
+    const owner = connect();
+    owner.doc.getMap('threads').set('discussion', new Y.Map([['reply', 'original']]));
+    const draft = await request('/notes/n/branches', { name: 'draft' });
+    const checkout = branch => request('/notes/n/branches/checkout', { branch_id: branch.id });
+    assert.match((await checkout(draft)).content, /review/);
+    const other = connect();
+    other.doc.getMap('threads').get('discussion').set('reply', 'draft only');
+    await checkout(main);
+    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'original');
+    await checkout(draft);
+    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'draft only');
+    await checkout(main);
+    await request('/notes/n/branches/merge', { source_branch_id: draft.id });
+    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'draft only');
+    await request('/notes/n/history/restore', { version_id: draft.head_version_id });
+    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'original');
+});
+
+test('public text and media only change on explicit publish, including same-second updates', async t => {
+    const { request, store } = fixture(t);
+    for (const id of ['aaa', 'bbb']) await request('/media', { id, type: 'image', filename: id, r2_key: id, mime_type: 'image/png', size: 5 });
+    const publish = published => request('/notes/n/published', { published }, 'PATCH');
+    const save = (title, id) => request('/notes', { id: 'n', title, content: body(title, id) });
+    await save('release', 'aaa');
+    await publish(true);
+    const revision = store.publicRevision();
+    await save('secret', 'bbb');
+    assert.equal((await request('/public-notes'))[0].title, 'release');
+    assert.deepEqual((await request('/public-media')).map(item => item.id), ['aaa']);
+    await publish(true);
+    assert.notEqual(store.publicRevision(), revision);
+    assert.match((await request('/public-notes'))[0].content, /secret/);
+    assert.deepEqual((await request('/public-media')).map(item => item.id), ['bbb']);
+    await publish(false);
+    assert.deepEqual(await request('/public-notes'), []);
+    assert.deepEqual(await request('/public-media'), []);
+});
+
+test('upgrading legacy published notes captures the old public copy only once', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'lutra-upgrade-'));
+    const path = join(dir, 'notes.db');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const db = new Database(path);
+    db.exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT, content TEXT, folder_id TEXT,
+        published INTEGER, created_at INTEGER, updated_at INTEGER)`);
+    const insert = db.prepare('INSERT INTO notes VALUES (?, ?, ?, NULL, ?, 1, 1)');
+    insert.run('n', 'release', body('release'), 1);
+    insert.run('other', 'private', body('private'), 0);
+    db.close();
+    const open = () => new UserNotesService(path, 'owner', new LocalDiskStorage(dir), new SocketHub());
+    const read = async store => (await store.fetch(new Request('https://local/public-notes'))).json();
+    const store = open();
+    try {
+        assert.deepEqual((await read(store)).map(note => note.content), [body('release')]);
+        const response = await store.fetch(new Request('https://local/notes', {
+            method: 'POST', body: JSON.stringify({ id: 'n', title: 'draft', content: body('draft') }),
+        }));
+        assert.equal((await response.json()).content, body('draft'));
+    } finally {
+        store.shutdown();
+    }
+    const reopened = open();
+    try {
+        assert.deepEqual((await read(reopened)).map(note => note.content), [body('release')]);
+    } finally {
+        reopened.shutdown();
+    }
+});

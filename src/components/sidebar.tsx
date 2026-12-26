@@ -288,7 +288,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     {sharedNotes.map((s) => (
                         <button
                             key={s.id}
-                            onClick={() => { tabNavigate(`/note/${s.id}`, { title: s.title || DEFAULT_NOTE_TITLE }); closeOnMobile(); }}
+                            onClick={() => { tabNavigate(`/note/${s.id}?shared=1`, { title: s.title || DEFAULT_NOTE_TITLE }); closeOnMobile(); }}
                             className="w-full flex items-center gap-2 pl-8 pr-2.5 py-[5px] rounded-[7px] text-[13px] text-[var(--color-ink)]/85 hover:bg-[var(--color-sidebar-active)]/60 transition-colors"
                         >
                             <FileText size={14} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />

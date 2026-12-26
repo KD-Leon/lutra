@@ -45,13 +45,13 @@ The note above starts with a boat. What if the reader heard the oars first?
 | `short-intro` | First came the sound of oars. |
 
 1. **Save the original.** Write the first opening in the web editor. Return to the note list, reopen the note, and click the branch icon at the top right. Check that your draft appears in **Version history**.
-2. **Try the shorter version.** Click **+**, name the branch `short-intro`, then click its name to switch to it. Rewrite the opening and switch back to `main` to read the original.
+2. **Try the shorter version.** Click **+**, name the branch `short-intro`, then click its name to switch to it. The branch starts with the current text and comments. Rewrite the opening and switch back to `main` to read the original discussion and draft.
 3. **Choose a draft.** Keep both branches or hover over `short-intro` and select **Merge into main**. Lutra backs up `main`, then **replaces the entire note** with the saved version of `short-intro`. You can restore an earlier version from the same panel.
 
 ### From draft to publication
 
-- **Invite a reader.** In **Share**, grant view or edit access by email or link. Editors can write together in real time and select text to leave comments.
-- **Publish to your page.** Sign in, pick a username in **Settings → Public page**, then choose **Share → Publish**. Readers can visit `/u/username` or subscribe to `/u/username/rss`.
+- **Invite a reader.** In **Share**, grant view or edit access by email or link. Changing link permissions keeps the same URL. Editors can write together and leave comments on selected text. Images they upload count toward the note owner's storage.
+- **Publish to your page.** Sign in, pick a username in **Settings → Public page**, then choose **Share → Publish**. Readers can visit `/u/username` or subscribe to `/u/username/rss`. Edits and branch changes stay in the draft until you select **Update published version**. Unpublishing removes the public copy and keeps the draft.
 - **Keep a copy.** Choose **Share → Export** to download Markdown, PDF, Word, or an image.
 
 <details>
@@ -59,7 +59,7 @@ The note above starts with a boat. What if the reader heard the oars first?
 
 Organize notes in folders, star favorites, or press <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> to search.
 
-If you go offline, keep editing an open note. Lutra caches edits in IndexedDB and syncs them when you reconnect. Notes opened through share links skip this cache.
+If you go offline, keep editing an open personal note. Lutra caches edits in IndexedDB and syncs them when you reconnect. Notes opened through share links or **Shared with me** skip this cache.
 
 On macOS, press <kbd>⌘ ⌥ N</kbd> in any app to open Quick Note. The Tauri app stores notes in local SQLite and exports Markdown by folder to `~/Documents/Kern/`. Use the web editor for branch history, live collaboration, and comments.
 
@@ -109,6 +109,7 @@ The React client uses [BlockNote](src/components/editor.tsx) for editing and [Yj
 | `npm run dev:hot` | Run Vite on port `5174` with the API already running. |
 | `npm run dev:server` | Run the API alone on port `8787`. |
 | `npm run typecheck` | Check TypeScript without emitting files. |
+| `node --import tsx --test tests/*.test.mjs` | Check sync, sharing, version history, and publication with temporary databases. |
 | `npm run build` | Build the web client and Node.js server. |
 | `npm run start` | Serve the built app. Set `NODE_ENV=production` for production. |
 | `npm run backup` | Back up the Node.js server's data directory. |

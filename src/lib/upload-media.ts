@@ -24,7 +24,7 @@ function getImageDimensions(file: File): Promise<{ width: number; height: number
 // Pure R2 image upload for BlockNote's `uploadFile` hook. Resolves to the display URL.
 // Routes through the active adapter (never a bare same-origin fetch on mobile WebView,
 // where origin differs and auth uses an X-Session-Token header).
-export async function uploadImageFile(file: File): Promise<string> {
+export async function uploadImageFile(file: File, noteId: string, shareToken?: string): Promise<string> {
     if (!file.type.startsWith("image/")) {
         toast.error(t("errors.onlyImages"));
         throw new Error(t("errors.onlyImages"));
@@ -40,10 +40,12 @@ export async function uploadImageFile(file: File): Promise<string> {
     const promise = (async () => {
         let src: string;
         if (adapter) {
-            const media = await adapter.uploadMedia(file, dimensions);
+            const media = await adapter.uploadMedia(file, dimensions, noteId, shareToken);
             src = adapter.getMediaUrl(media.id);
         } else {
             const form = new FormData();
+            form.append("noteId", noteId);
+            if (shareToken) form.append("share", shareToken);
             form.append("file", file);
             if (dimensions) {
                 form.append("width", String(dimensions.width));
@@ -54,7 +56,8 @@ export async function uploadImageFile(file: File): Promise<string> {
             const mediaId = ((await res.json()) as { id: string }).id;
             src = `${WEB_API_URL}/api/media/${mediaId}/file`;
         }
-        // Preload so the image is ready when inserted.
+        // Collaborators gain read access once the block referencing the upload syncs.
+        if (shareToken) return src;
         return new Promise<string>((resolve) => {
             const img = new Image();
             img.src = src;

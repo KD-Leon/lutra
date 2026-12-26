@@ -285,15 +285,10 @@ export class AuthService {
         if (!input.userId || input.userId === input.ownerId) return;
         if (input.permission !== "view" && input.permission !== "edit") return;
         const existing = this.handle_.sql.exec(
-            `SELECT id, permission FROM "share" WHERE note_id = ? AND owner_id = ? AND shared_with_id = ?`,
-            input.noteId, input.ownerId, input.userId
-        ).toArray() as { id: string; permission: string }[];
-        if (existing[0]) {
-            if (input.permission === "edit" && existing[0].permission === "view") {
-                this.handle_.sql.exec(`UPDATE "share" SET permission = 'edit' WHERE id = ?`, existing[0].id);
-            }
-            return;
-        }
+            `SELECT id FROM "share" WHERE note_id = ? AND owner_id = ? AND shared_with_id = ? AND source_token IS ?`,
+            input.noteId, input.ownerId, input.userId, input.sourceToken ?? null
+        ).toArray();
+        if (existing.length) return;
         this.createShare({
             noteId: input.noteId,
             ownerId: input.ownerId,
@@ -303,6 +298,23 @@ export class AuthService {
             token: null,
             sourceToken: input.sourceToken || null,
         });
+    }
+
+    changeLinkPermission(id: string, ownerId: string, permission: SharePermission) {
+        const { sql, db } = this.handle_;
+        return db.transaction(() => {
+            const link = sql.exec(`SELECT note_id, token FROM "share" WHERE id = ? AND owner_id = ?
+                AND shared_with_id IS NULL AND shared_with_email IS NULL AND token IS NOT NULL`, id, ownerId).toArray()[0];
+            if (!link) return null;
+            sql.exec(`UPDATE "share" SET permission = ? WHERE id = ?`, permission, id);
+            if (permission === "collab") {
+                this.deleteLinkJoinedShares(link.note_id, ownerId, link.token);
+            } else {
+                sql.exec(`UPDATE "share" SET permission = ? WHERE note_id = ? AND owner_id = ? AND source_token = ?`,
+                    permission, link.note_id, ownerId, link.token);
+            }
+            return { noteId: link.note_id as string, token: link.token as string };
+        })();
     }
 
     /** Bind an emailed invite (no account yet) to the signed-in user whose email matches it. */
