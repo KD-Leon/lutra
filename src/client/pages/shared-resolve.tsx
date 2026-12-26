@@ -2,11 +2,17 @@ import { useEffect, useState } from "react";
 import { useParams, useNavigate } from "react-router";
 import { useT } from "@/i18n";
 import { apiUrl } from "@/lib/cloud-config";
+import { NoteWorkspace } from "./note";
 
 export function SharedResolvePage() {
-    const t = useT();
     const { token } = useParams<{ token: string }>();
+    return <SharedDocument key={token} token={token} />;
+}
+
+function SharedDocument({ token }: { token?: string }) {
+    const t = useT();
     const navigate = useNavigate();
+    const [noteId, setNoteId] = useState<string>();
     const [failure, setFailure] = useState<"invalid" | "network" | null>(null);
 
     useEffect(() => {
@@ -27,7 +33,7 @@ export function SharedResolvePage() {
                 if (controller.signal.aborted) return;
                 if (data?.noteId) {
                     window.dispatchEvent(new Event("kern:shares-changed"));
-                    navigate(`/note/${data.noteId}?share=${token}`, { replace: true });
+                    setNoteId(data.noteId);
                 } else {
                     setFailure("invalid");
                 }
@@ -36,6 +42,14 @@ export function SharedResolvePage() {
         return () => controller.abort();
     }, [token, navigate]);
 
+    if (noteId && token) {
+        return (
+            <main className="h-dvh overflow-y-auto bg-[var(--color-card)]">
+                <NoteWorkspace id={noteId} shared shareToken={token} />
+            </main>
+        );
+    }
+
     return (
         <div className="min-h-screen flex items-center justify-center bg-[var(--color-paper)]">
             {failure ? (
@@ -43,7 +57,6 @@ export function SharedResolvePage() {
                     <h1 role="alert" className="font-serif text-xl">{failure === "invalid" ? t("errors.invalidShareLink") : t("editor.note.loadFailed")}</h1>
                     <div className="flex justify-center gap-4 text-sm">
                         {failure === "network" && <button onClick={() => navigate(0)}>{t("common.retry")}</button>}
-                        <button onClick={() => navigate("/", { replace: true })}>{t("editor.note.goHome")}</button>
                     </div>
                 </div>
             ) : <p className="text-sm text-[var(--color-ink-muted)]">{t("share.openingSharedNote")}</p>}

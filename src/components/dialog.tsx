@@ -11,6 +11,7 @@ import { backdrop, dialogPanel } from "@/lib/motion";
 export function Dialog({
     open,
     onClose,
+    onCloseAutoFocus,
     panelClassName = "",
     align = "center",
     title,
@@ -18,6 +19,7 @@ export function Dialog({
 }: {
     open: boolean;
     onClose: () => void;
+    onCloseAutoFocus?: () => void;
     panelClassName?: string;
     align?: "center" | "top";
     title?: string;
@@ -43,7 +45,7 @@ export function Dialog({
                                 align === "top" ? "items-start pt-[20vh]" : "items-center"
                             }`}
                         >
-                            <RadixDialog.Content asChild forceMount>
+                            <RadixDialog.Content asChild forceMount onCloseAutoFocus={onCloseAutoFocus}>
                                 <motion.div
                                     key="panel"
                                     className={`pointer-events-auto bg-[var(--color-card)] border border-[var(--color-border-warm)] rounded-[14px] shadow-[var(--shadow-floating)] outline-none ${panelClassName}`}

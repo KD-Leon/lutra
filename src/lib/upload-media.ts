@@ -21,9 +21,6 @@ function getImageDimensions(file: File): Promise<{ width: number; height: number
     });
 }
 
-// Pure R2 image upload for BlockNote's `uploadFile` hook. Resolves to the display URL.
-// Routes through the active adapter (never a bare same-origin fetch on mobile WebView,
-// where origin differs and auth uses an X-Session-Token header).
 export async function uploadImageFile(file: File, noteId: string, shareToken?: string): Promise<string> {
     if (!file.type.startsWith("image/")) {
         toast.error(t("errors.onlyImages"));

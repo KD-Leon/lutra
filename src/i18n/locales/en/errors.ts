@@ -44,15 +44,6 @@ const errors = {
 		publishNote: "Failed to publish note",
 		updateProfile: "Failed to update profile",
 	},
-	desktop: {
-		sharingRequiresCloud: "Sharing requires cloud",
-		historyRequiresCloud: "History requires cloud",
-		branchesRequireCloud: "Branches require cloud",
-		mediaRequiresCloud: "Media requires cloud",
-		deleteAccount: "Delete your account from the website or the mobile app.",
-		publishingRequiresCloud: "Publishing requires cloud",
-		profileRequiresCloud: "Profile requires cloud",
-	},
 };
 
 export default errors;

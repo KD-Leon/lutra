@@ -46,13 +46,4 @@ export default {
 		publishNote: "公开文档失败",
 		updateProfile: "更新资料失败",
 	},
-	desktop: {
-		sharingRequiresCloud: "共享功能需要连接云端",
-		historyRequiresCloud: "历史功能需要连接云端",
-		branchesRequireCloud: "分支功能需要连接云端",
-		mediaRequiresCloud: "媒体功能需要连接云端",
-		deleteAccount: "请在网站或移动应用中删除账户。",
-		publishingRequiresCloud: "公开功能需要连接云端",
-		profileRequiresCloud: "个人资料功能需要连接云端",
-	},
 } satisfies typeof errors;

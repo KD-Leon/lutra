@@ -5,12 +5,10 @@ import { LibraryList, LibraryRow, ListAction } from "@/components/library-list";
 import { useAuth } from "@/context/auth-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useNotes } from "@/context/notes-context";
-import { useTabNavigate } from "@/context/tabs-context";
 import { useLanguage, useT } from "@/i18n";
 import type { OutgoingShare, SharedNote } from "@/lib/adapter";
 import { formatShortDate, formatClockTime } from "@/lib/date-utils";
 import { isDefaultNoteTitle } from "@/lib/note-preview";
-import { isTauri, isTauriMobile } from "@/lib/platform";
 import { readVisits, recentKey } from "@/lib/recent-notes";
 
 const ShareDialog = lazy(() => import("@/components/share-dialog").then(m => ({ default: m.ShareDialog })));
@@ -31,7 +29,6 @@ function Collection({ userId, view }: { userId: string; view: View }) {
     const language = useLanguage();
     const adapter = useAdapter();
     const navigate = useNavigate();
-    const openTab = useTabNavigate();
     const { notes, loading, revalidate } = useNotes();
     const [manage, setManage] = useState<string>();
     const [outgoing, setOutgoing] = useState<OutgoingShare[]>([]);
@@ -116,9 +113,7 @@ function Collection({ userId, view }: { userId: string; view: View }) {
             {rows.map(({ id, title, detail, date, shared }) => (
                 <LibraryRow key={id} title={title} detail={detail} date={date}
                     onOpen={() => {
-                        if (isTauriMobile) navigate(`/m/note/${id}`);
-                        else if (isTauri) openTab(`/note/${id}`, { title });
-                        else navigate(`/note/${id}?from=${view}${shared ? "&shared=1" : ""}`);
+                        navigate(`/note/${id}?from=${view}${shared ? "&shared=1" : ""}`);
                     }}>
                     {view !== "recent" && <ListAction label={t(view === "published" ? "home.managePublication" : "home.manageAccess")} onClick={() => setManage(id)} />}
                 </LibraryRow>

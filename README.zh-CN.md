@@ -33,7 +33,7 @@ npm run dev
 打开 [localhost:5174](http://localhost:5174)，在文档列表按 <kbd>N</kbd> 新建笔记。输入「河流醒来之前」，按 <kbd>Enter</kbd> 换行，再输入 `/` 插入图片或清单。Lutra 会把第一个有文字的内容块当作标题，写作时自动保存。
 
 > [!IMPORTANT]
-> 首次打开网页版时，你会以匿名身份使用 Lutra。服务器默认会清理过期的匿名账户及其笔记。要长期保存，记得导出副本，或在服务端配置好登录方式后，用 Google 或 GitHub 登录。登录后可在「设置 → 账户」中添加通行密钥。
+> 网页版会自动分配临时账号。点击侧边栏的「保存账号和密码」，生成并妥善保存账号、密码和一次性恢复码，再点「已保存，启用账号」。启用前，过期的临时账户和笔记可能被清理。启用后，无需邮箱即可换设备登录。在「设置 → 账户」可改密码或添加通行密钥。登录已有账户会合并当前临时笔记。
 
 ## 一篇笔记，两个开头
 
@@ -50,18 +50,18 @@ npm run dev
 
 ### 从合写到发布
 
-- **邀请别人改稿。** 打开「共享」，通过邮箱或链接授予查看或编辑权限。修改链接权限后，原网址仍然有效。有编辑权限的人可以实时合写，选中文字就能发起评论。协作者上传的图片占用文档所有者的存储空间。
+- **邀请别人改稿。** 打开「共享」，通过已启用的 Lutra 账号、邮箱或链接授予查看或编辑权限。网页版分享链接会打开独立文档页。从「与我共享」打开文档时，仍会显示工作区侧栏。修改链接权限后，原网址仍然有效。有编辑权限的人可以实时合写，选中文字就能发起评论。点击正文中的彩色编号可查看讨论，点击评论列表中的同号摘录可跳回原文。协作者上传的图片占用文档所有者的存储空间。
 - **发到个人主页。** 登录后在「设置 → 公开页面」里设置用户名，再选「共享 → 发布」。读者可以访问 `/u/username`，也可以通过 `/u/username/rss` 订阅。继续编辑或切换分支只会改变草稿。点击「更新发布」后，读者才能看到新版。取消发布会保留草稿。
 - **留一份副本。** 在「共享 → 导出」里选择 Markdown、PDF、Word 或图片。
 
 <details>
-<summary><strong>查找笔记、离线写作与 macOS 速记</strong></summary>
+<summary><strong>查找笔记与离线写作</strong></summary>
 
 用文件夹整理笔记，给常用笔记加星，或按 <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> 搜索。
 
-断网后可以继续编辑已打开的个人笔记。Lutra 将改动缓存在浏览器的 IndexedDB，联网后自动同步。通过共享链接或「与我共享」打开的协作文档会跳过这层缓存。
+在网页版侧栏底部展开「共享与发布」，可以管理「我共享的」和「已发布」的文档。收到别人共享的文档后，这里也会显示「与我共享」。回收站在这个分组下方。
 
-使用 macOS 客户端时，在其他应用中也能按 <kbd>⌘ ⌥ N</kbd> 打开速记。客户端将笔记保存在本机 SQLite 中，并按文件夹导出 Markdown 到 `~/Documents/Kern/`。分支管理、实时协作和评论在网页版中提供。
+断网后可以继续编辑已打开的个人笔记。Lutra 将改动缓存在浏览器的 IndexedDB，联网后自动同步。通过共享链接或「与我共享」打开的协作文档会跳过这层缓存。
 
 </details>
 
@@ -99,10 +99,10 @@ curl -fsS http://127.0.0.1:8787/api/health
 
 ## 本地开发
 
-React 客户端使用 [BlockNote](src/components/editor.tsx) 编辑文档，通过 [Yjs 和 WebSocket](src/lib/yjs-provider.ts) 同步改动。[Fastify](src/server/app.ts) 提供 API、公开页面和 RSS，[Better Auth](src/server/auth-service.ts) 管理账号与会话。
+电脑浏览器和手机 H5 共用同一个 React 应用。网页端使用 [BlockNote](src/components/editor.tsx) 编辑文档，通过 [Yjs 和 WebSocket](src/lib/yjs-provider.ts) 同步改动。[Fastify](src/server/app.ts) 提供 API、公开页面和 RSS，[Better Auth](src/server/auth-service.ts) 管理账号与会话。
 
 <details>
-<summary><strong>开发命令与客户端构建</strong></summary>
+<summary><strong>开发命令与网页构建</strong></summary>
 
 | 命令 | 用途 |
 | --- | --- |
@@ -113,9 +113,6 @@ React 客户端使用 [BlockNote](src/components/editor.tsx) 编辑文档，通�
 | `npm run build` | 构建网页客户端和 Node.js 服务端。 |
 | `npm run start` | 启动构建后的服务，生产环境需设置 `NODE_ENV=production`。 |
 | `npm run backup` | 备份 Node.js 服务使用的数据目录。 |
-| `npm run tauri:dev` / `npm run tauri:build` | 安装 [Tauri 所需工具](https://v2.tauri.app/start/prerequisites/) 后，运行或打包 macOS 客户端。 |
-
-[构建桌面端和移动端](docs/deployment.md#6-desktop--mobile-apps)时，`VITE_CLOUD_URL` 指向 API，`VITE_WEB_URL` 指向浏览器访问的网站。两者同域时，后者默认沿用前者。
 
 </details>
 

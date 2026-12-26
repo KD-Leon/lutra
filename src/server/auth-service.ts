@@ -1,4 +1,5 @@
-import { randomBytes } from "node:crypto";
+import { LutraAccounts } from "./lutra-account";
+import { randomInt } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { anonymous } from "better-auth/plugins";
 import { passkey } from "@better-auth/passkey";
@@ -6,7 +7,7 @@ import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import * as schema from "./auth-schema";
 import { openSqlite, type SqliteHandle } from "./sqlite";
 import { HttpError } from "./http-error";
-import { authBaseUrl, betterAuthSecret, passkeyRpId, publicOrigin, sessionCookiePrefix, trustedOrigins } from "./config";
+import { authBaseUrl, betterAuthSecret, passkeyRpId, publicOrigin, trustedOrigins } from "./config";
 
 export type SharePermission = "view" | "edit" | "collab";
 
@@ -33,14 +34,13 @@ export interface ShareRow {
 
 export class AuthService {
     private readonly handle_: SqliteHandle;
+    readonly lutra: LutraAccounts;
     private authInstance: { handler: (request: Request) => Promise<Response> } | null = null;
-    private pendingTokens = new Map<string, { sessionToken: string; expires: number }>();
-    private streamTokens = new Map<string, { sessionToken: string; expires: number }>();
-    private tokenSweep: ReturnType<typeof setInterval>;
     private readonly onAnonymousLink?: AuthServiceOptions["onAnonymousLink"];
 
     constructor(dbPath: string, options: AuthServiceOptions = {}) {
         this.handle_ = openSqlite(dbPath);
+        this.lutra = new LutraAccounts(this.handle_);
         this.onAnonymousLink = options.onAnonymousLink;
         const sql = this.handle_.sql;
         sql.exec(`
@@ -133,18 +133,7 @@ export class AuthService {
         migrateSafe(`ALTER TABLE "profile" ADD COLUMN "font" TEXT NOT NULL DEFAULT 'serif'`);
         migrateSafe(`ALTER TABLE "profile" ADD COLUMN "color_mode" TEXT NOT NULL DEFAULT 'light'`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "source_token" TEXT`);
-        this.tokenSweep = setInterval(() => this.sweepPendingTokens(), 60_000);
-        this.tokenSweep.unref?.();
-    }
-
-    private sweepPendingTokens() {
-        const now = Date.now();
-        for (const [token, entry] of this.pendingTokens) {
-            if (entry.expires < now) this.pendingTokens.delete(token);
-        }
-        for (const [token, entry] of this.streamTokens) {
-            if (entry.expires < now) this.streamTokens.delete(token);
-        }
+        migrateSafe(`ALTER TABLE "account" ADD COLUMN "recovery_hash" TEXT`);
     }
 
     private v(key: string): string | undefined {
@@ -169,6 +158,11 @@ export class AuthService {
         }
         const linkHandler = this.onAnonymousLink;
         const anonymousPlugin = anonymous({
+            generateRandomEmail: () => this.lutra.newAddress(),
+            generateName: () => {
+                const names = ["Otter", "Maple", "Cedar", "Willow", "Finch", "Sage", "Robin", "Pine"];
+                return `${names[randomInt(names.length)]} ${randomInt(1000, 10000)}`;
+            },
             disableDeleteAnonymousUser: Boolean(linkHandler),
             ...(linkHandler ? {
                 onLinkAccount: async (ctx: any) => {
@@ -184,6 +178,7 @@ export class AuthService {
             database: drizzleAdapter(this.handle_.orm, { provider: "sqlite", schema }),
             plugins: [anonymousPlugin, passkey({ rpName: "Lutra", rpID: passkeyRpId() })],
             socialProviders,
+            emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 15 },
             secret: betterAuthSecret(),
             baseURL: authBaseUrl(),
             trustedOrigins: trustedOrigins(),
@@ -200,27 +195,11 @@ export class AuthService {
 
     // --- Session ---
 
-    async getSession(request: Request, opts: { allowStreamToken?: boolean } = {}): Promise<{ user: any; session?: any } | null> {
+    async getSession(request: Request): Promise<{ user: any; session?: any } | null> {
         const url = new URL(request.url);
         const headers = new Headers();
         const existingCookie = request.headers.get("Cookie");
-        const headerToken = request.headers.get("X-Session-Token");
-        let streamToken: string | null = null;
-        const explicitStream = opts.allowStreamToken ? url.searchParams.get("st") : null;
-        if (explicitStream) {
-            const entry = this.streamTokens.get(explicitStream);
-            if (entry && entry.expires > Date.now()) {
-                streamToken = entry.sessionToken;
-            } else if (entry) {
-                this.streamTokens.delete(explicitStream);
-            }
-        }
-        if (explicitStream) {
-            if (!streamToken) return null;
-            headers.set("Cookie", `${sessionCookiePrefix()}better-auth.session_token=${streamToken}`);
-        } else if (headerToken) {
-            headers.set("Cookie", `${sessionCookiePrefix()}better-auth.session_token=${headerToken}`);
-        } else if (existingCookie) {
+        if (existingCookie) {
             headers.set("Cookie", existingCookie);
         }
         const auth = await this.getAuth();
@@ -228,34 +207,6 @@ export class AuthService {
         if (!res.ok) return null;
         const data = await res.json() as any;
         return data?.user ? data : null;
-    }
-
-    // --- Desktop one-time tokens ---
-
-    createPendingToken(token: string, sessionToken: string) {
-        if (this.pendingTokens.size >= 1000) this.sweepPendingTokens();
-        this.pendingTokens.set(token, { sessionToken, expires: Date.now() + 60_000 });
-    }
-
-    /** Short-lived credential for media/WebSocket URLs where browsers cannot set headers. */
-    createStreamToken(sessionToken: string): { token: string; expiresAt: number } {
-        if (this.streamTokens.size >= 5000) this.sweepPendingTokens();
-        while (this.streamTokens.size >= 5000) {
-            const oldest = this.streamTokens.keys().next().value;
-            if (!oldest) break;
-            this.streamTokens.delete(oldest);
-        }
-        const token = randomBytes(24).toString("base64url");
-        const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
-        this.streamTokens.set(token, { sessionToken, expires: expiresAt });
-        return { token, expiresAt };
-    }
-
-    takePendingToken(token: string): string | null {
-        const entry = this.pendingTokens.get(token);
-        this.pendingTokens.delete(token);
-        if (!entry || entry.expires < Date.now()) return null;
-        return entry.sessionToken;
     }
 
     // --- Shares ---
@@ -594,7 +545,6 @@ export class AuthService {
     }
 
     close() {
-        clearInterval(this.tokenSweep);
         this.handle_.close();
     }
 }

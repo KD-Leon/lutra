@@ -35,22 +35,9 @@ export default {
 		days: "{count} 天",
 	},
 	mobile: {
-		notes: "文档",
 		noteCount: {
 			one: "{count} 篇文档",
 			other: "{count} 篇文档",
 		},
-		all: "全部",
-		newFolder: "新建文件夹",
-		nothingHereYet: "这里还没有内容",
-		tapToCreateBefore: "点击",
-		tapToCreateAfter: "按钮写下第一篇文档。",
-		noAdditionalText: "没有更多正文",
-		newNote: "新建文档",
-		searchPlaceholder: "搜索文档",
-		clear: "清除",
-		searchHint: "搜索你的全部文档。",
-		searching: "搜索中…",
-		noMatches: "没有找到“{query}”。",
 	},
 } satisfies typeof home;

@@ -16,9 +16,10 @@ export default {
 		export: "导出",
 	},
 	inviteTitle: "邀请协作",
-	inviteSubtitle: "通过邮箱邀请他人查看或编辑此文档",
+	inviteSubtitle: "通过 Lutra 账号或邮箱邀请他人查看或编辑此文档",
 	shareWithEmail: "通过邮箱共享",
-	emailPlaceholder: "user@example.com",
+	emailPlaceholder: "Lutra 账号或邮箱",
+	accountMissing: "未找到已启用的 Lutra 账号。请核对账号，或让对方先保存登录凭据。",
 	permission: {
 		view: "查看",
 		edit: "编辑",

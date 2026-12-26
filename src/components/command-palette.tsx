@@ -3,14 +3,13 @@ import { useNavigate } from "react-router";
 import { useNotes } from "@/context/notes-context";
 import { useFolders } from "@/context/folders-context";
 import { useAuth } from "@/context/auth-context";
-import { useTabNavigate } from "@/context/tabs-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useHotkeys, isMac } from "@/lib/hotkeys";
 import { toggleDarkMode } from "@/lib/dark-mode";
 import type { Note } from "@/lib/adapter";
 import { useT } from "@/i18n";
 import { Dialog } from "./dialog";
-import { DEFAULT_NOTE_TITLE, isDefaultNoteTitle } from "@/lib/note-preview";
+import { isDefaultNoteTitle } from "@/lib/note-preview";
 
 type CommandItem = {
     id: string;
@@ -31,7 +30,6 @@ export function CommandPalette() {
     const inputRef = useRef<HTMLInputElement>(null);
     const listRef = useRef<HTMLDivElement>(null);
     const navigate = useNavigate();
-    const tabNavigate = useTabNavigate();
     const { notes } = useNotes();
     const adapter = useAdapter();
     const { folders, selectFolder } = useFolders();
@@ -53,9 +51,9 @@ export function CommandPalette() {
 
     const createNewNote = useCallback(() => {
         const id = crypto.randomUUID();
-        tabNavigate(`/note/${id}`, { titleKey: "common.newNote" });
+        navigate(`/note/${id}`);
         close();
-    }, [tabNavigate, close]);
+    }, [navigate, close]);
 
     const toggleDark = useCallback(() => {
         toggleDarkMode();
@@ -94,12 +92,12 @@ export function CommandPalette() {
                 title,
                 subtitle: n.preview || undefined,
                 section: t("palette.notes"),
-                action: () => { tabNavigate(`/note/${n.id}`, { title: n.title || DEFAULT_NOTE_TITLE }); close(); },
+                action: () => { navigate(`/note/${n.id}`); close(); },
             });
         }
 
         return items;
-    }, [notes, folders, createNewNote, toggleDark, navigate, tabNavigate, selectFolder, close, isAnonymous, signOut, t]);
+    }, [notes, folders, createNewNote, toggleDark, navigate, selectFolder, close, isAnonymous, signOut, t]);
 
     // Body matches come from the server: the notes list carries no `content`
     // (a long-standing payload optimisation), so nothing here can grep bodies.
@@ -136,10 +134,10 @@ export function CommandPalette() {
                 title: isDefaultNoteTitle(n.title) ? t("common.untitled") : n.title!.trim(),
                 subtitle: n.preview || undefined,
                 section: t("palette.inNoteText"),
-                action: () => { tabNavigate(`/note/${n.id}`, { title: n.title || DEFAULT_NOTE_TITLE }); close(); },
+                action: () => { navigate(`/note/${n.id}`); close(); },
             }));
         return extra.length ? [...filtered, ...extra] : filtered;
-    }, [filtered, bodyHits, tabNavigate, close, t]);
+    }, [filtered, bodyHits, navigate, close, t]);
 
     useEffect(() => { setSelected(0); }, [query]);
 

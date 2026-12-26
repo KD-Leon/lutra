@@ -19,6 +19,7 @@ import type { Share, Profile } from "@/lib/adapter";
 import { popover } from "@/lib/motion";
 import { useT } from "@/i18n";
 import { Select } from "./select";
+import { CollaboratorAvatar, type Collaborator } from "./collaborator-avatar";
 
 type Tab = "share" | "publish" | "export";
 type AccessMode = "collab" | "view" | "edit";
@@ -46,7 +47,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     onClose: () => void;
     initialTab?: Tab;
     documentTitle?: string;
-    collaborators?: { id: string; name: string; color: string; editing?: boolean }[];
+    collaborators?: Collaborator[];
 }) {
     const t = useT();
     const adapter = useAdapter();
@@ -154,8 +155,8 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
             setEmail("");
             await refreshShares();
         } catch (e) {
-            console.error("Share failed:", e);
-            toast.error(t("errors.adapter.createShare"));
+            toast.error(t(e instanceof Error && "status" in e && e.status === 404
+                ? "share.accountMissing" : "errors.adapter.createShare"));
         } finally {
             setInviting(false);
         }
@@ -440,13 +441,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
                             </span>
                             <span className="flex -space-x-1.5 shrink-0">
                                 {collaborators.slice(0, 4).map((c) => (
-                                    <img
-                                        key={c.id}
-                                        src={`https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${encodeURIComponent(c.id)}`}
-                                        alt={c.name}
-                                        className="h-5 w-5 rounded-full border-2 bg-[var(--color-card)]"
-                                        style={{ borderColor: c.color }}
-                                    />
+                                    <CollaboratorAvatar key={c.id} collaborator={c} />
                                 ))}
                             </span>
                             {collaborators.length > 4 && (
@@ -472,7 +467,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
                         </p>
                         <div className="mt-2.5 flex items-center gap-1.5">
                             <input
-                                type="email"
+                                type="text"
                                 value={email}
                                 onChange={(e) => setEmail(e.target.value)}
                                 onKeyDown={(e) => e.key === "Enter" && handleInvite()}

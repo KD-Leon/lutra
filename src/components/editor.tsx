@@ -1,18 +1,21 @@
+import { collaboratorImage } from "@/lib/lutra-account";
 import { memo, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCreateBlockNote, RenderInPortalElement } from "@blocknote/react";
-import { ThreadsSidebar, useThreads } from "@blocknote/react/comments";
+import { CommentMarkers } from "./comment-markers";
+import { CommentsSidebarPanel } from "./comments-sidebar";
 import { BlockNoteView } from "@blocknote/mantine";
 import { createUserStore, type BlockNoteEditor } from "@blocknote/core";
 import { CommentsExtension, ThreadStoreAuth, type CommentData, type ThreadData } from "@blocknote/core/comments";
 import "@blocknote/mantine/style.css";
 import "@/styles/blocknote-overrides.css";
-import { withCollaboration, _prosemirrorJSONToBlocks, blocksToYXmlFragment, YjsThreadStore } from "@blocknote/core/yjs";
+import { withCollaboration, YjsThreadStore } from "@blocknote/core/yjs";
 import { zh as zhDictionary, en as enDictionary } from "@blocknote/core/locales";
 import { useDebouncedCallback } from "use-debounce";
-import { normalizeSeedDoc, type PMJson } from "@/lib/note-seed";
 import { deriveTitle } from "@/lib/note-preview";
 import { uploadImageFile } from "@/lib/upload-media";
 import { SaveIndicator } from "./sync-status";
+import { CollaboratorAvatar, type Collaborator } from "./collaborator-avatar";
+import { CommentPopovers } from "./comment-popovers";
 import { registerNoteFlusher } from "@/lib/note-flush";
 import * as Y from "yjs";
 import { ySyncPluginKey } from "y-prosemirror";
@@ -30,39 +33,44 @@ import { useIsDark } from "@/lib/dark-mode";
 
 type EditorInstance = BlockNoteEditor;
 
-
-export type Collaborator = { name: string; color: string; id: string; editing?: boolean };
-
-function useCollaborators(awareness: Awareness, localClientId: number) {
+function useCollaborators(awareness: Awareness, localClientId: number, users: ReturnType<typeof createUserStore>) {
     const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
     useEffect(() => {
         const update = () => {
             // Dedupe by user id so the same account in multiple tabs only shows once.
             const others = new Map<string, Collaborator>();
             awareness.getStates().forEach((state, clientId) => {
-                if (clientId !== localClientId && state.user) {
-                    const user = state.user as Collaborator;
-                    const id = user.id || `client:${clientId}`;
+                const user = state.user;
+                if (clientId !== localClientId && typeof user?.name === "string") {
+                    const id = typeof user.id === "string" && user.id ? user.id : `client:${clientId}`;
                     const editing = Boolean((state as { editing?: unknown }).editing);
                     const existing = others.get(id);
-                    if (!existing) others.set(id, { ...user, id, editing });
+                    if (!existing) others.set(id, {
+                        id, name: user.name, color: user.color, editing,
+                        avatarUrl: users.getUser(id)?.avatarUrl,
+                    });
                     else if (editing) existing.editing = true;
                 }
             });
             setCollaborators([...others.values()]);
         };
+        const unsubscribe = users.store.subscribe(update);
         awareness.on("change", update);
         update();
-        return () => awareness.off("change", update);
-    }, [awareness, localClientId]);
+        return () => {
+            unsubscribe();
+            awareness.off("change", update);
+        };
+    }, [awareness, localClientId, users]);
+
+    const visibleIds = collaborators.slice(0, 4).map(({ id }) => id).filter(id => /^[a-zA-Z0-9_-]+$/.test(id)).join(",");
+    useEffect(() => {
+        if (visibleIds) void users.loadUsers(visibleIds.split(","));
+    }, [visibleIds, users]);
     return collaborators;
 }
 
-function dicebearUrl(seed: string) {
-    return `https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${encodeURIComponent(seed)}`;
-}
-
-// Anonymous accounts all share the name "Anonymous" — add a short suffix so
+// Older anonymous accounts share the name "Anonymous" — add a short suffix so
 // collaborators can tell each other apart in the presence bar and cursor labels.
 function collabDisplayName(user: { id?: string; name?: string } | null | undefined, anonymousLabel: string): string {
     const raw = user?.name?.trim();
@@ -97,21 +105,6 @@ class EditorThreadStoreAuth extends ThreadStoreAuth {
     canDeleteReaction(comment: CommentData, emoji?: string) {
         return this.canEdit() && (!emoji || comment.reactions.some((r) => r.emoji === emoji && r.userIds.includes(this.userId())));
     }
-}
-
-function CommentsSidebarPanel() {
-    const t = useT();
-    const threads = useThreads();
-    return (
-        <div className="flex flex-col gap-2 p-3 text-[var(--color-ink)]">
-            <div className="text-[12px] font-medium text-[var(--color-ink-muted)]">{t("editor.comments.title")}</div>
-            {threads.size === 0 ? (
-                <p className="text-[12.5px] text-[var(--color-ink-muted)]">{t("editor.comments.empty")}</p>
-            ) : (
-                <ThreadsSidebar filter="all" />
-            )}
-        </div>
-    );
 }
 
 // Custom remote cursor with an always-visible name tag (BlockNote's default
@@ -170,14 +163,13 @@ function hasMeaningfulContent(json: any): boolean {
     return found;
 }
 
-function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, compact = false, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; compact?: boolean; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean }) {
+function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean }) {
     const t = useT();
     const language = useLanguage();
     const dark = useIsDark();
     const { saveNote } = useNotesActions();
     const adapter = useAdapter();
     const { user } = useAuth();
-    const isTauri = "__TAURI_INTERNALS__" in window;
     const shared = !!shareToken || initialMeta?.permission === "view" || initialMeta?.permission === "edit";
     const [ready, setReady] = useState(false);
     useEffect(() => {
@@ -236,7 +228,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const provider = useMemo(
         () => new KernProvider(noteId, ydoc, {
             connect: false,
-            skipPersistence: isTauri,
+            cacheOwner: user?.id,
             shared,
             shareToken,
             onContentReset: () => {
@@ -248,38 +240,35 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                 accessRevokedRef.current?.();
             },
         }),
-        [noteId, ydoc, shareToken, shared, saveGuardRef]
+        [noteId, ydoc, shareToken, shared, saveGuardRef, user?.id]
     );
 
     const userIdRef = useRef(user?.id || "anon");
     userIdRef.current = user?.id || "anon";
-    const commentsAvailable = !isTauri;
     const commentThreadStore = useMemo(() => {
-        if (!commentsAvailable) return null;
         const auth = new EditorThreadStoreAuth(() => userIdRef.current, () => !readOnlyRef.current);
         return new YjsThreadStore(userIdRef.current, ydoc.getMap("threads"), auth);
-    }, [ydoc, commentsAvailable]);
-    const commentUserStore = useMemo(() => createUserStore(async (ids) => {
+    }, [ydoc]);
+    const userStore = useMemo(() => createUserStore(async (ids) => {
         const users = await adapter.resolveUsers(ids);
         return users.map((u) => ({
             id: u.id,
             username: collabDisplayName({ id: u.id, name: u.name ?? undefined }, t("editor.anonymous")),
-            avatarUrl: u.image || dicebearUrl(u.id),
+            avatarUrl: collaboratorImage(u.image),
         }));
     }), [adapter, t]);
 
-    // Custom placeholders: first block = title, following empty blocks = body.
     const dictionary = useMemo(() => {
         const base = language === "zh" ? zhDictionary : enDictionary;
         return {
             ...base,
             placeholders: {
                 ...base.placeholders,
-                default: language === "zh" ? "开始写作…" : "Start writing…",
-                heading: language === "zh" ? "无标题" : "Untitled",
+                default: t("editor.startWriting"),
+                heading: t("common.untitled"),
             },
         };
-    }, [language]);
+    }, [language, t]);
     // Use the classic `yjs` + `y-prosemirror` collaboration extension from
     // `@blocknote/core/yjs` (NOT the default `collaboration` option, which targets
     // the optional `@y/*` peer packages we do not install).
@@ -287,7 +276,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         dictionary,
         isEditable: !readOnlyRef.current,
         uploadFile: (file: File) => uploadImageFile(file, noteId, shareToken),
-        extensions: commentThreadStore ? [CommentsExtension({ threadStore: commentThreadStore, resolveUsers: commentUserStore })] : [],
+        extensions: [CommentsExtension({ threadStore: commentThreadStore, resolveUsers: userStore }), CommentMarkers()],
         collaboration: {
             fragment: ydoc.getXmlFragment("default"),
             provider: { awareness: provider.awareness },
@@ -346,8 +335,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     // Save cached latest PM JSON to the store. Reading from latestContentRef
     // avoids touching ProseMirror state during transactions or unmount.
     const saveNow = useCallback(() => {
-        const desktop = "__TAURI_INTERNALS__" in window;
-        if ((!user && !desktop) || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return Promise.resolve();
+        if (!user || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return Promise.resolve();
         const content = latestContentRef.current;
         if (!content) return Promise.resolve();
         if (!contentLoadedRef.current && !deriveTitle(content).trim()) return Promise.resolve();
@@ -459,7 +447,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         if (shared) return;
         const onBeforeUnload = () => {
             if (saveGuardRef?.current || contentLoadedRef.current === false) return;
-            if (!isTauri && latestContentRef.current && latestContentRef.current !== lastSavedRef.current) {
+            if (latestContentRef.current && latestContentRef.current !== lastSavedRef.current) {
                 const content = latestContentRef.current;
                 try { navigator.sendBeacon(apiUrl("/api/notes"), new Blob([JSON.stringify({ id: noteId, title: deriveTitle(content), content, fromEditor: true })], { type: "application/json" })); } catch {}
             }
@@ -522,7 +510,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const handleCanvasMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
         if (readOnlyRef.current) return;
         const target = e.target as HTMLElement | null;
-        if (!target) return;
+        if (!target || !e.currentTarget.contains(target)) return;
         if (target.closest(".ProseMirror")) return;
         if (target.closest("a, button, input, textarea, [contenteditable='true'], [role='button']")) return;
         const ed = editorRef.current;
@@ -548,47 +536,12 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         }
     }, []);
 
-    // Apply a stored PM JSON snapshot into the mounted BlockNote editor using
-    // BlockNote's official converters so block ids/schema stay valid and sync via Yjs.
-    const bootstrapRef = useRef<PMJson | null>(null);
-    const applySnapshot = useCallback((parsed: PMJson | null): boolean => {
-        const ed = editorRef.current;
-        if (!parsed || !ed) return false;
-        try {
-            const currentJson = ed.prosemirrorState?.doc.toJSON();
-            if (currentJson && hasMeaningfulContent(currentJson)) return true;
-            const normalized = normalizeSeedDoc(parsed);
-            if (!normalized) return true;
-            const blocks = _prosemirrorJSONToBlocks(ed as any, normalized);
-            if (!blocks || !blocks.length) return true;
-            const frag = ydoc.getXmlFragment("default");
-            if (frag.length > 0) frag.delete(0, frag.length);
-            blocksToYXmlFragment(ed as any, blocks as any, frag);
-            setTimeout(() => {
-                const str = safeDocString(ed);
-                latestContentRef.current = str || latestContentRef.current;
-                lastSavedRef.current = latestContentRef.current;
-            }, 50);
-            return true;
-        } catch (e) {
-            console.warn("[kern] Failed to seed editor content:", e);
-            return false;
-        }
-    }, [ydoc]);
-
-    // Try applying a deferred bootstrap snapshot once the BlockNoteView is mounted.
-    useEffect(() => {
-        if (!ready || !bootstrapRef.current) return;
-        const pending = bootstrapRef.current;
-        if (applySnapshot(pending)) bootstrapRef.current = null;
-    }, [ready, applySnapshot]);
-
     // Load content into the Yjs doc (preserves the original anti-duplication strategy).
     useEffect(() => {
         let cancelled = false;
         contentLoadedRef.current = false;
 
-        if (shared && !isTauri) {
+        if (shared) {
             const timeout = setTimeout(() => setSyncDelayed(true), 8000);
             provider.whenSynced.then(() => {
                 clearTimeout(timeout);
@@ -602,33 +555,10 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             };
         }
 
-        if (isTauri) {
-            (async () => {
-                let content: string | undefined;
-                try {
-                    const { invoke } = await import("@tauri-apps/api/core");
-                    const local = await invoke<{ content?: string } | null>("get_note", { id: noteId });
-                    content = local?.content;
-                } catch (e) {
-                    console.warn("[kern] Desktop bootstrap read failed:", e);
-                }
-                if (cancelled) return;
-                if (content) {
-                    bootstrapRef.current = normalizeSeedDoc(content);
-                    if (bootstrapRef.current) applySnapshot(bootstrapRef.current);
-                } else {
-                    ensureStarterDoc();
-                }
-                contentLoadedRef.current = true;
-                setReady(true);
-            })();
-            return () => { cancelled = true; };
-        }
-
         const persistenceReady = provider.persistence
             ? provider.persistence.whenSynced
             : Promise.resolve();
-        Promise.race([persistenceReady, new Promise((r) => setTimeout(r, compact ? 400 : 150))])
+        Promise.race([persistenceReady, new Promise((r) => setTimeout(r, 150))])
             .then(() => { if (!cancelled) setReady(true); });
 
         // Only the server converts stored JSON to Yjs. Independently seeding
@@ -640,10 +570,10 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         });
 
         return () => { cancelled = true; };
-    }, [noteId, ydoc, provider, shared, compact, applySnapshot, ensureStarterDoc]);
+    }, [noteId, ydoc, provider, shared, ensureStarterDoc]);
 
     useEffect(() => {
-        if (user && !isTauri) provider.connect();
+        if (user) provider.connect();
     }, [user, provider]);
 
     const saveNowRef = useRef(saveNow);
@@ -651,10 +581,10 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
 
     useEffect(() => registerNoteFlusher(noteId, async () => {
         debouncedSave.cancel();
-        if (!isTauri && !readOnlyRef.current) await provider.flush();
+        if (!readOnlyRef.current) await provider.flush();
         await savePromiseRef.current;
         await saveNowRef.current();
-    }), [noteId, debouncedSave, provider, isTauri]);
+    }), [noteId, debouncedSave, provider]);
 
     useEffect(() => () => {
         if (saveGuardRef?.current) {
@@ -677,7 +607,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         }
     }, [provider, ydoc, debouncedSave, finalizeSession, stopTyping]);
 
-    const collaborators = useCollaborators(provider.awareness, ydoc.clientID);
+    const collaborators = useCollaborators(provider.awareness, ydoc.clientID, userStore);
 
     useEffect(() => {
         onCollaboratorsChange?.(collaborators);
@@ -697,34 +627,28 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     }
 
     const placeholderVars = {
-        "--kern-title-placeholder": JSON.stringify(language === "zh" ? "无标题" : "Untitled"),
-        "--kern-body-placeholder": JSON.stringify(language === "zh" ? "开始写作…" : "Start writing…"),
+        "--kern-body-placeholder": JSON.stringify(t("editor.startWriting")),
     } as React.CSSProperties;
 
-    const showCommentsSidebar = commentsOpen && commentsAvailable && !compact;
+    const showCommentsSidebar = commentsOpen;
 
     return (
         <div
             style={placeholderVars}
-            className={compact ? "relative" : "relative mx-auto w-full max-w-[1120px]"}
+            className="relative mx-auto w-full max-w-[1120px]"
             data-font="sans"
         >
-            <div className={`flex ${compact ? "" : "items-start gap-4"}`}>
+            <div className="flex flex-col md:flex-row items-start gap-4">
                 <div
                     ref={canvasRef}
                     onMouseDown={handleCanvasMouseDown}
-                    className={`relative ${compact ? "min-h-[200px]" : "min-h-[500px] flex-1 min-w-0 max-w-[760px] mx-auto"} ${readOnly ? "" : "cursor-text"}`}
+                    className={`relative min-h-[500px] w-full md:flex-1 min-w-0 max-w-[760px] mx-auto ${readOnly ? "" : "cursor-text"}`}
                 >
                     {!onCollaboratorsChange && collaborators.length > 0 && (
                         <div className="absolute top-5 right-6 z-20 flex items-center -space-x-2">
                             {collaborators.map((c) => (
                                 <div key={c.id} className="relative group">
-                                    <img
-                                        src={dicebearUrl(c.id)}
-                                        alt={c.name}
-                                        className="w-7 h-7 rounded-full border-2 bg-[var(--color-paper)]"
-                                        style={{ borderColor: c.color }}
-                                    />
+                                    <CollaboratorAvatar collaborator={c} size="large" />
                                     <span className="absolute -bottom-6 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded text-[10px] whitespace-nowrap bg-[var(--color-ink)] text-[var(--color-paper)] opacity-0 group-hover:opacity-100 transition-opacity pointer-events-none">
                                         {c.name}
                                     </span>
@@ -733,13 +657,15 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                         </div>
                     )}
 
-                    <div className={`${compact ? "kern-bn-compact" : "kern-bn-page"} ${showLines ? "editor-ruled-bg" : ""}`}>
+                    <div className={`kern-bn-page ${showLines ? "editor-ruled-bg" : ""}`}>
                         <BlockNoteView
                             editor={editor}
                             theme={dark ? "dark" : "light"}
                             editable={!readOnly}
-                            className={`kern-blocknote ${readOnly ? "select-text" : ""}`}
+                            comments={false}
+                            className={`kern-blocknote ${readOnly ? "kern-readonly select-text" : ""}`}
                         >
+                            <CommentPopovers />
                             {showCommentsSidebar && commentsSidebarEl && (
                                 <RenderInPortalElement target={commentsSidebarEl}>
                                     <CommentsSidebarPanel />
@@ -748,9 +674,9 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                         </BlockNoteView>
                     </div>
 
-                    {!readOnly && !shareToken && !compact && (
+                    {!readOnly && !shareToken && (
                         <div className="pointer-events-none absolute bottom-4 right-6 z-10">
-                            <SaveIndicator saveState={saveState} cloudConnected={provider.connected} />
+                            <SaveIndicator saveState={saveState} />
                         </div>
                     )}
                 </div>
@@ -759,7 +685,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                     <aside
                         ref={setCommentsSidebarEl}
                         aria-label={t("editor.comments.title")}
-                        className="w-full md:w-80 shrink-0 md:sticky md:top-16 rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] overflow-hidden md:max-h-[calc(100vh-7rem)] md:overflow-y-auto"
+                        className="w-full md:w-80 shrink-0 sticky bottom-2 z-10 md:bottom-auto md:top-16 rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] shadow-card overflow-x-hidden max-h-[38dvh] md:max-h-[calc(100vh-7rem)] overflow-y-auto"
                     />
                 )}
             </div>

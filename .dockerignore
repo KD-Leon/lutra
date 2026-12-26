@@ -4,8 +4,6 @@ data
 backups
 .wrangler
 .wrangler-state
-src-tauri/target
-src-tauri/gen
 .git
 .env
 .env.*

@@ -1,14 +1,8 @@
+import { flushOpenNotes } from "@/lib/note-flush";
 import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
 import { useAdapter } from "./adapter-context";
-import { isTauriMobile } from "@/lib/platform";
+import type { User } from "@/lib/adapter";
 import { useT } from "@/i18n";
-
-type User = {
-    id: string;
-    email?: string;
-    name?: string;
-    isAnonymous?: boolean;
-};
 
 type AuthContextType = {
     user: User | null;
@@ -36,7 +30,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, [adapter]);
 
     const signOut = useCallback(async () => {
+        await flushOpenNotes();
         await adapter.signOut();
+        window.location.replace("/");
         setUser(null);
     }, [adapter]);
 
@@ -91,7 +87,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
     return (
         <AuthContext.Provider value={{ user, loading, failed, signIn, signOut, retry }}>
-            {failed && !isTauriMobile && <AuthErrorBanner onRetry={retry} />}
+            {failed && <AuthErrorBanner onRetry={retry} />}
             {children}
         </AuthContext.Provider>
     );

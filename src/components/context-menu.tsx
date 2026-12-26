@@ -26,7 +26,7 @@ export function useContextMenu() {
 
 const itemClass = "flex w-full cursor-pointer select-none items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[13px] text-left outline-none transition-colors data-[highlighted]:bg-[var(--color-sidebar-active)]";
 
-function MenuItems({ items, onClose }: { items: ContextMenuItem[]; onClose: () => void }) {
+export function MenuItems({ items, onClose }: { items: ContextMenuItem[]; onClose?: () => void }) {
     return (
         <>
             {items.map((item, index) => {
@@ -39,7 +39,7 @@ function MenuItems({ items, onClose }: { items: ContextMenuItem[]; onClose: () =
                             {item.colors.map((color) => (
                                 <DropdownMenu.Item
                                     key={color}
-                                    onSelect={() => { onClose(); item.onSelectColor(color); }}
+                                    onSelect={() => { onClose?.(); item.onSelectColor(color); }}
                                     aria-label={color}
                                     className={`p-0.5 cursor-pointer rounded-full outline-none transition-transform data-[highlighted]:ring-2 data-[highlighted]:ring-[var(--color-ink-muted)] data-[highlighted]:ring-offset-1 data-[highlighted]:ring-offset-[var(--color-card)] ${item.activeColor === color ? "ring-2 ring-[var(--color-ink-muted)] ring-offset-1 ring-offset-[var(--color-card)]" : ""}`}
                                 >
@@ -73,7 +73,7 @@ function MenuItems({ items, onClose }: { items: ContextMenuItem[]; onClose: () =
                 return (
                     <DropdownMenu.Item
                         key={index}
-                        onSelect={() => { onClose(); item.onSelect(); }}
+                        onSelect={() => { onClose?.(); item.onSelect(); }}
                         className={`${itemClass} ${item.danger ? "text-red-500" : "text-[var(--color-ink)]"}`}
                     >
                         {item.icon && (

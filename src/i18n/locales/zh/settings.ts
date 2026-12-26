@@ -93,16 +93,8 @@ export default {
 	delete: "删除",
 	deleteFailed: "无法删除账户。",
 	mobile: {
-		title: "设置",
-		account: "账户",
 		appUser: "Lutra 用户",
-		appearance: "外观",
 		darkMode: "深色模式",
-		notes: "文档",
-		trash: "回收站",
-		yourPage: "我的页面",
-		openSite: "打开网站",
-		privacyPolicy: "隐私政策",
 		deleteAccount: "删除账户",
 	},
 } satisfies typeof settings;

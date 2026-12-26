@@ -14,9 +14,10 @@ const share = {
 		export: "Export",
 	},
 	inviteTitle: "Invite collaborators",
-	inviteSubtitle: "Invite people by email to view or edit this note",
+	inviteSubtitle: "Invite people by Lutra ID or email to view or edit this note",
 	shareWithEmail: "Share with email",
-	emailPlaceholder: "user@example.com",
+	emailPlaceholder: "Lutra ID or email",
+	accountMissing: "No active Lutra account found. Check the ID or ask the recipient to save their credentials first.",
 	permission: {
 		view: "View",
 		edit: "Edit",

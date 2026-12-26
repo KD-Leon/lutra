@@ -14,6 +14,7 @@ export default {
 	tasks: "任务",
 	calendar: "日历",
 	notAvailable: "此功能尚未开放。",
+	sharing: "共享与发布",
 	sharedWithMe: "与我共享",
 	sharedByMe: "我共享的",
 	published: "已发布",

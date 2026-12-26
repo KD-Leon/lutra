@@ -16,3 +16,7 @@ export async function flushNote(noteId: string): Promise<void> {
     const flush = flushers.get(noteId);
     if (flush) await flush();
 }
+
+export async function flushOpenNotes() {
+    await Promise.all(Array.from(flushers.values(), flush => flush()));
+}

@@ -7,7 +7,7 @@ import path from "path";
 const workerTarget = "http://localhost:8787";
 // /shared must stay on Vite in dev so its SPA route loads the dev bundle; the
 // server's /shared/:token page only rewrites OG tags onto the production build.
-const workerRoutes = ["/api", "/u", "/privacy", "/.well-known"];
+const workerRoutes = ["/api", "/u", "/privacy"];
 
 export default defineConfig({
     plugins: [react(), tailwindcss()],

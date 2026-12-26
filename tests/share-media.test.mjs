@@ -107,5 +107,8 @@ test('a link keeps its URL and grants access to collaborator images only while a
     })).json();
     const preview = await request('reader', 'GET', `/api/shared/${invite.token}`);
     assert.doesNotMatch(preview.body, /og:image/);
+    const redirect = preview.body.match(/http-equiv="refresh" content="0;url=([^"]+)"/);
+    assert.ok(redirect);
+    assert.equal(new URL(redirect[1]).pathname, `/shared/${invite.token}`);
     assert.equal((await request('reader', 'GET', `/api/notes/n/meta?share=${invite.token}`)).json().permission, 'view');
 });

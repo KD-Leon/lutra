@@ -1,8 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { useNavigate } from "react-router";
-import { ArrowLeft, FileText, Loader2, type LucideIcon } from "lucide-react";
+import { FileText, Loader2, type LucideIcon } from "lucide-react";
 import { useT } from "@/i18n";
-import { isTauriMobile } from "@/lib/platform";
 import { Dialog } from "./dialog";
 
 export function LibraryList({ title, status, count, empty, icon: Icon, retry, action, children }: {
@@ -16,11 +14,9 @@ export function LibraryList({ title, status, count, empty, icon: Icon, retry, ac
     children: ReactNode;
 }) {
     const t = useT();
-    const navigate = useNavigate();
     return (
-        <section className="mx-auto max-w-[1080px] px-5 py-7 sm:px-10 sm:py-9" style={isTauriMobile ? { paddingBlock: "calc(env(safe-area-inset-top) + 1rem) calc(env(safe-area-inset-bottom) + 1rem)" } : undefined}>
+        <section className="mx-auto max-w-[1080px] px-5 py-7 sm:px-10 sm:py-9">
             <header className="flex items-center justify-between gap-3 mb-6">
-                {isTauriMobile && <button aria-label={t("common.back")} onClick={() => window.history.length > 1 ? navigate(-1) : navigate("/m")}><ArrowLeft size={20} /></button>}
                 <div className="flex-1">
                     <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-ink)]">{title}</h1>
                     {status === "ready" && <p className="mt-1.5 text-xs text-[var(--color-ink-muted)]">{t(count === 1 ? "home.mobile.noteCount.one" : "home.mobile.noteCount.other", { count })}</p>}

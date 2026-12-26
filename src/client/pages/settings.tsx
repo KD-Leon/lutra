@@ -1,3 +1,5 @@
+import { LutraDialog } from "@/components/lutra-credentials";
+import { lutraAvatar, lutraNumber } from "@/lib/lutra-account";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
@@ -26,7 +28,6 @@ import { authClient } from "@/lib/auth-client";
 import { useAuth } from "@/context/auth-context";
 import { useAdapter } from "@/context/adapter-context";
 import type { Profile } from "@/lib/adapter";
-import { isTauri } from "@/lib/platform";
 import { setDarkMode, useIsDark } from "@/lib/dark-mode";
 import { setLanguage, useLanguage, useT } from "@/i18n";
 import type { Language } from "@/i18n";
@@ -155,6 +156,9 @@ function AccountSection() {
     const navigate = useNavigate();
     const adapter = useAdapter();
     const { user, signOut } = useAuth();
+    const [credentialDialog, setCredentialDialog] = useState<"edit" | "claim" | "login" | "change" | null>(null);
+    const dialog = credentialDialog && <LutraDialog mode={credentialDialog} name={user?.name ?? ""} image={user?.image} temporary={user?.isAnonymous}
+        onClose={() => setCredentialDialog(null)} />;
     const isAnonymous = !user || user.isAnonymous || !user.email;
 
     const [passkeys, setPasskeys] = useState<PasskeyRecord[]>([]);
@@ -181,7 +185,7 @@ function AccountSection() {
     }, []);
 
     useEffect(() => {
-        if (isAnonymous || isTauri) return;
+        if (isAnonymous) return;
         void loadPasskeys();
     }, [isAnonymous, loadPasskeys]);
 
@@ -240,7 +244,15 @@ function AccountSection() {
     if (isAnonymous) {
         return (
             <div className="space-y-6">
+                {dialog}
                 <Group label={t("settings.nav.account")}>
+                    {user?.isAnonymous ? <Card>
+                        <Row icon={<KeyRound size={16} />} title={lutraNumber(user.email) ?? t("auth.lutra.pending")}
+                            description={t("auth.lutra.expiry")}
+                            trailing={<SecondaryButton onClick={() => setCredentialDialog("claim")}>{t("auth.lutra.claim")}</SecondaryButton>} />
+                        <Row icon={<UserRound size={16} />} title={t("auth.lutra.switch")}
+                            trailing={<SecondaryButton onClick={() => setCredentialDialog("login")}>{t("auth.lutra.login")}</SecondaryButton>} />
+                    </Card> :
                     <Card>
                         <Row
                             icon={<UserRound size={16} />}
@@ -255,18 +267,19 @@ function AccountSection() {
                                 </SecondaryButton>
                             }
                         />
-                    </Card>
+                    </Card>}
                 </Group>
             </div>
         );
     }
 
     const displayName = user?.name || user?.email || t("settings.mobile.appUser");
-    const initial = displayName.trim().charAt(0).toUpperCase() || "?";
+    const initial = lutraAvatar(user?.image) ?? (displayName.trim().charAt(0).toUpperCase() || "?");
     const deletingPasskeyName = pendingDeletePasskey?.name || t("settings.account.unnamedPasskey");
 
     return (
         <div className="space-y-6">
+            {dialog}
             <Group label={t("settings.groups.profile")}>
                 <Card>
                     <div className="flex items-center gap-4 px-4 py-4 sm:px-5">
@@ -279,7 +292,7 @@ function AccountSection() {
                         <div className="min-w-0 flex-1">
                             <p className="truncate text-[14.5px] font-semibold text-[var(--color-ink)]">{displayName}</p>
                             {user?.email && (
-                                <p className="mt-0.5 truncate text-[12.5px] text-[var(--color-ink-muted)]">{user.email}</p>
+                                <p className="mt-0.5 truncate text-[12.5px] text-[var(--color-ink-muted)]">{lutraNumber(user.email) ?? user.email}</p>
                             )}
                         </div>
                         <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-paper)] px-2.5 py-1 text-[11px] text-[var(--color-ink-muted)]">
@@ -290,84 +303,87 @@ function AccountSection() {
                 </Card>
             </Group>
 
-            {!isTauri && (
-                <Group label={t("settings.groups.security")}>
-                    <Card className="divide-y divide-[var(--color-border-warm)]/60">
+            <Group label={t("settings.groups.security")}>
+                <Card className="divide-y divide-[var(--color-border-warm)]/60">
+                    {lutraNumber(user.email) && <>
+                        <Row icon={<UserRound size={16} />} title={t("auth.lutra.nickname")}
+                            trailing={<SecondaryButton onClick={() => setCredentialDialog("edit")}>{t("auth.lutra.edit")}</SecondaryButton>} />
+                        <Row icon={<KeyRound size={16} />} title={t("auth.lutra.password")}
+                            trailing={<SecondaryButton onClick={() => setCredentialDialog("change")}>{t("auth.lutra.change")}</SecondaryButton>} />
+                    </>}
+                    <Row
+                        icon={<KeyRound size={16} />}
+                        title={t("settings.account.passkeys")}
+                        description={t("settings.account.passkeysDescription")}
+                    />
+
+                    {passkeysLoading ? (
                         <Row
-                            icon={<KeyRound size={16} />}
-                            title={t("settings.account.passkeys")}
-                            description={t("settings.account.passkeysDescription")}
+                            description={
+                                <span className="flex items-center gap-2 text-[12.5px] text-[var(--color-ink-muted)]">
+                                    <Loader2 size={14} className="animate-spin" />
+                                    {t("settings.account.passkeysLoading")}
+                                </span>
+                            }
                         />
-
-                        {passkeysLoading ? (
-                            <Row
-                                description={
-                                    <span className="flex items-center gap-2 text-[12.5px] text-[var(--color-ink-muted)]">
-                                        <Loader2 size={14} className="animate-spin" />
-                                        {t("settings.account.passkeysLoading")}
-                                    </span>
-                                }
-                            />
-                        ) : passkeysLoadFailed ? (
-                            <Row
-                                description={<span className="text-[12.5px] text-red-500">{t("settings.account.passkeysLoadFailed")}</span>}
-                                trailing={
-                                    <SecondaryButton onClick={() => void loadPasskeys()}>
-                                        <RotateCw size={13} />
-                                        {t("settings.publicSection.retry")}
-                                    </SecondaryButton>
-                                }
-                            />
-                        ) : passkeys.length === 0 ? (
-                            <Row
-                                description={<span className="text-[12.5px] text-[var(--color-ink-muted)]">{t("settings.account.noPasskeys")}</span>}
-                                trailing={
-                                    <SecondaryButton onClick={handleAddPasskey} disabled={addingPasskey}>
-                                        {addingPasskey ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                                        {t("settings.account.addPasskey")}
-                                    </SecondaryButton>
-                                }
-                            />
-                        ) : (
-                            <>
-                                {passkeys.map((passkey) => {
-                                    const addedOn = formatPasskeyDate(passkey.createdAt, language);
-                                    const passkeyLabel = passkey.name || t("settings.account.unnamedPasskey");
-                                    return (
-                                        <Row
-                                            key={passkey.id}
-                                            icon={<KeyRound size={15} />}
-                                            title={passkeyLabel}
-                                            description={addedOn ? t("settings.account.addedOn", { date: addedOn }) : undefined}
-                                            trailing={
-                                                <button
-                                                    type="button"
-                                                    onClick={() => setPendingDeletePasskey(passkey)}
-                                                    aria-label={`${t("settings.account.deletePasskey")}: ${passkeyLabel}`}
-                                                    title={t("settings.account.deletePasskey")}
-                                                    className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-red-500/10 hover:text-red-500"
-                                                >
-                                                    <Trash2 size={15} />
-                                                </button>
-                                            }
-                                        />
-                                    );
-                                })}
-                                <button
-                                    type="button"
-                                    onClick={handleAddPasskey}
-                                    disabled={addingPasskey}
-                                    className="flex w-full items-center gap-2 px-4 py-3 text-left text-[12.5px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-paper)]/50 hover:text-[var(--color-ink)] disabled:opacity-50 sm:px-5"
-                                >
+                    ) : passkeysLoadFailed ? (
+                        <Row
+                            description={<span className="text-[12.5px] text-red-500">{t("settings.account.passkeysLoadFailed")}</span>}
+                            trailing={
+                                <SecondaryButton onClick={() => void loadPasskeys()}>
+                                    <RotateCw size={13} />
+                                    {t("settings.publicSection.retry")}
+                                </SecondaryButton>
+                            }
+                        />
+                    ) : passkeys.length === 0 ? (
+                        <Row
+                            description={<span className="text-[12.5px] text-[var(--color-ink-muted)]">{t("settings.account.noPasskeys")}</span>}
+                            trailing={
+                                <SecondaryButton onClick={handleAddPasskey} disabled={addingPasskey}>
                                     {addingPasskey ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                                    {t("settings.account.addAnotherPasskey")}
-                                </button>
-                            </>
-                        )}
-                    </Card>
-                </Group>
-            )}
-
+                                    {t("settings.account.addPasskey")}
+                                </SecondaryButton>
+                            }
+                        />
+                    ) : (
+                        <>
+                            {passkeys.map((passkey) => {
+                                const addedOn = formatPasskeyDate(passkey.createdAt, language);
+                                const passkeyLabel = passkey.name || t("settings.account.unnamedPasskey");
+                                return (
+                                    <Row
+                                        key={passkey.id}
+                                        icon={<KeyRound size={15} />}
+                                        title={passkeyLabel}
+                                        description={addedOn ? t("settings.account.addedOn", { date: addedOn }) : undefined}
+                                        trailing={
+                                            <button
+                                                type="button"
+                                                onClick={() => setPendingDeletePasskey(passkey)}
+                                                aria-label={`${t("settings.account.deletePasskey")}: ${passkeyLabel}`}
+                                                title={t("settings.account.deletePasskey")}
+                                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-red-500/10 hover:text-red-500"
+                                            >
+                                                <Trash2 size={15} />
+                                            </button>
+                                        }
+                                    />
+                                );
+                            })}
+                            <button
+                                type="button"
+                                onClick={handleAddPasskey}
+                                disabled={addingPasskey}
+                                className="flex w-full items-center gap-2 px-4 py-3 text-left text-[12.5px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-paper)]/50 hover:text-[var(--color-ink)] disabled:opacity-50 sm:px-5"
+                            >
+                                {addingPasskey ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                                {t("settings.account.addAnotherPasskey")}
+                            </button>
+                        </>
+                    )}
+                </Card>
+            </Group>
             <Group label={t("settings.groups.session")}>
                 <Card>
                     <Row

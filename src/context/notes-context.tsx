@@ -104,22 +104,6 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         }
     }, [adapter]);
 
-    // Paint the cached list immediately; it lives in IndexedDB and needs no
-    // session. Waiting for the auth round trip before showing anything made the
-    // first screen serial: get-session, then anonymous sign-in, then notes.
-    useEffect(() => {
-        if (!adapter.getCachedNotesList) return;
-        let cancelled = false;
-        (async () => {
-            const cached = await adapter.getCachedNotesList!();
-            if (!cancelled && cached.length > 0) {
-                setNotes(sortNotesByUpdated(cached));
-                setLoading(false);
-            }
-        })();
-        return () => { cancelled = true; };
-    }, [adapter]);
-
     useEffect(() => {
         if (!user) {
             // Auth settled without a user (sign-in failed) — stop the skeleton
@@ -130,11 +114,17 @@ export function NotesProvider({ children }: { children: ReactNode }) {
 
         let cancelled = false;
         (async () => {
-            if (!cancelled) await fetchNotes();
+            const cached = await adapter.getCachedNotesList?.();
+            if (cancelled) return;
+            if (cached?.length) {
+                setNotes(sortNotesByUpdated(cached));
+                setLoading(false);
+            }
+            await fetchNotes();
         })();
 
         return () => { cancelled = true; };
-    }, [user, authLoading, fetchNotes]);
+    }, [user, authLoading, fetchNotes, adapter]);
 
     // Live sync: subscribe to server-pushed note changes so the list stays fresh
     // across devices/tabs (and for notes that persist via the Yjs path) without a

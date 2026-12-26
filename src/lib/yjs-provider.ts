@@ -1,3 +1,4 @@
+import { documentCacheName } from "./account-cache";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
 import * as awarenessProtocol from "y-protocols/awareness";
@@ -18,7 +19,6 @@ export class KernProvider {
     destroyed = false;
     synced = false;
     private pendingUpdates: Uint8Array[] = [];
-    private serverUrl: string | null = null;
     private reconnectDelay = 1000;
     private failedConnects = 0;
     private syncResolve: (() => void) | null = null;
@@ -26,7 +26,6 @@ export class KernProvider {
 
     private shareToken: string | undefined;
     private readonly shared: boolean;
-    private authToken: string | undefined;
     private offlineOnly: boolean;
     private onContentReset: (() => void) | undefined;
     private onAccessRevoked: (() => void) | undefined;
@@ -39,22 +38,20 @@ export class KernProvider {
     constructor(
         private noteId: string,
         doc: Y.Doc,
-        options?: { connect?: boolean; shared?: boolean; shareToken?: string; token?: string; skipPersistence?: boolean; onContentReset?: () => void; onAccessRevoked?: () => void }
+        options?: { connect?: boolean; shared?: boolean; shareToken?: string; cacheOwner?: string; onContentReset?: () => void; onAccessRevoked?: () => void }
     ) {
         this.doc = doc;
         this.awareness = new awarenessProtocol.Awareness(doc);
         this.offlineOnly = options?.connect === false;
         this.shareToken = options?.shareToken;
         this.shared = !!options?.shared || !!this.shareToken;
-        this.authToken = options?.token;
         this.onContentReset = options?.onContentReset;
         this.onAccessRevoked = options?.onAccessRevoked;
         this.whenSynced = new Promise(resolve => { this.syncResolve = resolve; });
 
-        // Skip persistence for shared notes and desktop (which uses local SQLite)
-        this.persistence = (this.shared || options?.skipPersistence)
+        this.persistence = (this.shared || !options?.cacheOwner)
             ? null
-            : new IndexeddbPersistence(`kern-${noteId}`, doc);
+            : new IndexeddbPersistence(documentCacheName(options.cacheOwner, noteId), doc);
 
         this.doc.on("update", (update: Uint8Array, origin: any) => {
             if (origin === this || this.reset) return;
@@ -83,16 +80,11 @@ export class KernProvider {
         if (options?.connect !== false) this.connect();
     }
 
-    setServerUrl(url: string, token?: string) {
-        this.serverUrl = url;
-        if (token) this.authToken = token;
-    }
-
     connect() {
         if (this.destroyed || this.connected || this.ws || this.revoked) return;
         this.offlineOnly = false;
         let wsUrl: string;
-        const serverUrl = this.serverUrl || WEB_API_URL;
+        const serverUrl = WEB_API_URL;
         if (serverUrl) {
             let wsOrigin: string;
             try {
@@ -102,7 +94,6 @@ export class KernProvider {
                 wsOrigin = `${serverUrl.startsWith("https") ? "wss:" : "ws:"}//${serverUrl.replace(/^https?:\/\//, "").replace(/\/+$/, "")}`;
             }
             wsUrl = `${wsOrigin}/api/sync?noteId=${this.noteId}`;
-            if (this.authToken) wsUrl += `&token=${encodeURIComponent(this.authToken)}`;
         } else {
             const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
             wsUrl = `${proto}//${window.location.host}/api/sync?noteId=${this.noteId}`;

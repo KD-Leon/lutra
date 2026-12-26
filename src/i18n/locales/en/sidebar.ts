@@ -12,6 +12,7 @@ const sidebar = {
 	tasks: "Tasks",
 	calendar: "Calendar",
 	notAvailable: "This feature is not available yet.",
+	sharing: "Sharing & publishing",
 	sharedWithMe: "Shared with me",
 	sharedByMe: "Shared by me",
 	published: "Published",

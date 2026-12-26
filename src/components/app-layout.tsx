@@ -1,22 +1,22 @@
 import { Suspense, useMemo, useState } from "react";
-import { Outlet, useLocation } from "react-router";
+import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { FilePlus, FolderPlus, Moon, X } from "lucide-react";
 import { Sidebar } from "./sidebar";
-import { TabBar } from "./tab-bar";
 import { Dialog } from "./dialog";
 import { FolderCreateForm } from "./folder-create-form";
 import { CommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
-import { QuickNoteCornerSetup } from "./quick-note-corner-setup";
 import { ContextMenuProvider, useContextMenu } from "./context-menu";
 import { useHotkeys } from "@/lib/hotkeys";
 import { toggleDarkMode } from "@/lib/dark-mode";
-import { isTauri } from "@/lib/platform";
 import { useT } from "@/i18n";
 import { LayoutContext } from "@/context/layout-context";
-import { useTabNavigate } from "@/context/tabs-context";
 
 export function AppLayout() {
+    const { pathname, search } = useLocation();
+    const token = pathname.startsWith("/note/") && new URLSearchParams(search).get("share");
+    if (token) return <Navigate to={`/shared/${encodeURIComponent(token)}`} replace />;
+
     return (
         <ContextMenuProvider>
             <AppLayoutContent />
@@ -27,7 +27,7 @@ export function AppLayout() {
 function AppLayoutContent() {
     const t = useT();
     const location = useLocation();
-    const tabNavigate = useTabNavigate();
+    const navigate = useNavigate();
     const { openMenu } = useContextMenu();
     const isNoteRoute = location.pathname.startsWith("/note/");
     const [sidebarVisible, setSidebarVisible] = useState(() => window.innerWidth >= 768);
@@ -51,7 +51,7 @@ function AppLayoutContent() {
 
     function createAndOpenNote() {
         const id = crypto.randomUUID();
-        tabNavigate(`/note/${id}`, { titleKey: "common.newNote" });
+        navigate(`/note/${id}`);
     }
 
     function handleGlobalContextMenu(e: React.MouseEvent) {
@@ -85,7 +85,6 @@ function AppLayoutContent() {
             <main
                 className="flex-1 flex flex-col min-w-0 bg-[var(--color-paper)] transition-colors duration-300"
             >
-                {isTauri && <TabBar />}
                 {!sidebarVisible && !isNoteRoute && (
                     <div className="shrink-0 px-4 pt-4 sm:px-5">
                         <button
@@ -105,7 +104,6 @@ function AppLayoutContent() {
             </main>
             <CommandPalette />
             <ShortcutsHelp />
-            <QuickNoteCornerSetup />
             <Dialog open={newFolderOpen} onClose={() => setNewFolderOpen(false)} title={t("sidebar.newFolder")} panelClassName="w-full max-w-[336px] max-h-[90vh] overflow-y-auto p-4 rounded-[16px]!">
                 <div className="flex items-center justify-between mb-3">
                     <h2 className="text-[15px] font-semibold tracking-tight text-[var(--color-ink)]">{t("sidebar.newFolder")}</h2>

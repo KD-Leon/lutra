@@ -1,11 +1,13 @@
 const editor = {
 	loading: "Loading...",
-	quickNote: {
-		title: "quick note",
-	},
 	anonymous: "Anonymous",
 	comments: {
+		locate: "Go to the text for comment {number}",
+		open: "Open comment {number}",
 		title: "Comments",
+		discardTitle: "Discard this unsent comment?",
+		keepWriting: "Keep writing",
+		discard: "Discard comment",
 		empty: "No comments yet. Select text and click the comment button to add one.",
 	},
 	fontLabel: "Font: {font}",
@@ -24,6 +26,7 @@ const editor = {
 	wordCount: "{words} words",
 	wordCountTitle: "{words} words · {characters} characters · {pages} pages",
 	wordCountCompact: "{words} words · {characters} chars · {pages}p",
+	startWriting: "Start writing…",
 	placeholderHeading: "Heading {level}",
 	placeholderCommand: "Press '/' for commands...",
 	dateTime: "{date} — {time}",
@@ -150,20 +153,6 @@ const editor = {
 		backToNotes: "Back to notes",
 		moreActions: "More actions",
 		loadingEditor: "Loading editor…",
-	},
-	corner: {
-		error: "Couldn't change it automatically — try the manual way.",
-		dismiss: "Dismiss",
-		doneTitle: "corner’s all yours",
-		doneBody: "Sweep your mouse to the bottom-right and a quick note is a click away.",
-		heading: "free up your corner",
-		promptBefore: "Lutra pops a quick note when you brush the",
-		bottomRight: "bottom-right corner",
-		promptAfter: "— but macOS is using that corner for Apple’s Quick Note. Want Lutra to take it over?",
-		fixing: "Freeing it up…",
-		freeUp: "Free up the corner",
-		doItMyself: "Do it myself",
-		note: "This changes one macOS setting and briefly restarts your Dock. Apple’s Notes app keeps working.",
 	},
 };
 

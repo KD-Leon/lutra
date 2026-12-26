@@ -33,7 +33,7 @@ npm run dev
 Open [localhost:5174](http://localhost:5174) and press <kbd>N</kbd> in the note list. Type **Before the river wakes**, press <kbd>Enter</kbd>, then type `/` to add an image or a checklist. Lutra uses the first text block as the title and saves as you write.
 
 > [!IMPORTANT]
-> You start in an anonymous session. By default, the server deletes expired anonymous accounts and their notes. To keep your work, export a copy or sign in with Google or GitHub once the provider is configured. You can then add a passkey in **Settings → Account**.
+> The web app assigns a temporary account. Choose **Save login details** in the sidebar, keep your ID, password and single-use recovery code somewhere safe, then confirm activation. Expired temporary accounts and notes may be removed. Once activated, you can sign in on another device without email. Change the password or add a passkey in **Settings → Account**. Signing into an existing account merges your temporary notes into it.
 
 ## One note, two openings
 
@@ -50,22 +50,20 @@ The note above starts with a boat. What if the reader heard the oars first?
 
 ### From draft to publication
 
-- **Invite a reader.** In **Share**, grant view or edit access by email or link. Changing link permissions keeps the same URL. Editors can write together and leave comments on selected text. Images they upload count toward the note owner's storage.
+- **Invite a reader.** In **Share**, grant view or edit access by activated Lutra ID, email or link. Web links open the document on its own. Open it from **Shared with me** to keep the workspace sidebar visible. Changing link permissions keeps the same URL. Editors can write together and leave comments on selected text. Click a colored number in the text to open a discussion, or the matching excerpt in the comments list to jump back to the text. Images they upload count toward the note owner's storage.
 - **Publish to your page.** Sign in, pick a username in **Settings → Public page**, then choose **Share → Publish**. Readers can visit `/u/username` or subscribe to `/u/username/rss`. Edits and branch changes stay in the draft until you select **Update published version**. Unpublishing removes the public copy and keeps the draft.
 - **Keep a copy.** Choose **Share → Export** to download Markdown, PDF, Word, or an image.
 
 <details>
-<summary><strong>Finding notes, working offline, and quick capture on macOS</strong></summary>
+<summary><strong>Finding notes and working offline</strong></summary>
 
 Organize notes in folders, star favorites, or press <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> to search.
 
 - **Recently accessed** lists the last 100 distinct notes you opened with this account on this device. Clearing the list keeps your notes. **Recently modified** sorts by edit time.
-- **Shared by me** groups links and invitations by note. Select **Manage access** to change link permissions or revoke access. **Published** shows live titles and publication dates. Select **Manage publication** to open, update, or unpublish the public copy. Both views are available in the web app, including mobile browsers.
+- In the web app, expand **Sharing & publishing** at the bottom of the sidebar. **Shared with me** appears when you receive shared notes. **Shared by me** groups links and invitations by note. Select **Manage access** to change link permissions or revoke access. **Published** shows live titles and publication dates. Select **Manage publication** to open, update, or unpublish the public copy.
 - **Trash** lets you restore or permanently delete notes. Moving a published note to Trash takes it offline immediately. Restoring it, including with **Undo**, leaves it unpublished. Existing collaboration links work again after restoration. Permanent deletion removes links and invitations.
 
 If you go offline, keep editing an open personal note. Lutra caches edits in IndexedDB and syncs them when you reconnect. Notes opened through share links or **Shared with me** skip this cache.
-
-On macOS, press <kbd>⌘ ⌥ N</kbd> in any app to open Quick Note. The Tauri app stores notes in local SQLite and exports Markdown by folder to `~/Documents/Kern/`. Use the web editor for branch history, live collaboration, and comments.
 
 </details>
 
@@ -103,10 +101,10 @@ curl -fsS http://127.0.0.1:8787/api/health
 
 ## Development
 
-The React client uses [BlockNote](src/components/editor.tsx) for editing and [Yjs over WebSocket](src/lib/yjs-provider.ts) for live updates. [Fastify](src/server/app.ts) serves the API, public pages, and RSS. [Better Auth](src/server/auth-service.ts) manages accounts and sessions.
+Desktop and mobile browsers share one React app. It uses [BlockNote](src/components/editor.tsx) for editing and [Yjs over WebSocket](src/lib/yjs-provider.ts) for live updates. [Fastify](src/server/app.ts) serves the API, public pages, and RSS. [Better Auth](src/server/auth-service.ts) manages accounts and sessions.
 
 <details>
-<summary><strong>Development commands and native builds</strong></summary>
+<summary><strong>Development commands and web builds</strong></summary>
 
 | Command | Purpose |
 | --- | --- |
@@ -117,9 +115,6 @@ The React client uses [BlockNote](src/components/editor.tsx) for editing and [Yj
 | `npm run build` | Build the web client and Node.js server. |
 | `npm run start` | Serve the built app. Set `NODE_ENV=production` for production. |
 | `npm run backup` | Back up the Node.js server's data directory. |
-| `npm run tauri:dev` / `npm run tauri:build` | Run or package the macOS app with the [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/). |
-
-For [desktop and mobile builds](docs/deployment.md#6-desktop--mobile-apps), set `VITE_CLOUD_URL` to the API origin and `VITE_WEB_URL` to the browser-facing site. The latter defaults to `VITE_CLOUD_URL`.
 
 </details>
 

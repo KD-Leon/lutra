@@ -11,7 +11,7 @@ const publicCopy = {
 		intro: "Lutra is a note-taking app. This policy explains what we collect and why.",
 		collectTitle: "What we collect",
 		accountTitle: "Account information",
-		accountBody: "when you sign in with Google, GitHub, or a passkey, we store your name, email address, and an account identifier so we can keep your notes associated with you.",
+		accountBody: "We associate notes with an account ID and display name. Lutra accounts store hashes of passwords and recovery codes and require no personal email. When you sign in through Google or GitHub we also store the name and email the provider supplies.",
 		contentTitle: "Your content",
 		contentBody: "the notes, folders, and images you create are stored so they sync across your devices.",
 		usageTitle: "How your content is used",

@@ -1,7 +1,7 @@
+import { documentCacheName } from "./account-cache";
 import type { KernAdapter, Note, NoteVersion, NoteBranch, NoteTree, User, ResolvedUser, Folder, Share, SharedNote, OutgoingShare, Profile, MediaItem, SaveResult, SessionHandle, NoteEvent } from "./adapter";
 import { authClient } from "./auth-client";
-import { DEFAULT_WEB_URL, WEB_API_URL } from "./cloud-config";
-import { isTauri } from "./platform";
+import { WEB_API_URL } from "./cloud-config";
 import { t, type TranslationKey } from "@/i18n";
 
 async function assertOk(res: Response, key: TranslationKey) {
@@ -19,32 +19,37 @@ async function assertOk(res: Response, key: TranslationKey) {
 
 // IndexedDB-backed cache for the notes list so the PWA works offline
 const IDB_STORE = "kern-pwa-cache";
+const OFFLINE_OWNER = "lutra-offline-owner";
 
-async function getCachedNotes(): Promise<Note[]> {
+async function getCachedNotes(owner: string): Promise<Note[]> {
+    if (!owner) return [];
     try {
         const db = await openCache();
-        return await idbGet<Note[]>(db, "notes") ?? [];
+        return await idbGet<Note[]>(db, `notes:${owner}`) ?? [];
     } catch { return []; }
 }
 
-async function setCachedNotes(notes: Note[]): Promise<void> {
+async function setCachedNotes(owner: string, notes: Note[]): Promise<void> {
+    if (!owner) return;
     try {
         const db = await openCache();
-        await idbPut(db, "notes", notes);
+        await idbPut(db, `notes:${owner}`, notes);
     } catch {}
 }
 
-async function getCachedFolders(): Promise<Folder[]> {
+async function getCachedFolders(owner: string): Promise<Folder[]> {
+    if (!owner) return [];
     try {
         const db = await openCache();
-        return await idbGet<Folder[]>(db, "folders") ?? [];
+        return await idbGet<Folder[]>(db, `folders:${owner}`) ?? [];
     } catch { return []; }
 }
 
-async function setCachedFolders(folders: Folder[]): Promise<void> {
+async function setCachedFolders(owner: string, folders: Folder[]): Promise<void> {
+    if (!owner) return;
     try {
         const db = await openCache();
-        await idbPut(db, "folders", folders);
+        await idbPut(db, `folders:${owner}`, folders);
     } catch {}
 }
 
@@ -66,7 +71,7 @@ function idbGet<T>(db: IDBDatabase, key: string): Promise<T | undefined> {
     });
 }
 
-function idbPut(db: IDBDatabase, key: string, value: any): Promise<void> {
+function idbPut(db: IDBDatabase, key: string, value: unknown): Promise<void> {
     return new Promise((resolve, reject) => {
         const tx = db.transaction("kv", "readwrite");
         const req = tx.objectStore("kv").put(value, key);
@@ -76,54 +81,46 @@ function idbPut(db: IDBDatabase, key: string, value: any): Promise<void> {
 }
 
 export class WebAdapter implements KernAdapter {
-    /**
-     * Base origin for all API calls. Empty string on web means same-origin
-     * (cookies flow automatically). Subclasses (e.g. the Tauri mobile adapter,
-     * whose webview runs on tauri://localhost) point this at the cloud origin.
-     */
-    protected apiBase = WEB_API_URL;
+    private cacheOwner = "";
 
-    /**
-     * Extra headers merged into every API request. Web sends none — the session
-     * rides on the same-origin cookie. Token-based clients override this to add
-     * `X-Session-Token`.
-     */
-    protected async authHeaders(): Promise<Record<string, string>> {
-        return {};
+    private rememberOwner(user: (Omit<User, "isAnonymous"> & { isAnonymous?: boolean | null }) | null) {
+        this.cacheOwner = user?.id ?? "";
+        try {
+            if (user) localStorage.setItem(OFFLINE_OWNER, user.id);
+            else localStorage.removeItem(OFFLINE_OWNER);
+        } catch {}
+        return user ? { ...user, isAnonymous: user.isAnonymous ?? false } : null;
     }
 
-    /**
-     * Single choke point for every REST call so subclasses can re-target the
-     * origin and inject auth. Behaviour on web is identical to a bare `fetch`.
-     */
-    protected async request(path: string, init?: RequestInit): Promise<Response> {
-        const extra = await this.authHeaders();
-        const requestInit: RequestInit = { credentials: "include", ...init };
-        if (Object.keys(extra).length === 0) {
-            return fetch(this.apiBase + path, requestInit);
-        }
-        const headers = new Headers(init?.headers);
-        for (const [k, v] of Object.entries(extra)) headers.set(k, v);
-        return fetch(this.apiBase + path, { ...requestInit, headers });
+    private offlineUser(): User {
+        try { this.cacheOwner = localStorage.getItem(OFFLINE_OWNER) ?? ""; } catch {}
+        return { id: this.cacheOwner || "offline", name: t("auth.offlineUser") };
+    }
+
+    private request(path: string, init?: RequestInit) {
+        return fetch(WEB_API_URL + path, { credentials: "include", ...init });
     }
 
     async getSession(): Promise<User | null> {
         try {
             const session = await authClient.getSession();
-            return (session.data?.user as User) ?? null;
+            if (session.error) return session.error.status === 401 ? this.rememberOwner(null) : this.offlineUser();
+            return this.rememberOwner(session.data?.user ?? null);
         } catch {
             // Offline — return cached local user so the app still renders
-            return { id: "offline", name: t("auth.offlineUser") };
+            return this.offlineUser();
         }
     }
 
     async signIn(): Promise<User | null> {
         const res = await authClient.signIn.anonymous();
-        return (res.data?.user as User) ?? null;
+        return this.rememberOwner(res.data?.user ?? null);
     }
 
     async signOut(): Promise<void> {
-        await authClient.signOut();
+        const { error } = await authClient.signOut();
+        if (error) throw new Error("Sign out failed");
+        this.rememberOwner(null);
     }
 
     async resolveUsers(ids: string[]): Promise<ResolvedUser[]> {
@@ -143,18 +140,19 @@ export class WebAdapter implements KernAdapter {
     }
 
     async getCachedNotesList(): Promise<Note[]> {
-        const cached = await getCachedNotes();
+        const cached = await getCachedNotes(this.cacheOwner);
         return cached.map((n) => ({ ...n, content: "" }));
     }
 
     async getNotesList(): Promise<Note[]> {
+        const owner = this.cacheOwner;
         try {
             const res = await this.request("/api/notes/list");
             await assertOk(res, "errors.adapter.fetchNotes");
             const list: Note[] = ((await res.json()) as Note[]).map((n) => ({ ...n, content: "" }));
-            const existing = await getCachedNotes();
+            const existing = await getCachedNotes(owner);
             const contentById = new Map(existing.map((n) => [n.id, n.content]));
-            setCachedNotes(list.map((n) => ({ ...n, content: contentById.get(n.id) ?? "" })));
+            setCachedNotes(owner, list.map((n) => ({ ...n, content: contentById.get(n.id) ?? "" })));
             return list;
         } catch {
             return this.getCachedNotesList();
@@ -162,8 +160,6 @@ export class WebAdapter implements KernAdapter {
     }
 
     async getNotes(): Promise<Note[]> {
-        // Notes list without content is all the UI needs; the full-content
-        // endpoint is only used by the desktop cloud merge.
         return this.getNotesList();
     }
 
@@ -189,7 +185,7 @@ export class WebAdapter implements KernAdapter {
             await assertOk(res, "errors.adapter.fetchNote");
             return res.json();
         } catch {
-            const cached = await getCachedNotes();
+            const cached = await getCachedNotes(this.cacheOwner);
             return cached.find((n) => n.id === id) ?? null;
         }
     }
@@ -238,22 +234,23 @@ export class WebAdapter implements KernAdapter {
     async permanentlyDeleteNote(id: string): Promise<void> {
         const res = await this.request(`/api/notes/${id}/permanent`, { method: "DELETE" });
         await assertOk(res, "errors.adapter.permanentDeleteNote");
-        try { indexedDB.deleteDatabase(`kern-${id}`); } catch {}
+        try { indexedDB.deleteDatabase(documentCacheName(this.cacheOwner, id)); } catch {}
     }
 
     async getCachedFolders(): Promise<Folder[]> {
-        return getCachedFolders();
+        return getCachedFolders(this.cacheOwner);
     }
 
     async getFolders(): Promise<Folder[]> {
+        const owner = this.cacheOwner;
         try {
             const res = await this.request("/api/folders");
             await assertOk(res, "errors.adapter.fetchFolders");
             const folders: Folder[] = await res.json();
-            setCachedFolders(folders);
+            setCachedFolders(owner, folders);
             return folders;
         } catch {
-            return getCachedFolders();
+            return getCachedFolders(this.cacheOwner);
         }
     }
 
@@ -473,17 +470,8 @@ export class WebAdapter implements KernAdapter {
         await assertOk(res, "errors.adapter.updateCaption");
     }
 
-    /**
-     * Auth suffix for media URLs. `<img src>` can't send an `X-Session-Token`
-     * header, so token-based clients append a short-lived stream token via
-     * `?st=...`. Web returns "" and relies on the same-origin cookie.
-     */
-    protected mediaQuery(): string {
-        return "";
-    }
-
     getMediaUrl(id: string): string {
-        return `${this.apiBase}/api/media/${id}/file${this.mediaQuery()}`;
+        return `${WEB_API_URL}/api/media/${id}/file`;
     }
 
     // Publishing
@@ -498,9 +486,7 @@ export class WebAdapter implements KernAdapter {
 
     // Profile
     getPublicPageUrl(username: string, noteId?: string): string {
-        const origin = typeof window !== "undefined" && !isTauri
-            ? window.location.origin
-            : DEFAULT_WEB_URL;
+        const origin = window.location.origin;
         const base = `${origin}/u/${encodeURIComponent(username)}`;
         return noteId ? `${base}/${noteId}` : base;
     }
@@ -520,33 +506,18 @@ export class WebAdapter implements KernAdapter {
         await assertOk(res, "errors.adapter.updateProfile");
     }
 
-    /**
-     * WS query string carrying auth. Web relies on the same-origin cookie sent
-     * with the handshake, so it needs nothing. Token-based clients (mobile)
-     * override this to append `&st=...` since a WebSocket handshake can't set
-     * an `X-Session-Token` header and the `tauri://localhost` origin has no cookie.
-     */
-    protected async wsAuthQuery(): Promise<string> {
-        return "";
-    }
-
     subscribeToNoteEvents(handler: (evt: NoteEvent) => void): () => void {
         let ws: WebSocket | null = null;
         let closed = false;
         let reconnectDelay = 1000;
         let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
-        const connect = async () => {
+        const connect = () => {
             if (closed) return;
-            let authQuery = "";
-            try { authQuery = await this.wsAuthQuery(); } catch {}
-            if (closed) return;
-            // Derive the ws origin AFTER auth resolves — mobile's apiBase can be
-            // set while loading the token. Empty apiBase = same-origin web.
-            const wsBase = this.apiBase
-                ? this.apiBase.replace(/^http/, "ws")
+            const wsBase = WEB_API_URL
+                ? WEB_API_URL.replace(/^http/, "ws")
                 : `${window.location.protocol === "https:" ? "wss:" : "ws:"}//${window.location.host}`;
-            const url = `${wsBase}/api/sync?noteId=__events__${authQuery}`;
+            const url = `${wsBase}/api/sync?noteId=__events__`;
 
             let sock: WebSocket;
             try { sock = new WebSocket(url); } catch { scheduleReconnect(); return; }

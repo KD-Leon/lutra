@@ -3,7 +3,6 @@ services:
     build:
       context: .
       args:
-        VITE_CLOUD_URL: ${VITE_CLOUD_URL:-}
         VITE_API_URL: ${VITE_API_URL:-}
         VITE_WEB_URL: ${VITE_WEB_URL:-}
     env_file: .env

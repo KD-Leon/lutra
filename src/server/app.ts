@@ -1,3 +1,4 @@
+import { lutraEmail, lutraNumber } from "../lib/lutra-account";
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -16,7 +17,7 @@ import { renderRSS } from "./rss";
 import { generateOgImage } from "./og-image";
 import { DEFAULT_NOTE_TITLE } from "../lib/note-preview";
 import { normalizeSharePermission } from "./auth-service";
-import { authBaseUrl, publicOrigin, sessionCookieName, supportEmail, trustProxySetting, trustedOrigins } from "./config";
+import { authBaseUrl, publicOrigin, supportEmail, trustProxySetting, trustedOrigins } from "./config";
 
 type AuthUser = { id: string; name?: string; email?: string };
 
@@ -186,13 +187,6 @@ function renderPrivacyPage(language: Language): string {
 </body></html>`;
 }
 
-function getSessionCookie(request: Request): string | null {
-    const cookie = request.headers.get("Cookie") || "";
-    const match = cookie.match(/(?:__Secure-)?better-auth\.session_token=([^;]+)/);
-    if (match) return match[1]!;
-    return request.headers.get("X-Session-Token");
-}
-
 export async function buildApp(services: Services) {
     const appCsp = buildAppCsp();
     const app = Fastify({
@@ -246,7 +240,7 @@ export async function buildApp(services: Services) {
         },
         credentials: true,
         methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "X-Lock-Token", "X-Session-Token"],
+        allowedHeaders: ["Content-Type", "Authorization", "X-Lock-Token"],
     });
     await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } });
 
@@ -292,6 +286,9 @@ export async function buildApp(services: Services) {
         const rules: [string, number, number][] = [[`api:${ip}`, 1200, 60_000]];
         if (path.startsWith("/api/auth/") && path !== "/api/auth/get-session") {
             rules.push([`auth:${ip}`, 60, 60_000]);
+        }
+        if (path === "/api/auth/sign-in/email" || path === "/api/auth/lutra/recover") {
+            rules.push([`password:${ip}`, 12, 60_000]);
         }
         if (path.startsWith("/api/shared/")) rules.push([`share:${ip}`, 60, 60_000]);
         if (path === "/api/media" && req.method === "POST") rules.push([`upload:${ip}`, 60, 600_000]);
@@ -423,7 +420,7 @@ export async function buildApp(services: Services) {
             // signed-in visitor whose email matches it, instead of
             // leaving a duplicate row.
             services.auth.claimPendingShare(token, userId, userEmail);
-        } else if (!share.sharedWithEmail) {
+        } else if (!share.sharedWithEmail && !share.sharedWithId) {
             // A pure link share records the visitor as a collaborator.
             // An email-bound invite must not be duplicated as a second
             // token-less row for whoever opens it — access comes from
@@ -432,7 +429,7 @@ export async function buildApp(services: Services) {
                 noteId: share.noteId,
                 ownerId: share.ownerId,
                 userId,
-                email: userEmail,
+                email: lutraNumber(userEmail) ? null : userEmail,
                 permission: share.permission,
                 sourceToken: token,
             });
@@ -454,8 +451,7 @@ export async function buildApp(services: Services) {
                 return reply.code(400).type("text/plain; charset=utf-8").send("Invalid id");
             }
         }
-        const allowStreamToken = path === "/api/media" || path.startsWith("/api/media/");
-        const session = await services.auth.getSession(toWebRequest(req), { allowStreamToken });
+        const session = await services.auth.getSession(toWebRequest(req));
         if (!session) {
             return reply.code(401).send("Unauthorized");
         }
@@ -485,19 +481,6 @@ export async function buildApp(services: Services) {
 
     app.get("/privacy", (req, reply) => {
         reply.type("text/html; charset=utf-8").send(renderPrivacyPage(detectLanguage(req.headers["accept-language"] as string)));
-    });
-
-    app.get("/.well-known/apple-app-site-association", (_req, reply) => {
-        const teamId = process.env.APPLE_TEAM_ID;
-        const bundleId = process.env.APPLE_APP_BUNDLE_IDENTIFIER;
-        const appId = teamId && bundleId ? `${teamId}.${bundleId}` : null;
-        reply.send({
-            applinks: {
-                apps: [],
-                details: appId ? [{ appID: appId, paths: ["/auth/*", "/shared/*"] }] : [],
-            },
-            webcredentials: { apps: appId ? [appId] : [] },
-        });
     });
 
     async function resolvePublicPage(username: string) {
@@ -558,41 +541,26 @@ export async function buildApp(services: Services) {
     app.all("/api/auth/*", async (req, reply) => {
         const pathname = (req.raw.url || "").split("?")[0];
 
-        if (pathname === "/api/auth/create-token" && req.method === "POST") {
-            const webReq = toWebRequest(req);
-            const session = await services.auth.getSession(webReq);
-            if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
-            const sessionToken = getSessionCookie(webReq);
-            if (!sessionToken) return reply.code(400).type("text/plain; charset=utf-8").send("No session");
-            const token = crypto.randomUUID();
-            services.auth.createPendingToken(token, sessionToken);
-            return reply.send({ token });
-        }
-
-        if (pathname === "/api/auth/stream-token" && req.method === "POST") {
-            const webReq = toWebRequest(req);
-            const session = await services.auth.getSession(webReq);
-            if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
-            const sessionToken = getSessionCookie(webReq);
-            if (!sessionToken) return reply.code(400).type("text/plain; charset=utf-8").send("No session");
-            return reply.send(services.auth.createStreamToken(sessionToken));
-        }
-
-        if (pathname === "/api/auth/exchange-token" && req.method === "POST") {
-            const origin = req.headers.origin as string | undefined;
-            if (origin && !allowedOrigins.has(origin)) {
-                return reply.code(403).type("text/plain; charset=utf-8").send("Forbidden origin");
+        if (pathname.startsWith("/api/auth/lutra/")) {
+            reply.header("Cache-Control", "no-store");
+            if (req.method !== "POST" || !req.headers["content-type"]?.startsWith("application/json")) return reply.code(400).send();
+            if (!req.headers.origin || !allowedOrigins.has(req.headers.origin)) return reply.code(403).send();
+            const input = (req.body ?? {}) as Record<string, unknown>;
+            const accounts = services.auth.lutra;
+            if (pathname === "/api/auth/lutra/recover") {
+                const userId = await accounts.recover(input);
+                services.hub.revokeUser(userId);
+                return reply.send({ ok: true });
             }
-            const body = (req.body ?? {}) as { token?: string };
-            const token = typeof body.token === "string" ? body.token : undefined;
-            if (!token) return reply.code(400).type("text/plain; charset=utf-8").send("Missing token");
-            const sessionToken = services.auth.takePendingToken(token);
-            if (!sessionToken) return reply.code(401).type("text/plain; charset=utf-8").send("Invalid or expired token");
-            const cookieName = sessionCookieName();
-            const secure = cookieName.startsWith("__Secure-") ? "Secure; " : "";
-            return reply
-                .header("Set-Cookie", `${cookieName}=${sessionToken}; Path=/; HttpOnly; ${secure}SameSite=Lax; Max-Age=604800`)
-                .send({ ok: true, sessionToken });
+            const session = await services.auth.getSession(toWebRequest(req));
+            if (!session) return reply.code(401).send();
+            if (!session.user.isAnonymous) return reply.code(409).send();
+            if (pathname === "/api/auth/lutra/prepare") return reply.send(accounts.prepare(session.user.id));
+            if (pathname === "/api/auth/lutra/claim") {
+                await accounts.claim(session.user.id, session.session.id, input);
+                return reply.send({ ok: true });
+            }
+            return reply.code(404).send();
         }
 
         if (pathname === "/api/auth/delete-account" && req.method === "DELETE") {
@@ -603,14 +571,6 @@ export async function buildApp(services: Services) {
         }
 
         const webReq = toWebRequest(req);
-        const headerToken = req.headers["x-session-token"] as string | undefined;
-        const cookie = webReq.headers.get("Cookie") || "";
-        if (headerToken && !cookie.includes("session_token")) {
-            const headers = new Headers(webReq.headers);
-            headers.set("Cookie", `${sessionCookieName()}=${headerToken}`);
-            const res = await services.auth.handle(new Request(webReq.url, { method: webReq.method, headers, body: req.rawBody ?? undefined }));
-            return sendWebResponse(reply, res);
-        }
         const res = await services.auth.handle(webReq);
         return sendWebResponse(reply, res);
     });
@@ -825,6 +785,9 @@ export async function buildApp(services: Services) {
             return reply.code(400).type("text/plain; charset=utf-8").send("Invalid email");
         }
         const normalizedEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
+        const byNumber = !!normalizedEmail && !normalizedEmail.includes("@");
+        if ((byNumber && !lutraEmail(normalizedEmail)) || lutraNumber(normalizedEmail)) return reply.code(400).send();
+        const recipientId = byNumber ? services.auth.lutra.recipient(normalizedEmail) : null;
         const normalizedPermission = normalizeSharePermission(permission);
 
         const store = services.store(session.user.id);
@@ -839,8 +802,8 @@ export async function buildApp(services: Services) {
 
         if (!store.getNoteMeta(noteId)) return reply.code(404).send();
         const shareToken = crypto.randomUUID();
-        let sharedWithId: string | null = null;
-        if (normalizedEmail) {
+        let sharedWithId = recipientId;
+        if (normalizedEmail && !byNumber) {
             const user = services.auth.userByEmail(normalizedEmail);
             if (user) sharedWithId = user.id;
         }
@@ -848,7 +811,7 @@ export async function buildApp(services: Services) {
         const data = services.auth.createShare({
             noteId,
             ownerId: session.user.id,
-            email: normalizedEmail || null,
+            email: byNumber ? null : normalizedEmail || null,
             userId: sharedWithId,
             permission: normalizedPermission,
             token: shareToken,
@@ -1008,7 +971,7 @@ export async function buildApp(services: Services) {
         }
 
         const ogImageUrl = `${authBaseUrl()}/api/shared/${token}/og-image.png`;
-        const redirectUrl = `${publicOrigin()}/note/${share.noteId}?share=${token}`;
+        const redirectUrl = `${publicOrigin()}/shared/${token}`;
         const safeOgImageUrl = escapeAttr(ogImageUrl);
 
         reply.type("text/html; charset=utf-8").send(`<!DOCTYPE html>
@@ -1431,7 +1394,7 @@ ${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
             const origin = rawReq.headers.origin;
             if (origin && !allowedOrigins.has(origin)) return reject(403, "Forbidden");
             const request = new Request(url.toString(), { headers });
-            const session = await services.auth.getSession(request, { allowStreamToken: true });
+            const session = await services.auth.getSession(request);
             if (!session) return reject(401, "Unauthorized");
 
             const noteId = url.searchParams.get("noteId");

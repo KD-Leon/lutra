@@ -91,16 +91,8 @@ const settings = {
 	delete: "Delete",
 	deleteFailed: "Couldn't delete your account.",
 	mobile: {
-		title: "Settings",
-		account: "Account",
 		appUser: "Lutra user",
-		appearance: "Appearance",
 		darkMode: "Dark mode",
-		notes: "Notes",
-		trash: "Trash",
-		yourPage: "Your page",
-		openSite: "Open website",
-		privacyPolicy: "Privacy Policy",
 		deleteAccount: "Delete account",
 	},
 };

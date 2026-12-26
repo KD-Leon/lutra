@@ -1,8 +1,9 @@
+import { documentCacheName } from "@/lib/account-cache";
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeft, LayoutGrid, Share2, GitBranch, MoreVertical, Trash2, FolderInput, ChevronLeft, Menu, AlignJustify, Star, MessageSquare } from "lucide-react";
 import { ShareDialog } from "@/components/share-dialog";
-import type { Collaborator } from "@/components/editor";
+import { CollaboratorAvatar, type Collaborator } from "@/components/collaborator-avatar";
 import { NoteHistory } from "@/components/note-history";
 import { useNotes } from "@/context/notes-context";
 import { useFolders } from "@/context/folders-context";
@@ -11,8 +12,6 @@ import type { Note } from "@/lib/adapter";
 import { useAuth } from "@/context/auth-context";
 import { useHotkeys } from "@/lib/hotkeys";
 import { StorageBadge, OfflineBanner } from "@/components/sync-status";
-import { isTauri } from "@/lib/platform";
-import { useTabs } from "@/context/tabs-context";
 import { useT } from "@/i18n";
 import { useLayoutControls } from "@/context/layout-context";
 import { motion } from "motion/react";
@@ -134,7 +133,7 @@ export function NotePage() {
     return <NoteWorkspace key={`${id}:${shared}:${shareToken ?? ""}`} id={id} shared={shared} shareToken={shareToken} folderId={searchParams.get("folder") ?? undefined} />;
 }
 
-function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shared: boolean; shareToken?: string; folderId?: string }) {
+export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shared: boolean; shareToken?: string; folderId?: string }) {
     const t = useT();
     const navigate = useNavigate();
     const { notes, setNoteFavorite } = useNotes();
@@ -158,16 +157,9 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
     // so the old editor's unmount flush can't overwrite new branch content
     const saveGuardRef = useRef(false);
 
-    const note = notes.find((n) => n.id === id);
+    const standalone = !!shareToken;
+    const note = standalone ? undefined : notes.find((n) => n.id === id);
     const effectiveFolderId = folderId || note?.folder_id || null;
-
-    // Update tab title when note title changes
-    const { updateTabTitle, activeTabId, closeTab } = useTabs();
-    useEffect(() => {
-        if (isTauri && activeTabId && note?.title) {
-            updateTabTitle(activeTabId, note.title);
-        }
-    }, [note?.title, activeTabId, updateTabTitle]);
 
     // Called AFTER the API call completes (guard already set by NoteHistory).
     // Cleans up stale state and remounts the editor.
@@ -189,19 +181,19 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
             return;
         }
         await new Promise<void>((resolve) => {
-            const req = indexedDB.deleteDatabase(`kern-${id}`);
+            const req = indexedDB.deleteDatabase(documentCacheName(user?.id ?? "", id));
             req.onsuccess = req.onerror = req.onblocked = () => resolve();
         });
         setEditorKey((k) => k + 1);
-    }, [id, adapter, shared, shareToken, noteMeta?.permission]);
+    }, [id, adapter, shared, shareToken, noteMeta?.permission, user?.id]);
 
     const handleAccessRevoked = useCallback(() => {
         if (shared || (noteMeta?.permission && noteMeta.permission !== "owner")) setAccessRevoked(true);
         else setNoteState("not-found");
         try {
-            if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase(`kern-${id}`);
+            if (id && user && typeof indexedDB !== "undefined") indexedDB.deleteDatabase(documentCacheName(user.id, id));
         } catch {}
-    }, [id, shared, noteMeta?.permission]);
+    }, [id, shared, noteMeta?.permission, user?.id]);
 
     // Check note access + lock state — wait for auth first
     useEffect(() => {
@@ -222,19 +214,15 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
     }, [id, adapter, shared, shareToken, authLoading, user]);
 
     const handleBack = useCallback(() => {
-        if (!isTauri && (from === "recent" || from === "shared-by-me" || from === "published")) {
+        if (from === "recent" || from === "shared-by-me" || from === "published") {
             navigate(`/${from}`, { replace: true });
             return;
         }
         if (effectiveFolderId) selectFolder(effectiveFolderId);
-        if (isTauri && activeTabId && activeTabId !== "home") {
-            closeTab(activeTabId);
-        } else {
-            navigate("/", { viewTransition: true });
-        }
-    }, [effectiveFolderId, selectFolder, activeTabId, closeTab, navigate, from]);
+        navigate("/", { viewTransition: true });
+    }, [effectiveFolderId, selectFolder, navigate, from]);
 
-    useHotkeys([
+    useHotkeys(standalone ? [] : [
         { key: "escape", handler: handleBack, allowInInput: true },
     ]);
 
@@ -242,12 +230,12 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
 
     if (!id) return <div className="p-8 text-sm text-[var(--color-ink-muted)]">{t("editor.note.notFound")}</div>;
 
-    const folderName = folders.find((f) => f.id === effectiveFolderId)?.name;
+    const folderName = standalone ? undefined : folders.find((f) => f.id === effectiveFolderId)?.name;
     const noteTitle = note?.title || noteMeta?.title;
-    const permission: "owner" | "edit" | "view" = noteMeta?.permission || "owner";
-    const isOwner = permission === "owner";
-    const canEdit = permission !== "view";
-    const isViewOnly = permission === "view" || accessRevoked;
+    const permission = noteMeta?.permission ?? (shared ? "view" : "owner");
+    const canManage = !standalone && permission === "owner";
+    const canEdit = permission === "edit" || permission === "owner";
+    const isViewOnly = !canEdit || accessRevoked;
 
     // Not found / no access
     if (noteState === "not-found" || accessRevoked) {
@@ -260,12 +248,14 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
                     <p className="text-sm text-[var(--color-ink-muted)]">
                         {accessRevoked ? t("editor.note.accessRevokedDescription") : t("editor.note.notFoundDescription")}
                     </p>
-                    <button
-                        onClick={() => navigate("/")}
-                        className="px-4 py-2 rounded-lg bg-[var(--color-ink)] text-[var(--color-paper)] text-sm font-medium"
-                    >
-                        {t("editor.note.goHome")}
-                    </button>
+                    {!standalone && (
+                        <button
+                            onClick={() => navigate("/")}
+                            className="px-4 py-2 rounded-lg bg-[var(--color-ink)] text-[var(--color-paper)] text-sm font-medium"
+                        >
+                            {t("editor.note.goHome")}
+                        </button>
+                    )}
                 </div>
             </div>
         );
@@ -296,52 +286,51 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
     }
 
     return (
-        <div className="min-h-full flex flex-col bg-[var(--color-paper)] p-3" style={{ viewTransitionName: `note-${id}` }}>
-            <div className="flex-1 flex flex-col bg-[var(--color-card)] rounded-[14px] overflow-clip border border-[var(--color-border-warm)] shadow-[var(--shadow-card)]">
+        <div className={standalone ? "min-h-full flex flex-col" : "min-h-full flex flex-col bg-[var(--color-paper)] p-3"} style={{ viewTransitionName: `note-${id}` }}>
+            <div className={standalone ? "flex-1 flex flex-col" : "flex-1 flex flex-col bg-[var(--color-card)] rounded-[14px] overflow-clip border border-[var(--color-border-warm)] shadow-[var(--shadow-card)]"}>
             {/* Workspace header — breadcrumb + actions */}
             <div
                 className="sticky top-0 z-30 flex h-12 items-center justify-between gap-3 px-3 sm:px-4 rounded-t-[13px] bg-[var(--color-card)]"
-                style={isTauri ? { height: "auto", paddingTop: 38, paddingBottom: 10 } : undefined}
-                {...(isTauri ? { "data-tauri-drag-region": true } : {})}
             >
-                <div className="flex items-center gap-1.5 min-w-0">
-                    {layout && !layout.sidebarVisible && (
-                        <button
-                            onClick={layout.openSidebar}
-                            aria-label={t("sidebar.expand")}
-                            className="sm:hidden p-1.5 -ml-1 rounded-md text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)] transition-colors shrink-0"
-                        >
-                            <Menu size={18} strokeWidth={1.7} />
-                        </button>
-                    )}
-                    <button
-                        onClick={handleBack}
-                        aria-label={t("common.back")}
-                        className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors shrink-0"
-                    >
-                        <ArrowLeft size={16} strokeWidth={1.7} />
-                    </button>
-                    <div className="hidden sm:flex items-center gap-1.5 text-[12.5px] min-w-0">
-                        {folderName && (
-                            <>
-                                <span className="text-[var(--color-ink-muted)] truncate max-w-[160px]">{folderName}</span>
-                                <span className="text-[var(--color-ink-muted)]/45">/</span>
-                            </>
+                {!standalone && (
+                    <div className="flex items-center gap-1.5 min-w-0">
+                        {layout && !layout.sidebarVisible && (
+                            <button
+                                onClick={layout.openSidebar}
+                                aria-label={t("sidebar.expand")}
+                                className="sm:hidden p-1.5 -ml-1 rounded-md text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)] transition-colors shrink-0"
+                            >
+                                <Menu size={18} strokeWidth={1.7} />
+                            </button>
                         )}
-                        <span className={`truncate max-w-[320px] ${noteTitle ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)]"}`}>
-                            {noteTitle || t("common.untitled")}
-                        </span>
+                        <button
+                            onClick={handleBack}
+                            aria-label={t("common.back")}
+                            className="h-8 w-8 inline-flex items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors shrink-0"
+                        >
+                            <ArrowLeft size={16} strokeWidth={1.7} />
+                        </button>
+                        <div className="hidden sm:flex items-center gap-1.5 text-sidebar-row min-w-0">
+                            {folderName && (
+                                <>
+                                    <span className="text-[var(--color-ink-muted)] truncate max-w-[160px]">{folderName}</span>
+                                    <span className="text-[var(--color-ink-muted)]/45">/</span>
+                                </>
+                            )}
+                            <span className={`truncate max-w-[320px] ${noteTitle ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)]"}`}>
+                                {noteTitle || t("common.untitled")}
+                            </span>
+                        </div>
                     </div>
-                </div>
-
-                <div className="flex items-center gap-0.5 sm:gap-1 text-[var(--color-ink-muted)] shrink-0">
+                )}
+                <div className="ml-auto flex items-center gap-0.5 sm:gap-1 text-[var(--color-ink-muted)] shrink-0">
                     {/* Permission badges */}
                     {isViewOnly && (
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-600 font-medium">
                             {t("editor.note.viewOnly")}
                         </span>
                     )}
-                    {!isOwner && canEdit && (
+                    {!canManage && canEdit && (
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 font-medium">
                             {t("editor.note.canEdit")}
                         </span>
@@ -349,9 +338,9 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
 
                     {/* Desktop-only controls */}
                     <span className="hidden sm:flex items-center gap-0.5">
-                        <StorageBadge syncMode={note?.sync_mode as "cloud" | "local" | undefined} />
+                        {!standalone && <StorageBadge syncMode={note?.sync_mode} />}
 
-                        {isOwner && (
+                        {canManage && (
                             <button
                                 onClick={() => setShowHistory((v) => !v)}
                                 data-history-trigger
@@ -372,23 +361,17 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
                             : t("share.collab.online", { count: collaborators.length });
                         return (
                             <div
-                                className={`hidden sm:flex items-center gap-1.5 h-8 px-1.5 rounded-lg ${isOwner ? "cursor-pointer hover:bg-[var(--color-sidebar-active)]/70 transition-colors" : ""}`}
+                                className={`${standalone ? "flex" : "hidden sm:flex"} items-center gap-1.5 h-8 px-1.5 rounded-lg ${canManage ? "cursor-pointer hover:bg-[var(--color-sidebar-active)]/70 transition-colors" : ""}`}
                                 title={collaborators.map((c) => c.name).join(", ")}
                                 aria-label={label}
-                                {...(isOwner ? { onClick: () => setShowShare(true), "data-share-trigger": true } : {})}
+                                {...(canManage ? { onClick: () => setShowShare(true), "data-share-trigger": true } : {})}
                             >
                                 <span className="flex -space-x-1.5 items-center">
                                     {collaborators.slice(0, 3).map((c) => (
-                                        <img
-                                            key={c.id}
-                                            src={`https://api.dicebear.com/9.x/bottts-neutral/svg?seed=${encodeURIComponent(c.id)}`}
-                                            alt={c.name}
-                                            className="h-5 w-5 rounded-full border-2 bg-[var(--color-card)]"
-                                            style={{ borderColor: c.color }}
-                                        />
+                                        <CollaboratorAvatar key={c.id} collaborator={c} />
                                     ))}
                                 </span>
-                                <span className="text-[11.5px] text-[var(--color-ink-muted)]">
+                                <span className="hidden sm:inline max-w-40 truncate text-xs text-[var(--color-ink-muted)]">
                                     {label}
                                 </span>
                             </div>
@@ -396,7 +379,7 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
                     })()}
 
                     {/* Favorite */}
-                    {isOwner && (
+                    {canManage && (
                         <button
                             onClick={() => setNoteFavorite(id, !(note as any)?.favorite)}
                             className="h-8 w-8 inline-flex items-center justify-center rounded-lg hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors"
@@ -413,21 +396,18 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
                         </button>
                     )}
 
-                    {/* Comments — web only; desktop/mobile do not run the collaboration channel */}
-                    {!isTauri && (
-                        <button
-                            onClick={() => setShowComments((v) => !v)}
-                            aria-pressed={showComments}
-                            className={`h-8 w-8 inline-flex items-center justify-center rounded-lg hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors ${showComments ? "text-[var(--color-ink)] bg-[var(--color-sidebar-active)]/70" : ""}`}
-                            title={t("editor.comments.title")}
-                            aria-label={t("editor.comments.title")}
-                        >
-                            <MessageSquare size={16} strokeWidth={1.7} />
-                        </button>
-                    )}
+                    <button
+                        onClick={() => setShowComments((v) => !v)}
+                        aria-pressed={showComments}
+                        className={`h-8 w-8 inline-flex items-center justify-center rounded-lg hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors ${showComments ? "text-[var(--color-ink)] bg-[var(--color-sidebar-active)]/70" : ""}`}
+                        title={t("editor.comments.title")}
+                        aria-label={t("editor.comments.title")}
+                    >
+                        <MessageSquare size={16} strokeWidth={1.7} />
+                    </button>
 
-                    {/* Share — always visible */}
-                    {isOwner && (
+                    {/* Share */}
+                    {canManage && (
                         <button
                             onClick={() => setShowShare((v) => !v)}
                             data-share-trigger
@@ -440,18 +420,20 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
                     )}
 
                     {/* Grid link — desktop only */}
-                    <Link
-                        to="/"
-                        viewTransition
-                        className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors"
-                        title={t("editor.note.backToNotes")}
-                        aria-label={t("editor.note.backToNotes")}
-                    >
-                        <LayoutGrid size={16} strokeWidth={1.7} />
-                    </Link>
+                    {!standalone && (
+                        <Link
+                            to="/"
+                            viewTransition
+                            className="hidden sm:inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors"
+                            title={t("editor.note.backToNotes")}
+                            aria-label={t("editor.note.backToNotes")}
+                        >
+                            <LayoutGrid size={16} strokeWidth={1.7} />
+                        </Link>
+                    )}
 
                     {/* More actions */}
-                    {isOwner && (
+                    {canManage && (
                         <div className="relative">
                             <button
                                 onClick={() => setShowMenu((v) => !v)}
@@ -465,7 +447,7 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
                                 <NoteMenu
                                     noteId={id}
                                     currentFolderId={effectiveFolderId}
-                                    isOwner={isOwner}
+                                    isOwner={canManage}
                                     onShowHistory={() => setShowHistory(true)}
                                     onClose={() => setShowMenu(false)}
                                 />

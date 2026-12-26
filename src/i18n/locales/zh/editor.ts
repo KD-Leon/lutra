@@ -2,12 +2,14 @@ import type editor from "../en/editor";
 
 export default {
 	loading: "加载中...",
-	quickNote: {
-		title: "速记",
-	},
 	anonymous: "匿名用户",
 	comments: {
+		locate: "定位第 {number} 条评论的原文",
+		open: "打开第 {number} 条评论",
 		title: "评论",
+		discardTitle: "放弃这条未发送的评论？",
+		keepWriting: "继续写",
+		discard: "放弃评论",
 		empty: "暂无评论。选中文字后点击评论按钮即可添加。",
 	},
 	fontLabel: "字体：{font}",
@@ -26,6 +28,7 @@ export default {
 	wordCount: "{words} 词",
 	wordCountTitle: "{words} 词 · {characters} 字符 · {pages} 页",
 	wordCountCompact: "{words} 词 · {characters} 字符 · {pages} 页",
+	startWriting: "开始写作…",
 	placeholderHeading: "标题 {level}",
 	placeholderCommand: "输入 “/” 使用命令…",
 	dateTime: "{date} — {time}",
@@ -152,19 +155,5 @@ export default {
 		backToNotes: "返回文档列表",
 		moreActions: "更多操作",
 		loadingEditor: "正在加载编辑器…",
-	},
-	corner: {
-		error: "无法自动更改，请尝试手动设置。",
-		dismiss: "关闭",
-		doneTitle: "这个角落归你了",
-		doneBody: "把鼠标移到右下角，即可点击打开速记。",
-		heading: "释放你的角落",
-		promptBefore: "当鼠标移到",
-		bottomRight: "右下角",
-		promptAfter: "时，Lutra 会弹出速记——但 macOS 正把该角落用于 Apple 的快速备忘录。要让 Lutra 接管吗？",
-		fixing: "正在释放…",
-		freeUp: "释放这个角落",
-		doItMyself: "我自己设置",
-		note: "这会更改一项 macOS 设置并短暂重启 Dock，Apple 的备忘录仍可正常使用。",
 	},
 } satisfies typeof editor;

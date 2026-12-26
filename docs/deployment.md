@@ -2,11 +2,11 @@
 
 Lutra is a single-process Node.js server (Fastify) with SQLite per user and local
 disk (or S3-compatible) media storage. Put it behind an HTTPS reverse proxy;
-passkeys, `__Secure-` session cookies, and the desktop/mobile sign-in flow all
+passkeys and `__Secure-` session cookies
 require HTTPS.
 
 > Run exactly one server process per data directory. Realtime state (WebSocket
-> hub, pending desktop sign-in tokens, live Yjs documents) lives in memory, and
+> hub, live Yjs documents) lives in memory, and
 > every user has their own SQLite file.
 
 ## 1. Environment
@@ -21,23 +21,32 @@ Production startup refuses to run without the three required values:
 | `SUPPORT_EMAIL` | yes | Contact address shown on `/privacy`. |
 | `PUBLIC_URL` | no | Public frontend origin used for RSS / public pages / share links, e.g. `https://notes.example.com`. Defaults to `BETTER_AUTH_URL`. |
 | `PASSKEY_RP_ID` | no | WebAuthn relying party ID. Defaults to the `PUBLIC_URL` hostname (the browser page origin running the passkey ceremony). |
-| `TRUSTED_ORIGINS` | no | Extra comma-separated origins for CORS / auth (the frontend and API origins, plus desktop/mobile webview origins, are allowed automatically). |
+| `TRUSTED_ORIGINS` | no | Extra comma-separated origins for CORS / auth (the frontend and API origins are allowed automatically). |
 | `DATA_DIR` | no | Data directory. Default `./data` (Docker: `/data`). |
 | `HOST` / `PORT` | no | Bind address. Default `127.0.0.1:8787`. Docker sets `0.0.0.0:8787`. |
 | `TRUST_PROXY` | no | `loopback` (default), `true`, `false`, or a comma-separated address/CIDR list for `proxy-addr`. Set `true` or the proxy subnet when the reverse proxy runs in another container. |
 | `MAX_USER_STORAGE_MB` | no | Per-user media upload quota. Default `512`. |
-| `ANON_CLEANUP_DAYS` | no | Delete expired anonymous accounts (notes + media) after this many days without an active session. Default `14`; `0` disables. |
+| `ANON_CLEANUP_DAYS` | no | Delete temporary accounts (notes + media) with no active session whose account record is older than this many days. Default `14`; `0` disables. |
 | `LOG_LEVEL` | no | Pino log level. Default `info`. |
 | `GOOGLE_*`, `GITHUB_*` | no | OAuth providers. |
-| `APPLE_TEAM_ID`, `APPLE_APP_BUNDLE_IDENTIFIER` | no | iOS Universal Links / associated domains (`/.well-known/apple-app-site-association`). |
 | `S3_*` | no | S3-compatible media storage. Defaults to local disk under `DATA_DIR/uploads`. |
 | `VITE_API_URL` | no | Build-time API origin baked into the **web** bundle. Leave empty for same-origin deployments; set it when the web UI and API use different hostnames. |
-| `VITE_CLOUD_URL` | no | Build-time API origin baked into the **desktop/mobile** apps. |
-| `VITE_WEB_URL` | no | Build-time browser-facing site origin for native `/auth/passkey` and `/privacy` pages. Defaults to `VITE_CLOUD_URL`. |
+| `VITE_WEB_URL` | no | Optional browser sign-in callback origin. Defaults to the current site. |
 
 Rate limits are in-process: `/api/*` 1200 req/min per IP, auth endpoints
-60/min, share resolution 60/min, share creation 60/min, media upload
+60/min, password login and recovery together 12/min, share resolution 60/min, share creation 60/min, media upload
 60/10min. `GET /api/health` is exempt.
+
+Lutra login works without OAuth or a mail server. The server reserves
+`@accounts.lutra.invalid` for internal login identifiers. Activation adds a
+credential to the existing user and removes it from temporary account cleanup.
+The server adds a nullable `recovery_hash` column to `account` on startup.
+A recovery code is single-use. Resetting the password invalidates existing
+sessions and replaces the code. Keep the downloaded plaintext file private.
+
+Deploy both builds together. Sync pending edits before upgrading. Browser
+caches now use the account ID. Old unscoped IndexedDB entries are left intact
+and are not loaded into another account.
 
 ## 2. Docker Compose (recommended)
 
@@ -72,7 +81,7 @@ notes.example.com, api.notes.example.com {
 }
 ```
 
-`notes.example.com` serves the web app, public pages, `/auth/passkey` and
+`notes.example.com` serves the web app, public pages and
 `/shared/*`; `api.notes.example.com` serves `/api/*` (REST, auth, WebSocket,
 media). Session cookies are host-only on the API origin; keep both hostnames on
 the same registrable domain so `SameSite=Lax` cookies are sent with API calls.
@@ -201,20 +210,11 @@ docker compose up -d --build
 or on bare Node: `npm ci && npm run build && systemctl restart kern`. SQLite
 schema migrations run automatically on boot.
 
-## 6. Desktop / mobile apps
-
-Build the desktop/mobile bundle against your production origins:
-
-```bash
-VITE_CLOUD_URL=https://api.notes.example.com \
-VITE_WEB_URL=https://notes.example.com \
-npm run tauri:build
-```
+## 6. Web builds
 
 For web builds, pass the API origin to Docker/Vite:
 `VITE_API_URL=https://api.notes.example.com npm run build` (or
-`docker build --build-arg VITE_API_URL=...`). `VITE_WEB_URL` defaults to
-`VITE_CLOUD_URL` for single-origin deployments.
+`docker build --build-arg VITE_API_URL=...`).
 
 ## 7. Security notes
 
@@ -226,7 +226,7 @@ For web builds, pass the API origin to Docker/Vite:
   the configured frontend origin.
 - Security headers (CSP, `X-Content-Type-Options`, `X-Frame-Options`,
   `Referrer-Policy`, HSTS on HTTPS) are set for every response.
-- CORS allows only the configured origins and desktop/mobile webview origins.
+- CORS allows only the configured origins.
 - Account deletion removes SQLite files, media objects, and version snapshots.
 - Expired anonymous accounts are removed by the maintenance job (see
   `ANON_CLEANUP_DAYS`).

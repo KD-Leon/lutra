@@ -10,12 +10,6 @@ const DEV_ORIGINS = [
     "http://kern.local",
 ];
 
-const DESKTOP_WEBVIEW_ORIGINS = [
-    "tauri://localhost",
-    "http://tauri.localhost",
-    "https://tauri.localhost",
-];
-
 export function isProduction(): boolean {
     return process.env.NODE_ENV === "production";
 }
@@ -50,7 +44,6 @@ export function trustedOrigins(): string[] {
     const origins = new Set<string>([
         authBaseUrl(),
         publicOrigin(),
-        ...DESKTOP_WEBVIEW_ORIGINS,
     ]);
     for (const item of (process.env.TRUSTED_ORIGINS || "").split(",")) {
         const trimmed = item.trim().replace(/\/+$/, "");
@@ -60,14 +53,6 @@ export function trustedOrigins(): string[] {
         for (const dev of DEV_ORIGINS) origins.add(dev);
     }
     return [...origins];
-}
-
-export function sessionCookiePrefix(): string {
-    return authBaseUrl().startsWith("https://") ? "__Secure-" : "";
-}
-
-export function sessionCookieName(): string {
-    return `${sessionCookiePrefix()}better-auth.session_token`;
 }
 
 export function trustProxySetting(): boolean | string {

@@ -1,6 +1,5 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router";
-import { useTabNavigate } from "@/context/tabs-context";
 import { Pencil, Plus } from "lucide-react";
 import { NoteFileList } from "@/components/note-file-list";
 import { useNotes } from "@/context/notes-context";
@@ -8,14 +7,12 @@ import { useFolders, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID, isSystemFolderI
 import { useHotkeys } from "@/lib/hotkeys";
 import { OfflineBanner } from "@/components/sync-status";
 import { useT } from "@/i18n";
-import { DEFAULT_NOTE_TITLE } from "@/lib/note-preview";
 
 type SortMode = "recent" | "created";
 
 export function HomePage() {
     const t = useT();
     const navigate = useNavigate();
-    const tabNavigate = useTabNavigate();
     const { notes, loading, deleteNote } = useNotes();
     const { folders, selectedFolderId, selectFolder, renameFolder, updateFolderDescription } = useFolders();
     const [sortMode, setSortMode] = useState<SortMode>("recent");
@@ -51,8 +48,8 @@ export function HomePage() {
     const createAndNavigate = useCallback(() => {
         const id = crypto.randomUUID();
         const folderParam = selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : "";
-        tabNavigate(`/note/${id}${folderParam}`, { titleKey: "common.newNote" });
-    }, [tabNavigate, selectedFolderId]);
+        navigate(`/note/${id}${folderParam}`);
+    }, [navigate, selectedFolderId]);
 
     useEffect(() => {
         if (selectedIndex < 0) return;
@@ -65,7 +62,7 @@ export function HomePage() {
         { key: "arrowdown", handler: () => setSelectedIndex((i) => Math.min(i + 1, sorted.length - 1)) },
         { key: "k", handler: () => setSelectedIndex((i) => Math.max(i - 1, 0)) },
         { key: "arrowup", handler: () => setSelectedIndex((i) => Math.max(i - 1, 0)) },
-        { key: "enter", handler: () => { if (sorted[selectedIndex]) tabNavigate(`/note/${sorted[selectedIndex].id}`, { title: sorted[selectedIndex].title || DEFAULT_NOTE_TITLE }); } },
+        { key: "enter", handler: () => { if (sorted[selectedIndex]) navigate(`/note/${sorted[selectedIndex].id}`); } },
         { key: "x", handler: () => { if (sorted[selectedIndex]) { deleteNote(sorted[selectedIndex].id); setSelectedIndex((i) => Math.max(i - 1, 0)); } } },
         { key: "s", handler: () => setSortMode((m) => m === "recent" ? "created" : "recent") },
         { key: "/", handler: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true })) },
@@ -186,7 +183,7 @@ export function HomePage() {
                             notes={sorted}
                             selectedIndex={selectedIndex}
                             onSelect={setSelectedIndex}
-                            onOpen={(note) => tabNavigate(`/note/${note.id}`, { title: note.title || DEFAULT_NOTE_TITLE })}
+                            onOpen={(note) => navigate(`/note/${note.id}`)}
                         />
                     )}
                 </div>

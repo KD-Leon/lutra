@@ -1,10 +1,9 @@
 import { useOnlineStatus } from "@/lib/online-status";
-import { isTauri } from "@/lib/platform";
 import { useT } from "@/i18n";
 
 type SaveState = "idle" | "saving" | "saved" | "offline-saved" | "error";
 
-export function SaveIndicator({ saveState, cloudConnected }: { saveState: SaveState; cloudConnected?: boolean }) {
+export function SaveIndicator({ saveState }: { saveState: SaveState }) {
     const t = useT();
     const online = useOnlineStatus();
 
@@ -18,13 +17,10 @@ export function SaveIndicator({ saveState, cloudConnected }: { saveState: SaveSt
         dotColor = "bg-red-500";
         label = t("editor.save.failed");
         sublabel = t("editor.save.retrying");
-    } else if (!online && !isTauri) {
+    } else if (!online) {
         dotColor = "bg-amber-500";
         label = saveState === "saving" ? t("editor.save.savingLocally") : t("editor.save.savedOffline");
         sublabel = t("editor.save.willSync");
-    } else if (isTauri) {
-        dotColor = saveState === "saving" ? "bg-amber-500" : "bg-emerald-500";
-        label = saveState === "saving" ? t("editor.save.saving") : (cloudConnected ? t("editor.save.saved") : t("editor.save.savedLocally"));
     } else {
         dotColor = saveState === "saving" ? "bg-amber-500" : "bg-emerald-500";
         label = saveState === "saving" ? t("editor.save.saving") : t("editor.save.saved");
@@ -45,7 +41,7 @@ export function OfflineBanner() {
     const t = useT();
     const online = useOnlineStatus();
 
-    if (online || isTauri) return null;
+    if (online) return null;
 
     return (
         <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--color-card)] border border-[var(--color-border-warm)] shadow-lg text-[12px] text-[var(--color-ink-muted)] animate-in-up">
@@ -59,7 +55,7 @@ export function StorageBadge({ syncMode }: { syncMode?: "cloud" | "local" }) {
     const t = useT();
     const online = useOnlineStatus();
 
-    if (!online && !isTauri) {
+    if (!online) {
         return (
             <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">

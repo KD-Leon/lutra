@@ -34,13 +34,11 @@ import { FolderIcon } from "./folder-icon";
 import { useContextMenu, type ContextMenuItem } from "./context-menu";
 import { collapse, popover } from "@/lib/motion";
 import { AuthSection } from "./auth-section";
-import { isTauri } from "@/lib/platform";
-import { useTabNavigate } from "@/context/tabs-context";
 import { useLayoutControls } from "@/context/layout-context";
 import type { Folder as FolderType, SharedNote } from "@/lib/adapter";
 import { useT } from "@/i18n";
 import { isMac } from "@/lib/hotkeys";
-import { DEFAULT_NOTE_TITLE, isDefaultNoteTitle } from "@/lib/note-preview";
+import { isDefaultNoteTitle } from "@/lib/note-preview";
 
 const FOLDER_COLORS = [
     "#EF4444", "#F59E0B", "#10B981", "#3B82F6",
@@ -50,26 +48,34 @@ const FOLDER_COLORS = [
 function NavRow({
     icon,
     label,
-    active,
+    active = false,
+    expanded,
+    variant = "navigation",
     onClick,
 }: {
     icon: React.ReactNode;
     label: string;
-    active: boolean;
+    active?: boolean;
+    expanded?: boolean;
+    variant?: "navigation" | "create";
     onClick: () => void;
 }) {
     return (
         <button
             onClick={onClick}
-            aria-current={active ? "page" : undefined}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-[6px] rounded-[8px] text-[13px] transition-colors duration-150 ${
-                active
-                    ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium"
-                    : "text-[var(--color-ink)]/80 hover:bg-[var(--color-sidebar-active)]/40"
+            aria-current={active && expanded === undefined ? "page" : undefined}
+            aria-expanded={expanded}
+            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sidebar-row transition-colors duration-150 focus-visible:-outline-offset-2 ${
+                variant === "create"
+                    ? "border border-[var(--color-sidebar-border)] bg-[var(--color-card)] text-[var(--color-ink)] font-medium shadow-hairline hover:bg-[var(--color-sidebar-active)]/50"
+                    : active
+                        ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium"
+                        : "text-[var(--color-ink)]/80 hover:bg-[var(--color-sidebar-active)]/40"
             }`}
         >
             <span className={`shrink-0 ${active ? "text-[var(--color-ink)]/80" : "text-[var(--color-ink-muted)]/85"}`}>{icon}</span>
             <span className="flex-1 text-left truncate">{label}</span>
+            {expanded !== undefined && (expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
         </button>
     );
 }
@@ -77,14 +83,17 @@ function NavRow({
 export function Sidebar({ onClose }: { onClose?: () => void }) {
     const t = useT();
     const navigate = useNavigate();
-    const tabNavigate = useTabNavigate();
     const location = useLocation();
     const { folders, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor } = useFolders();
     const { notes, trash, trashStatus, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
     const adapter = useAdapter();
     const { user } = useAuth();
     const [sharedNotes, setSharedNotes] = useState<SharedNote[]>([]);
-    const [sharedOpen, setSharedOpen] = useState(false);
+    const search = new URLSearchParams(location.search);
+    const sharedNoteActive = location.pathname.startsWith("/note/") && (!!search.get("share") || search.get("shared") === "1");
+    const sharingActive = sharedNoteActive || location.pathname === "/shared-by-me" || location.pathname === "/published";
+    const [sharingOpen, setSharingOpen] = useState(sharingActive);
+    const [incomingOpen, setIncomingOpen] = useState(sharedNoteActive);
     const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editValue, setEditValue] = useState("");
@@ -159,7 +168,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     const createAndNavigate = () => {
         const id = crypto.randomUUID();
-        tabNavigate(`/note/${id}${selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : ""}`, { titleKey: "common.newNote" });
+        navigate(`/note/${id}${selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : ""}`);
         closeOnMobile();
     };
 
@@ -179,7 +188,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         {
             type: "action", label: t("sidebar.newNote"), icon: <FilePlus size={14} />, onSelect: () => {
                 const id = crypto.randomUUID();
-                tabNavigate(`/note/${id}?folder=${folder.id}`, { titleKey: "common.newNote" });
+                navigate(`/note/${id}?folder=${folder.id}`);
                 closeOnMobile();
             },
         },
@@ -224,7 +233,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         return items;
     };
 
-    const libraryActive = location.pathname === "/" || location.pathname.startsWith("/note/");
+    const libraryActive = location.pathname === "/" || (location.pathname.startsWith("/note/") && !sharedNoteActive);
     const browse = (path: string, folder: string | null = null) => {
         selectFolder(folder);
         navigate(path);
@@ -233,11 +242,10 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     return (
         <aside
-            className="sidebar w-[264px] h-screen flex flex-col shrink-0 select-none"
-            style={{ paddingTop: isTauri ? 26 : 0 }}
+            className="sidebar w-[264px] h-dvh flex flex-col shrink-0 select-none overflow-y-auto scrollbar-hide"
         >
             {/* Workspace */}
-            <div className="group px-3.5 pt-4 pb-1.5 flex items-center justify-between" {...(isTauri ? { "data-tauri-drag-region": true } : {})}>
+            <div className="group px-3.5 pt-4 pb-1.5 flex items-center justify-between">
                 <button
                     onClick={() => browse("/")}
                     className="flex items-center gap-2.5 min-w-0 -ml-1 px-1.5 py-1 rounded-[8px] hover:bg-[var(--color-sidebar-active)]/40 transition-colors"
@@ -259,17 +267,16 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
             {/* New document */}
             <div className="px-3 mt-1.5">
-                <button
+                <NavRow
+                    variant="create"
+                    icon={<SquarePen size={16} strokeWidth={1.7} />}
+                    label={t("sidebar.newNote")}
                     onClick={createAndNavigate}
-                    className="w-full flex items-center gap-2.5 px-2.5 py-[6px] rounded-[8px] text-[13px] text-[var(--color-ink)]/80 hover:bg-[var(--color-sidebar-active)]/40 transition-colors"
-                >
-                    <SquarePen size={16} strokeWidth={1.7} className="text-[var(--color-ink-muted)]/85" />
-                    <span>{t("sidebar.newNote")}</span>
-                </button>
+                />
             </div>
 
             {/* Primary navigation */}
-            <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">
+            <div className="flex-1 min-h-32 overflow-y-auto scrollbar-hide">
             <nav className="px-3 mt-3 space-y-0.5">
                 <NavRow
                     icon={<Library size={16} strokeWidth={1.7} />}
@@ -289,39 +296,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     active={libraryActive && selectedFolderId === FAVORITES_VIEW_ID}
                     onClick={() => browse("/", FAVORITES_VIEW_ID)}
                 />
-                {adapter.getSharedByMe && <>
-                    <NavRow icon={<Share2 size={16} strokeWidth={1.7} />} label={t("sidebar.sharedByMe")}
-                        active={location.pathname === "/shared-by-me"} onClick={() => browse("/shared-by-me")} />
-                    <NavRow icon={<Globe size={16} strokeWidth={1.7} />} label={t("sidebar.published")}
-                        active={location.pathname === "/published"} onClick={() => browse("/published")} />
-                </>}
-                <NavRow icon={<Trash2 size={16} strokeWidth={1.7} />}
-                    label={trashStatus === "ready" && trash.length ? t("sidebar.trashCount", { count: trash.length }) : t("sidebar.trash")}
-                    active={location.pathname === "/trash"} onClick={() => browse("/trash")} />
-                {sharedNotes.length > 0 && (
-                    <NavRow
-                        icon={<Users size={16} strokeWidth={1.7} />}
-                        label={t("sidebar.sharedWithMe")}
-                        active={sharedOpen}
-                        onClick={() => setSharedOpen((v) => !v)}
-                    />
-                )}
             </nav>
-
-            {sharedOpen && sharedNotes.length > 0 && (
-                <div className="px-3 mt-1 space-y-px">
-                    {sharedNotes.map((s) => (
-                        <button
-                            key={s.id}
-                            onClick={() => { tabNavigate(`/note/${s.id}?shared=1`, { title: s.title || DEFAULT_NOTE_TITLE }); closeOnMobile(); }}
-                            className="w-full flex items-center gap-2 pl-8 pr-2.5 py-[5px] rounded-[7px] text-[13px] text-[var(--color-ink)]/85 hover:bg-[var(--color-sidebar-active)]/60 transition-colors"
-                        >
-                            <FileText size={14} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />
-                            <span className="truncate">{displayNoteTitle(s.title)}</span>
-                        </button>
-                    ))}
-                </div>
-            )}
 
             {/* Folders */}
             <div className="px-3 pt-5 pb-4">
@@ -413,7 +388,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                                 {folderNotes.map((note) => (
                                                     <button
                                                         key={note.id}
-                                                        onClick={() => { tabNavigate(`/note/${note.id}`, { title: note.title || DEFAULT_NOTE_TITLE }); closeOnMobile(); }}
+                                                        onClick={() => { navigate(`/note/${note.id}`); closeOnMobile(); }}
                                                         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: noteMenuItems(note.id, note.folder_id) }); }}
                                                         className={`w-full flex items-center gap-2 pl-8 pr-2.5 py-[5px] rounded-[8px] text-[13px] transition-colors ${
                                                             location.pathname === `/note/${note.id}`
@@ -477,7 +452,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                             {uncategorizedNotes.map((note) => (
                                                 <button
                                                     key={note.id}
-                                                    onClick={() => { tabNavigate(`/note/${note.id}`, { title: note.title || DEFAULT_NOTE_TITLE }); closeOnMobile(); }}
+                                                    onClick={() => { navigate(`/note/${note.id}`); closeOnMobile(); }}
                                                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: noteMenuItems(note.id, note.folder_id) }); }}
                                                     className={`w-full flex items-center gap-2 pl-8 pr-2.5 py-[5px] rounded-[8px] text-[13px] transition-colors ${
                                                         location.pathname === `/note/${note.id}`
@@ -509,28 +484,80 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
             </div>
             {/* Account + footer */}
-            <div className="mt-auto">
-                <AuthSection />
-                <div className="px-4 pb-3 pt-2 flex items-center gap-2.5">
-                    <button
-                        onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}
-                        className="sidebar-icon-button"
-                        aria-label={t("sidebar.search")}
-                        title={t("sidebar.searchCommands", { shortcut: isMac ? "⌘K" : "Ctrl+K" })}
-                    >
-                        <Search size={18} strokeWidth={1.7} />
-                    </button>
-                    <DarkModeToggle />
-                    {user && !user.isAnonymous && (
+            <div className="shrink-0">
+                <div className="sidebar-divider" />
+                <div className="px-3 pb-2 space-y-0.5">
+                    {(adapter.getSharedByMe || sharedNotes.length > 0) && <>
+                        <NavRow
+                            icon={<Share2 size={16} strokeWidth={1.7} />}
+                            label={t("sidebar.sharing")}
+                            active={sharingActive && !sharingOpen}
+                            expanded={sharingOpen}
+                            onClick={() => setSharingOpen((open) => !open)}
+                        />
+                        {sharingOpen && (
+                            <div className="pl-5 space-y-0.5">
+                                {sharedNotes.length > 0 && <>
+                                    <NavRow
+                                        icon={<Users size={16} strokeWidth={1.7} />}
+                                        label={t("sidebar.sharedWithMe")}
+                                        active={sharedNoteActive && !incomingOpen}
+                                        expanded={incomingOpen}
+                                        onClick={() => setIncomingOpen((open) => !open)}
+                                    />
+                                    {incomingOpen && (
+                                        <div className="pl-5 max-h-32 overflow-y-auto scrollbar-hide space-y-px">
+                                            {sharedNotes.map((note) => (
+                                                <NavRow
+                                                    key={note.id}
+                                                    icon={<FileText size={14} strokeWidth={1.7} />}
+                                                    label={displayNoteTitle(note.title)}
+                                                    active={sharedNoteActive && location.pathname === `/note/${note.id}`}
+                                                    onClick={() => {
+                                                        navigate(`/note/${note.id}?shared=1`);
+                                                        closeOnMobile();
+                                                    }}
+                                                />
+                                            ))}
+                                        </div>
+                                    )}
+                                </>}
+                                {adapter.getSharedByMe && <>
+                                    <NavRow icon={<Share2 size={16} strokeWidth={1.7} />} label={t("sidebar.sharedByMe")}
+                                        active={location.pathname === "/shared-by-me"} onClick={() => browse("/shared-by-me")} />
+                                    <NavRow icon={<Globe size={16} strokeWidth={1.7} />} label={t("sidebar.published")}
+                                        active={location.pathname === "/published"} onClick={() => browse("/published")} />
+                                </>}
+                            </div>
+                        )}
+                    </>}
+                    <NavRow icon={<Trash2 size={16} strokeWidth={1.7} />}
+                        label={trashStatus === "ready" && trash.length ? t("sidebar.trashCount", { count: trash.length }) : t("sidebar.trash")}
+                        active={location.pathname === "/trash"} onClick={() => browse("/trash")} />
+                </div>
+                <div className="flex flex-wrap items-center justify-between border-t border-[var(--color-border-warm)]/50">
+                    <AuthSection hasNotes={notes.length > 0} />
+                    <div className="pr-3 pb-3 pt-2 flex items-center gap-1">
                         <button
-                            onClick={() => navigate("/settings")}
+                            onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}
                             className="sidebar-icon-button"
-                            aria-label={t("sidebar.settings")}
-                            title={t("sidebar.settings")}
+                            aria-label={t("sidebar.search")}
+                            title={t("sidebar.searchCommands", { shortcut: isMac ? "⌘K" : "Ctrl+K" })}
                         >
-                            <Settings size={18} strokeWidth={1.7} />
+                            <Search size={18} strokeWidth={1.7} />
                         </button>
-                    )}
+                        <DarkModeToggle />
+                        {user && !user.isAnonymous && (
+                            <button
+                                onClick={() => navigate("/settings")}
+                                className="sidebar-icon-button"
+                                aria-label={t("sidebar.settings")}
+                                title={t("sidebar.settings")}
+                            >
+                                <Settings size={18} strokeWidth={1.7} />
+                            </button>
+                        )}
+                    </div>
                 </div>
             </div>
         </aside>

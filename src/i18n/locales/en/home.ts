@@ -33,23 +33,10 @@ const home = {
 		days: "{count}d",
 	},
 	mobile: {
-		notes: "Notes",
 		noteCount: {
 			one: "{count} note",
 			other: "{count} notes",
 		},
-		all: "All",
-		newFolder: "New folder",
-		nothingHereYet: "Nothing here yet",
-		tapToCreateBefore: "Tap the",
-		tapToCreateAfter: "button to write your first note.",
-		noAdditionalText: "No additional text",
-		newNote: "New note",
-		searchPlaceholder: "Search notes",
-		clear: "Clear",
-		searchHint: "Search across all your notes.",
-		searching: "Searching…",
-		noMatches: "No matches for “{query}”.",
 	},
 };
 

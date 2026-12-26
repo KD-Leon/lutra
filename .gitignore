@@ -18,10 +18,6 @@ dist/
 .wrangler/
 .wrangler-state/
 
-# Tauri
-src-tauri/target/
-src-tauri/gen/
-
 # Env
 .env
 !.env.example
