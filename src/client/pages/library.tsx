@@ -1,3 +1,4 @@
+import { AnimatePresence } from "motion/react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
 import { Clock3, Globe, Share2 } from "lucide-react";
@@ -118,12 +119,12 @@ function Collection({ userId, view }: { userId: string; view: View }) {
                     {view !== "recent" && <ListAction label={t(view === "published" ? "home.managePublication" : "home.manageAccess")} onClick={() => setManage(id)} />}
                 </LibraryRow>
             ))}
-            {selected && (
-                <Suspense fallback={<li role="status">{t("common.loading")}</li>}>
+            <AnimatePresence>{selected && (
+                <Suspense key={selected.id} fallback={<li role="status">{t("common.loading")}</li>}>
                     <li><ShareDialog key={selected.id} noteId={selected.id} documentTitle={selected.title} initialTab={view === "published" ? "publish" : "share"}
                         onClose={() => { setManage(undefined); refresh(); }} /></li>
                 </Suspense>
-            )}
+            )}</AnimatePresence>
         </LibraryList>
     );
 }

@@ -173,7 +173,7 @@ export class KernProvider {
             this.synced = false;
             if (this.destroyed) return;
             if (event.code === 4000) {
-                // Server reset this note's content (restore/checkout/merge/
+                // Server reset this note's content (restore/
                 // delete on another client). Our doc is now stale — stop all
                 // sends and tell the editor to remount off fresh server state.
                 // Without this, the next keystroke would push this stale doc's

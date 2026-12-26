@@ -14,7 +14,7 @@
 本次替换的目标：
 
 1. 换用 **BlockNote 0.59** 获得开箱即用的完整块编辑体验：左侧拖拽把手、点击把手弹块菜单、拖动块排序、斜杠插入块、选中文字浮条、表格与图片块原生交互。
-2. **保持产品外围能力不丢**：Yjs 实时协同、离线编辑与重连合并、版本历史与恢复、分支 checkout / merge、笔记加锁与只读分享、图片上传到 R2、公开页 / RSS / OG 图、全文搜索、标题与摘要派生。
+2. **保持产品外围能力不丢**：Yjs 实时协同、离线编辑与重连合并、版本历史与恢复、笔记加锁与只读分享、图片上传到 R2、公开页 / RSS / OG 图、全文搜索、标题与摘要派生。
 3. **保持视觉风格一致**：继续使用现有灰白纸面（`--color-paper` / `--color-card`）、细边框、12px 圆角纸面与 15px 正文排版，不让 BlockNote 默认外观显得突兀。
 
 ---
@@ -353,7 +353,7 @@ const editor = useCreateBlockNote({
 | `text = editor.getText().trim()` 判空 | 使用新的 `isEmptyDoc(jsonString)` 或提取文本判空 | 避免含块属性的空文档被当成非空保存 |
 | `provider.whenSynced` 之后才允许首次写入保存（防止旧空文档盖服务端） | 保留：等待 `provider.persistence?.whenSynced` 与 `provider.whenSynced` 完成（非联网分享/离线模式按现有超时逻辑兜底） | 现有 `Promise.race` + 超时兜底逻辑保留 |
 | `provider.reset` / close 4000 → `onContentReset` → 外层 `key={editorKey}` 重挂载 | 完全沿用：`note.tsx` 的 `editorKey` 状态与 `handleContentReset` 不变；新 `Editor` 在重挂载 effect cleanup 中销毁旧 `ydoc` / `provider` | 注意 `provider.destroy()` 要放到 `persistence.whenSynced` 后（沿用原 495 行顺序）防丢最后编辑 |
-| `saveGuardRef`（历史恢复 / 分支切换防自动覆盖） | 所有 `onChange` 保存回调、`sendBeacon` 卸载回调、防抖回调执行前先检查 `saveGuardRef?.current`，为 `true` 直接跳过 | 这是防“恢复历史后旧文档回写覆盖新版本”的核心守卫 |
+| `saveGuardRef`（历史恢复防自动覆盖） | 所有 `onChange` 保存回调、`sendBeacon` 卸载回调、防抖回调执行前先检查 `saveGuardRef?.current`，为 `true` 直接跳过 | 这是防“恢复历史后旧文档回写覆盖新版本”的核心守卫 |
 | 页面隐藏 / 卸载 `sendBeacon("/api/notes", ...)` | 载荷结构不变 `{ id, title, content }`，其中 `content` 为新 PM JSON 字符串 | 保留现有 flush 逻辑（防抖 timer 立即执行 + beacon） |
 | `Collaboration` 的 `history: false`（由 Yjs 管撤销） | BlockNote 协同开启时由其内部 `y-prosemirror` 插件接管撤销栈 | 验证 Ctrl/Cmd+Z 在协同下正常撤销本地输入而不回滚远端内容 |
 
@@ -363,7 +363,7 @@ const editor = useCreateBlockNote({
 
 #### 风险：多端同时灌入 `initialContent` 导致内容翻倍
 
-Yjs 协同的本质是合并 XML 节点。如果多个客户端同时打开一篇数据库里有内容、但协同服务端还没有 `yjs_state` 的新笔记（或刚 `resetNoteSync` 清空协同状态后的分支），**所有客户端同时把 `note.content` 当 `initialContent` 插入空 fragment**，结果每段文字都会出现 N 份。
+Yjs 协同的本质是合并 XML 节点。如果多个客户端同时打开一篇数据库里有内容、但协同服务端还没有 `yjs_state` 的新笔记（或刚 `resetNoteSync` 清空协同状态后的笔记），**所有客户端同时把 `note.content` 当 `initialContent` 插入空 fragment**，结果每段文字都会出现 N 份。
 
 BlockNote 0.59 内部协同扩展包含 `yForkDoc`（`fork` / `replaceSnapshot`）机制，实施时需先实测它对「非空数据库内容 + 空协同 fragment」的默认行为。
 
@@ -391,7 +391,7 @@ BlockNote 0.59 内部协同扩展包含 `yForkDoc`（`fork` / `replaceSnapshot`�
 
 1. 用确定性块 id（例如基于 `noteId` 生成的固定前缀 + 块序号）填充块 `id` 属性，降低并发 seed 冲突时的破坏面。
 2. 种子写入标记：本地记录一次 `seededRef`，并在挂载完成前用 ref 门控 `onChange` 保存（seed 触发的首次 `onChange` 走正常保存即可，它会立刻把协同内容落库）。
-3. 分支切换 / 历史恢复：服务端执行 `yjs_state = NULL` + `resetNoteSync` 后关闭 socket（code 4000）。客户端收到 4000 设置 `provider.reset = true` 并调 `onContentReset()` → `note.tsx` 重挂载 Editor → 新 `Y.Doc` 为空 → 从**数据库最新 `note.content`**（已是目标分支/目标版本内容）执行上述 seed。由于触发重置的 HTTP 请求是由本端发起、其他端收到 4000 后重连拉取服务端状态，需在联调时重点验证「多窗口同时在线执行分支切换」不会双份 seed。**若实测发现并发 seed 风险，兜底方案是在 Durable Object 服务端收到 4000 重置逻辑后，直接在服务端用种子 PM JSON 构建新 Y.Doc 并存入 `yjs_state`（服务端 seed 只有一处，天然单点幂等）**——这是比客户端 seed 更干净的做法，可作为实施时的优先备选。
+3. 历史恢复：服务端恢复正文和评论，重置协同状态并关闭 socket（code 4000）。客户端收到 4000 设置 `provider.reset = true` 并调 `onContentReset()` → `note.tsx` 重挂载 Editor → 新 `Y.Doc` 为空 → 从**数据库最新 `note.content`**（已是目标分支/目标版本内容）执行上述 seed。由于触发重置的 HTTP 请求是由本端发起、其他端收到 4000 后重连拉取服务端状态，需在联调时重点验证「多窗口同时在线执行分支切换」不会双份 seed。**若实测发现并发 seed 风险，兜底方案是在 Durable Object 服务端收到 4000 重置逻辑后，直接在服务端用种子 PM JSON 构建新 Y.Doc 并存入 `yjs_state`（服务端 seed 只有一处，天然单点幂等）**——这是比客户端 seed 更干净的做法，可作为实施时的优先备选。
 
 ---
 
@@ -443,8 +443,7 @@ import "@blocknote/react/style.css";
 2. **`src/lib/yjs-provider.ts`**：`KernProvider` 全部代码不改。
 3. **WebSocket 同步端点**：`/api/sync` 路由与 Yjs 二进制帧解析、`MSG_SYNC` / `MSG_AWARENESS` 转发逻辑不变（二进制 CRDT 同步与上层 JSON schema 无关）。
 4. **服务端 XML → JSON 序列化**：`user-notes.ts` 中的 `yNodeToTiptap`、`extractContentJson`（fragment 名 `"default"`）、`persistDocNow` 的非空守卫逻辑本身不改（只要求 `isEmptyDoc` 在 `note-preview.ts` 中对新结构返回正确结果）。
-5. **分支 checkout / merge 接口**：整篇替换 `content` + 备份版本 + `yjs_state = NULL` + `resetNoteSync` 的逻辑不变（配合第 6.6 节 seed 流程工作）。
-6. **外层页面布局**：`note.tsx` 的纸面圆角与顶栏、`mobile-note.tsx`、`quick-note.tsx` 页面骨架不改（只通过原有 `readOnly` / `compact` / `saveGuardRef` / `key` 与 Editor 交互）。
+5. **外层页面布局**：`note.tsx` 的纸面圆角与顶栏、`mobile-note.tsx`、`quick-note.tsx` 页面骨架不改（只通过原有 `readOnly` / `compact` / `saveGuardRef` / `key` 与 Editor 交互）。
 
 > **一个实施时需要回归检查的细节**：`user-notes.ts` 中若存在按文本行 `applyPatch`（`src/lib/diff.ts`）合并版本内容的路径（例如版本 restore 的 patch 计算），因为 `diff.ts` 是按 pretty-print JSON 行做 LCS diff/patch，任何 JSON 格式都天然兼容，不需要改。
 
@@ -476,7 +475,6 @@ import "@blocknote/react/style.css";
 - [ ] **离线冷启动**：断网刷新页面（验证 IndexedDB 本地缓存），本地内容仍在；重连后与服务端合并。
 - [ ] **新笔记首次创建**：从未打开过的全新笔记在两窗口先后打开，正文不会重复 seed。
 - [ ] **数据库已有内容但协同为空时的首次打开**：手动把开发库某行 `yjs_state` 置 NULL 模拟 reset，打开后内容完整且只出现一份。
-- [ ] **分支 checkout**：多窗口在线时从分支 A 切到分支 B → 所有窗口收到 4000 后自动重挂载并显示分支 B 内容，不出现旧分支内容回写覆盖。
 - [ ] **历史版本查看与恢复**：版本列表纯文本 diff 正常显示差异；恢复历史版本后编辑器显示恢复内容，且不会在一两秒后被防抖保存改回恢复前的版本（验证 `saveGuardRef` 与 `key` 重挂载）。
 - [ ] **加锁与解锁**：给笔记加锁（密码/Passkey 流程不变），锁定后编辑器只读；解锁后恢复可编辑。
 - [ ] **分享链接只读与可编辑**：访客无权限时 `readOnly` 生效；允许编辑时访客可改且 Owner 端实时可见。
@@ -514,7 +512,7 @@ import "@blocknote/react/style.css";
 | **M1：依赖与数据读取层** | 安装 BlockNote、对齐 `yjs` 唯一版本；写 `note-preview.ts` 新解析 + `public-page.ts` HTML 转换 + `note-history.tsx` 文本提取；跑格式单测 | 单测通过；旧编辑器代码可暂时保留至 M2 一起替换 | **0.5–1 人日** |
 | **M2：编辑器与协同替换** | 重写 `editor.tsx`（`useCreateBlockNote` + `<BlockNoteView>` + `KernProvider` 对接）；保留防抖保存、`whenSynced` 门控、`saveGuardRef`、`sendBeacon`、4000 reset 重挂载；删除旧 `editor-extensions.tsx`、`slash-menu.tsx`；移除全部旧 `@tiptap/*` 依赖 | `npm run typecheck` 与 `npm run build` 通过；基本打开/输入/保存可用 | **1–1.5 人日** |
 | **M3：Seed 时序与上传/只读** | 实现第 6.6 节协同初始化状态机（必要时改为服务端单点 seed）；抽离 `uploadImageFile` 接 `uploadFile`；验证只读/加锁/compact 模式 | 新建笔记不重复 seed；图片上传 R2 成功；只读不可编辑 | **0.5–1 人日** |
-| **M4：双窗口协同与外围回归** | 按第 9.2 节清单逐项实测协同、离线、分支切换、历史恢复、公开页 | 全部勾通过；发现的问题修复完毕 | **1–1.5 人日** |
+| **M4：双窗口协同与外围回归** | 按第 9.2 节清单逐项实测协同、离线、历史恢复、公开页 | 全部勾通过；发现的问题修复完毕 | **1–1.5 人日** |
 | **M5：视觉统一** | 编写 `blocknote-overrides.css` 覆盖菜单/把手/浮条变量与排版字号；深色模式检查；中文 locale 核对 | 内置菜单与工具栏和现有灰白细边框风一致 | **0.5–1 人日** |
 
 **合计：约 4.5–6 人日（人类全职口径）**。相比最初估算减少的部分主要来自：`note.content` 存 PM JSON 使服务端 XML 序列化零改动、复用 `KernProvider` 不改网络协议、内置中文 locale 和 `uploadFile` 省去自写插件。
@@ -551,4 +549,4 @@ import "@blocknote/react/style.css";
    - 正式 `Editor` 组件端到端测试（mock adapter + 真实 Providers + `KernProvider`）：Seed 进 DOM、本地编辑 500ms 防抖保存 PM JSON 与派生标题、远端更新不触发本地 HTTP 保存、只读 `contenteditable=false`，零 console 报错。
    - 服务端读取层单元断言：客户端保存 JSON 与服务端模拟 XML 序列化后 JSON 的 HTML 渲染结果完全一致，XSS 用例全部拦截。
 
-**仍需用户真实浏览器最终验收项**：登录账号下的真实 WebSocket 双窗口协同、断网重连合并、图片上传 R2、历史版本恢复（`saveGuardRef`）与分支 checkout（服务端 4000 reset）端到端流程。
+**仍需用户真实浏览器最终验收项**：登录账号下的真实 WebSocket 双窗口协同、断网重连合并、图片上传 R2、历史版本恢复（`saveGuardRef`）端到端流程。

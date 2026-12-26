@@ -133,7 +133,7 @@ export class UserNotesService {
             migrate("ALTER TABLE folders ADD COLUMN description TEXT NOT NULL DEFAULT ''");
             migrate("ALTER TABLE folders ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder'");
 
-            // Git-style versioning: checkpoints (full content) + patches (diffs)
+            // Version history: checkpoints (full content) + patches (diffs)
             this.sql.exec(`
                 CREATE TABLE IF NOT EXISTS note_versions (
                     id TEXT PRIMARY KEY,
@@ -149,7 +149,6 @@ export class UserNotesService {
             `);
             this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_versions_note_time ON note_versions(note_id, created_at DESC)`);
             this.sql.exec(`CREATE INDEX IF NOT EXISTS idx_versions_parent ON note_versions(parent_id)`);
-            migrate("ALTER TABLE note_versions ADD COLUMN branch_id TEXT");
             migrate("ALTER TABLE note_versions ADD COLUMN kind TEXT NOT NULL DEFAULT 'manual'");
             migrate("ALTER TABLE note_versions ADD COLUMN summary TEXT");
             // 'sqlite' = legacy checkpoint/patch chain stored in `data`;
@@ -158,19 +157,14 @@ export class UserNotesService {
             migrate("ALTER TABLE note_versions ADD COLUMN content_hash TEXT");
             migrate("ALTER TABLE note_versions ADD COLUMN threads BLOB");
 
-            // Branches — like git refs, just named pointers to version heads
-            this.sql.exec(`
-                CREATE TABLE IF NOT EXISTS note_branches (
-                    id TEXT PRIMARY KEY,
-                    note_id TEXT NOT NULL,
-                    name TEXT NOT NULL,
-                    head_version_id TEXT,
-                    is_default INTEGER NOT NULL DEFAULT 0,
-                    created_at INTEGER NOT NULL DEFAULT (unixepoch()),
-                    UNIQUE(note_id, name)
-                )
-            `);
-            migrate("ALTER TABLE notes ADD COLUMN current_branch_id TEXT");
+            // Keep the last saved copy of each legacy draft out of autosave and retention cleanup.
+            this.handle.db.transaction(() => {
+                if (!migrate("ALTER TABLE note_versions ADD COLUMN archived INTEGER NOT NULL DEFAULT 0")) return;
+                if (this.sql.exec("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'note_branches'").toArray().length) {
+                    this.sql.exec(`UPDATE note_versions SET archived = 1 WHERE id IN
+                        (SELECT head_version_id FROM note_branches WHERE head_version_id IS NOT NULL)`);
+                }
+            })();
             migrate("ALTER TABLE notes ADD COLUMN deleted_at INTEGER");
             migrate("ALTER TABLE notes ADD COLUMN yjs_initialized_at INTEGER");
             migrate("ALTER TABLE notes ADD COLUMN published_content TEXT");
@@ -185,9 +179,7 @@ export class UserNotesService {
                 CREATE TABLE IF NOT EXISTS edit_sessions (
                     id TEXT PRIMARY KEY,
                     note_id TEXT NOT NULL,
-                    branch_id TEXT,
                     base_content TEXT NOT NULL DEFAULT '',
-                    base_version_id TEXT,
                     started_at INTEGER NOT NULL DEFAULT (unixepoch()),
                     last_edit_at INTEGER NOT NULL DEFAULT (unixepoch()),
                     finalized_at INTEGER
@@ -390,37 +382,6 @@ export class UserNotesService {
         return `versions/${this.userId}/${noteId}/${versionId}.json`;
     }
 
-    // --- Branch helpers ---
-
-    private ensureDefaultBranch(noteId: string): { id: string; name: string; head_version_id: string | null } {
-        const existing = this.sql.exec(
-            "SELECT id, name, head_version_id FROM note_branches WHERE note_id = ? AND is_default = 1", noteId
-        ).toArray()[0] as any;
-        if (existing) return existing;
-
-        const id = crypto.randomUUID();
-        this.sql.exec(
-            "INSERT INTO note_branches (id, note_id, name, is_default) VALUES (?, ?, 'main', 1)", id, noteId
-        );
-        this.sql.exec(
-            "UPDATE notes SET current_branch_id = ? WHERE id = ? AND current_branch_id IS NULL", id, noteId
-        );
-        return { id, name: "main", head_version_id: null };
-    }
-
-    private getCurrentBranch(noteId: string): { id: string; name: string; head_version_id: string | null } {
-        const note = this.getNote(noteId);
-        if (note?.current_branch_id) {
-            const branch = this.sql.exec(
-                "SELECT id, name, head_version_id FROM note_branches WHERE id = ?", note.current_branch_id
-            ).toArray()[0] as any;
-            if (branch) return branch;
-        }
-        return this.ensureDefaultBranch(noteId);
-    }
-
-    // --- Version creation (branch-aware) ---
-
     private currentThreads(noteId: string) {
         const live = this.docs.get(noteId);
         if (live) return threadSnapshot(live);
@@ -431,24 +392,17 @@ export class UserNotesService {
         return threadSnapshot(doc);
     }
 
-    private versionThreads(noteId: string, versionId: string): Uint8Array | null {
-        return this.sql.exec("SELECT threads FROM note_versions WHERE note_id = ? AND id = ?", noteId, versionId).toArray()[0]?.threads ?? null;
-    }
-
     private async createVersion(noteId: string, title: string, content: string, createdBy = "system", kind = "manual", summary: string | null = null, threads = this.currentThreads(noteId)): Promise<string | null> {
-        const branch = this.getCurrentBranch(noteId);
-        const parentId = branch.head_version_id;
         const hash = this.contentHash(content, threads);
-
-        const head = parentId ? this.sql.exec(
-            "SELECT id, kind, storage, data, content_hash, created_at FROM note_versions WHERE id = ?", parentId
-        ).toArray()[0] as any : null;
+        const head = this.sql.exec(
+            `SELECT id, kind, storage, data, content_hash, created_at, archived FROM note_versions
+             WHERE note_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, noteId
+        ).toArray()[0];
 
         // Identical to head → nothing to record
         if (head?.content_hash && head.content_hash === hash) return null;
 
         // Never amend a nonempty session snapshot with a blank autosave.
-        // Explicit branch operations must still capture the exact draft.
         if (kind === "session" && head && isEmptyDoc(content)) {
             let prevContent: string;
             try {
@@ -459,18 +413,10 @@ export class UserNotesService {
             if (!isEmptyDoc(prevContent)) return null;
         }
 
-        // Coalesce autosave churn: a session version right after another
-        // session version just moves that version forward instead of stacking
-        // a new entry per tab-switch/idle. Never amend a version that another
-        // branch also points at (branch create copies head_version_id) — that
-        // would silently rewrite the other branch's snapshot in place.
         const now = Math.floor(Date.now() / 1000);
-        const headSharedWithOtherBranch = head ? this.sql.exec(
-            "SELECT 1 FROM note_branches WHERE head_version_id = ? AND id != ? LIMIT 1", head.id, branch.id
-        ).toArray().length > 0 : false;
         if (
             kind === "session" && head?.kind === "session" && head.storage === "r2" &&
-            !headSharedWithOtherBranch &&
+            !head.archived &&
             now - head.created_at < this.SESSION_AMEND_WINDOW_S
         ) {
             await this.bucket.put(head.data, content, { httpMetadata: { contentType: "application/json" } });
@@ -484,16 +430,12 @@ export class UserNotesService {
         const id = crypto.randomUUID();
         const key = this.versionKey(noteId, id);
         await this.bucket.put(key, content, { httpMetadata: { contentType: "application/json" } });
-        this.sql.exec("BEGIN IMMEDIATE");
         try {
             this.sql.exec(
-                "INSERT INTO note_versions (id, note_id, parent_id, branch_id, title, is_checkpoint, data, created_by, kind, summary, storage, content_hash, threads) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?, 'r2', ?, ?)",
-                id, noteId, parentId, branch.id, title, key, createdBy, kind, summary, hash, threads
+                "INSERT INTO note_versions (id, note_id, parent_id, title, is_checkpoint, data, created_by, kind, summary, storage, content_hash, threads) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'r2', ?, ?)",
+                id, noteId, head?.id ?? null, title, key, createdBy, kind, summary, hash, threads
             );
-            this.sql.exec("UPDATE note_branches SET head_version_id = ? WHERE id = ?", id, branch.id);
-            this.sql.exec("COMMIT");
         } catch (e) {
-            try { this.sql.exec("ROLLBACK"); } catch {}
             try { await this.bucket.delete(key); } catch {}
             throw e;
         }
@@ -504,12 +446,9 @@ export class UserNotesService {
 
     private async pruneVersions(noteId: string) {
         const stale = this.sql.exec(
-            `SELECT id, data, storage FROM note_versions WHERE note_id = ? AND id NOT IN (
-                SELECT id FROM note_versions WHERE note_id = ? ORDER BY created_at DESC LIMIT ${this.MAX_VERSIONS_PER_NOTE}
-            ) AND id NOT IN (
-                SELECT head_version_id FROM note_branches WHERE note_id = ? AND head_version_id IS NOT NULL
-            )`, noteId, noteId, noteId
-        ).toArray() as any[];
+            `SELECT id, data FROM note_versions WHERE note_id = ? AND archived = 0 AND storage = 'r2'
+             ORDER BY created_at DESC, rowid DESC LIMIT -1 OFFSET ${this.MAX_VERSIONS_PER_NOTE}`, noteId
+        ).toArray() as { id: string; data: string }[];
         if (stale.length === 0) return;
         for (let i = 0; i < stale.length; i += 500) {
             const batch = stale.slice(i, i + 500);
@@ -517,11 +456,10 @@ export class UserNotesService {
                 `DELETE FROM note_versions WHERE id IN (${batch.map(() => "?").join(",")})`,
                 ...batch.map((r) => r.id)
             );
-            const keys = batch.filter((r) => r.storage === "r2").map((r) => r.data as string);
-            if (keys.length > 0) {
-                try { await this.bucket.delete(keys); } catch (e) {
-                    console.error(`Failed to delete pruned version objects for note ${noteId}:`, e);
-                }
+            try {
+                await this.bucket.delete(batch.map(row => row.data));
+            } catch (e) {
+                console.error(`Failed to delete pruned version objects for note ${noteId}:`, e);
             }
         }
     }
@@ -532,7 +470,6 @@ export class UserNotesService {
             "SELECT data FROM note_versions WHERE note_id = ? AND storage = 'r2'", noteId
         ).toArray() as any[];
         this.sql.exec("DELETE FROM note_versions WHERE note_id = ?", noteId);
-        this.sql.exec("DELETE FROM note_branches WHERE note_id = ?", noteId);
         for (let i = 0; i < rows.length; i += 1000) {
             const keys = rows.slice(i, i + 1000).map((r) => r.data as string);
             try { await this.bucket.delete(keys); } catch (e) {
@@ -553,7 +490,6 @@ export class UserNotesService {
 
     private beginEditSession(noteId: string): { sessionId: string } {
         const note = this.getNote(noteId);
-        const branch = this.getCurrentBranch(noteId);
         const sessionId = crypto.randomUUID();
         // base_content only needs to answer "did the note change?", so keep a
         // hash instead of a full snapshot. Finalized rows are dead weight; prune
@@ -564,9 +500,8 @@ export class UserNotesService {
             noteId
         );
         this.sql.exec(
-            `INSERT INTO edit_sessions (id, note_id, branch_id, base_content, base_version_id)
-             VALUES (?, ?, ?, ?, ?)`,
-            sessionId, noteId, branch.id, this.contentHash(note?.content || "", this.currentThreads(noteId)), branch.head_version_id
+            "INSERT INTO edit_sessions (id, note_id, base_content) VALUES (?, ?, ?)",
+            sessionId, noteId, this.contentHash(note?.content || "", this.currentThreads(noteId))
         );
         return { sessionId };
     }
@@ -732,7 +667,7 @@ export class UserNotesService {
         // Full persist (yjs_state + content + title), not just yjs_state —
         // otherwise the content column lags the final typing burst, and
         // anything that snapshots or backs up from the column (restore,
-        // checkout, session finalize) captures stale content while
+        // session finalize) captures stale content while
         // yjs_state gets nulled — permanently losing the burst.
         try {
             this.persistDocNow(noteId, doc);
@@ -974,173 +909,11 @@ export class UserNotesService {
             return new Response(null, { status: rows.length > 0 ? 200 : 404 });
         }
 
-        // --- Branches ---
-        if (request.method === "GET" && path.match(/^\/notes\/[^/]+\/branches$/)) {
-            const noteId = path.split("/")[2];
-            this.ensureDefaultBranch(noteId);
-            const branches = this.sql.exec(
-                "SELECT id, name, head_version_id, is_default, created_at FROM note_branches WHERE note_id = ? ORDER BY is_default DESC, created_at",
-                noteId
-            ).toArray();
-            const current = this.getCurrentBranch(noteId);
-            return Response.json(branches.map((b: any) => ({ ...b, is_current: b.id === current.id ? 1 : 0 })));
-        }
-        if (request.method === "POST" && path.match(/^\/notes\/[^/]+\/branches$/)) {
-            const noteId = path.split("/")[2];
-            const { name } = (await request.json()) as { name: string };
-            if (!name || !/^[a-zA-Z0-9_-]+$/.test(name)) {
-                return new Response("Invalid branch name", { status: 400 });
-            }
-            return this.withNoteLock(noteId, async () => {
-                this.flushPendingSave(noteId);
-                const note = this.getNote(noteId);
-                if (!note || note.deleted_at) return new Response("Not found", { status: 404 });
-                if (this.sql.exec("SELECT 1 FROM note_branches WHERE note_id = ? AND name = ?", noteId, name).toArray().length) {
-                    return new Response("Branch already exists", { status: 409 });
-                }
-                await this.createVersion(noteId, note.title, note.content, "auto-backup", "backup", "Branch point");
-                const current = this.getCurrentBranch(noteId);
-                const id = crypto.randomUUID();
-                this.sql.exec("INSERT INTO note_branches (id, note_id, name, head_version_id) VALUES (?, ?, ?, ?)",
-                    id, noteId, name, current.head_version_id);
-                return Response.json({ id, name, head_version_id: current.head_version_id });
-            });
-        }
-        if (request.method === "POST" && path.match(/^\/notes\/[^/]+\/branches\/checkout$/)) {
-            const noteId = path.split("/")[2];
-            const { branch_id } = (await request.json()) as { branch_id: string };
-            const branch = this.sql.exec(
-                "SELECT id, name, head_version_id FROM note_branches WHERE id = ? AND note_id = ?", branch_id, noteId
-            ).toArray()[0] as any;
-            if (!branch) return new Response("Branch not found", { status: 404 });
-
-            // Load branch HEAD content FIRST — strict, so an R2 blip aborts
-            // the checkout instead of silently writing "" over the live note.
-            let content = "";
-            if (branch.head_version_id) {
-                try {
-                    content = await this.reconstructVersion(branch.head_version_id, noteId, { strict: true });
-                } catch {
-                    return new Response("Could not load branch content, try again", { status: 503 });
-                }
-            }
-
-            return this.withNoteLock(noteId, async () => {
-                this.beginNoteMutation(noteId);
-                try {
-                    // Version the current state before switching (so no work is lost).
-                    const currentNote = this.getNote(noteId);
-                    if (currentNote?.content) {
-                        await this.createVersion(noteId, (currentNote.title as string) || DEFAULT_NOTE_TITLE, currentNote.content as string, "auto-backup", "backup", "Auto-backup before branch checkout");
-                    }
-
-                    const checkout = deriveNoteFields(content);
-                    this.sql.exec(
-                        "UPDATE notes SET current_branch_id = ?, content = ?, title = ?, preview = ?, search_text = ?, yjs_state = ?, updated_at = unixepoch() WHERE id = ?",
-                        branch_id, content, checkout.title || DEFAULT_NOTE_TITLE, checkout.preview, checkout.searchText, this.versionThreads(noteId, branch.head_version_id), noteId
-                    );
-                } finally {
-                    this.endNoteMutation(noteId);
-                }
-                return Response.json({ branch: branch.name, content });
-            });
-        }
-        if (request.method === "DELETE" && path.match(/^\/notes\/[^/]+\/branches\/[^/]+$/)) {
-            const parts = path.split("/");
-            const noteId = parts[2];
-            const branchId = parts[4];
-            // Can't delete default branch
-            const branch = this.sql.exec(
-                "SELECT is_default FROM note_branches WHERE id = ? AND note_id = ?", branchId, noteId
-            ).toArray()[0] as any;
-            if (!branch) return new Response("Branch not found", { status: 404 });
-            if (branch.is_default) return new Response("Cannot delete default branch", { status: 400 });
-
-            // If deleting the current branch, switch to default
-            const note = this.getNote(noteId);
-            if (note?.current_branch_id === branchId) {
-                const def = this.ensureDefaultBranch(noteId);
-                this.sql.exec("UPDATE notes SET current_branch_id = ? WHERE id = ?", def.id, noteId);
-            }
-
-            this.sql.exec("DELETE FROM note_branches WHERE id = ?", branchId);
-            return Response.json({ ok: true });
-        }
-
-        // Merge: apply source branch content into current branch
-        if (request.method === "POST" && path.match(/^\/notes\/[^/]+\/branches\/merge$/)) {
-            const noteId = path.split("/")[2];
-            const { source_branch_id } = (await request.json()) as { source_branch_id: string };
-            const source = this.sql.exec(
-                "SELECT id, name, head_version_id FROM note_branches WHERE id = ? AND note_id = ?", source_branch_id, noteId
-            ).toArray()[0] as any;
-            if (!source) return new Response("Source branch not found", { status: 404 });
-            if (!source.head_version_id) return new Response("Source branch has no versions", { status: 400 });
-
-            const current = this.getCurrentBranch(noteId);
-            if (current.id === source.id) return new Response("Cannot merge branch into itself", { status: 400 });
-
-            // Strict read — an R2 blip must abort the merge, not blank the note.
-            let sourceContent: string;
-            try {
-                sourceContent = await this.reconstructVersion(source.head_version_id, noteId, { strict: true });
-            } catch {
-                return new Response("Could not load source branch content, try again", { status: 503 });
-            }
-
-            return this.withNoteLock(noteId, async () => {
-                this.beginNoteMutation(noteId);
-                try {
-                    // Back up the current state first (checkout and restore do this;
-                    // merge previously overwrote the live note with no recovery path).
-                    const beforeMerge = this.getNote(noteId);
-                    if (beforeMerge?.content) {
-                        await this.createVersion(noteId, (beforeMerge.title as string) || DEFAULT_NOTE_TITLE, beforeMerge.content as string, "auto-backup", "backup", "Auto-backup before merge");
-                    }
-
-                    // Create a merge version on the current branch
-                    const threads = this.versionThreads(noteId, source.head_version_id);
-                    await this.createVersion(noteId, `Merge ${source.name}`, sourceContent, "merge", "merge", `Merged ${source.name}`, threads);
-
-                    const merge = deriveNoteFields(sourceContent);
-                    this.sql.exec(
-                        "UPDATE notes SET content = ?, title = ?, preview = ?, search_text = ?, yjs_state = ?, updated_at = unixepoch() WHERE id = ?",
-                        sourceContent, merge.title || DEFAULT_NOTE_TITLE, merge.preview, merge.searchText, threads, noteId
-                    );
-                } finally {
-                    this.endNoteMutation(noteId);
-                }
-                const note = this.getNote(noteId);
-                return Response.json({ ok: true, note, source_branch: source.name });
-            });
-        }
-
-        // --- Tree (full graph for visualization) ---
-        if (request.method === "GET" && path.match(/^\/notes\/[^/]+\/tree$/)) {
-            const noteId = path.split("/")[2];
-            this.ensureDefaultBranch(noteId);
-            const branches = this.sql.exec(
-                "SELECT id, name, head_version_id, is_default, created_at FROM note_branches WHERE note_id = ?", noteId
-            ).toArray();
-            const current = this.getCurrentBranch(noteId);
-            const versions = this.sql.exec(
-                `SELECT id, parent_id, branch_id, title, is_checkpoint, created_by, kind, summary, created_at FROM note_versions
-                 WHERE note_id = ? ORDER BY created_at DESC LIMIT 1000`, noteId
-            ).toArray();
-            const note = this.getNote(noteId);
-            return Response.json({
-                branches: branches.map((b: any) => ({ ...b, is_current: b.id === current.id ? 1 : 0 })),
-                versions,
-                sync_mode: note?.sync_mode || "cloud",
-            });
-        }
-
-        // Note history — git-style version list
         if (request.method === "GET" && path.match(/^\/notes\/[^/]+\/history$/)) {
             const noteId = path.split("/")[2];
             const rows = this.sql.exec(
-                `SELECT id, note_id, title, is_checkpoint, branch_id, created_by, kind, summary, created_at FROM note_versions
-                 WHERE note_id = ? ORDER BY created_at DESC LIMIT 1000`, noteId
+                `SELECT id, note_id, title, is_checkpoint, created_by, kind, summary, created_at FROM note_versions
+                 WHERE note_id = ? ORDER BY created_at DESC, rowid DESC`, noteId
             ).toArray();
             return Response.json(rows);
         }
@@ -1166,7 +939,7 @@ export class UserNotesService {
             const noteId = path.split("/")[2];
             const { version_id } = (await request.json()) as { version_id: string };
             const row = this.sql.exec(
-                "SELECT id FROM note_versions WHERE id = ? AND note_id = ?", version_id, noteId
+                "SELECT title, threads, kind FROM note_versions WHERE id = ? AND note_id = ?", version_id, noteId
             ).toArray()[0];
             if (!row) return new Response("Version not found", { status: 404 });
 
@@ -1187,14 +960,11 @@ export class UserNotesService {
                     }
 
                     // Apply the restored content
-                    const restoredTitle = (this.sql.exec(
-                        "SELECT title FROM note_versions WHERE id = ?", version_id
-                    ).toArray()[0] as any)?.title || DEFAULT_NOTE_TITLE;
-
+                    const restoredTitle = row.title || DEFAULT_NOTE_TITLE;
                     const restored = deriveNoteFields(restoredContent);
                     this.sql.exec(
                         "UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = ?, updated_at = unixepoch() WHERE id = ?",
-                        restoredTitle, restored.preview, restored.searchText, restoredContent, this.versionThreads(noteId, version_id), noteId
+                        restoredTitle, restored.preview, restored.searchText, restoredContent, row.threads, noteId
                     );
 
                     await this.createVersion(noteId, restoredTitle, restoredContent, "restore", "restore", "Restored version");
@@ -1478,7 +1248,7 @@ export class UserNotesService {
         try {
             this.sql.exec("BEGIN IMMEDIATE");
             try {
-                const tables = ["folders", "notes", "note_versions", "note_branches", "edit_sessions", "media"];
+                const tables = ["folders", "notes", "note_versions", "edit_sessions", "media"];
                 for (const table of tables) {
                     const targetColumns = (this.sql.exec(`PRAGMA main.table_info(${table})`).toArray() as { name: string }[]).map((column) => column.name);
                     const sourceColumns = new Set(
@@ -1609,7 +1379,7 @@ export class UserNotesService {
 
     private getNote(id: string) {
         const rows = this.sql
-            .exec("SELECT id, title, preview, content, folder_id, sync_mode, published, published_at, published_title, favorite, deleted_at, current_branch_id, created_at, updated_at FROM notes WHERE id = ?", id)
+            .exec("SELECT id, title, preview, content, folder_id, sync_mode, published, published_at, published_title, favorite, deleted_at, created_at, updated_at FROM notes WHERE id = ?", id)
             .toArray();
         return rows[0] || null;
     }

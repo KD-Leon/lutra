@@ -1,8 +1,9 @@
-import { useState, useEffect, useCallback, useRef } from "react";
-import { motion } from "motion/react";
+import { type ReactNode, useState, useEffect, useCallback, useRef } from "react";
+import { Dialog } from "radix-ui";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useNavigate } from "react-router";
 import {
-    X, Copy, Check, Link2, Trash2, Users, Globe, Lock, Info, ChevronDown, ChevronRight,
+    X, Copy, Check, Link2, Trash2, Users, Globe, Lock, Eye, Pencil, ChevronDown, ChevronRight,
     FileDown, FileText, Printer, Image as ImageIcon, FileType, Mail, Files, MoreHorizontal, Loader2, ExternalLink,
 } from "lucide-react";
 import { toast } from "sonner";
@@ -12,11 +13,12 @@ import { useAuth } from "@/context/auth-context";
 import { flushNote } from "@/lib/note-flush";
 import { isEmptyDoc } from "@/lib/note-preview";
 import {
-    buildMarkdown, noteContentToMarkdown, noteContentToPlainText, buildExportHtml,
+    buildMarkdown, noteContentToPlainText, buildExportHtml,
     exportNoteImage, exportNotePdf, printNote, exportNoteWord, downloadText, sanitizeFilename,
 } from "@/lib/note-export";
 import type { Share, Profile } from "@/lib/adapter";
-import { popover } from "@/lib/motion";
+import { lutraEmail } from "@/lib/lutra-account";
+import { popover, dialogPanel, backdrop, collapse, enter } from "@/lib/motion";
 import { useT } from "@/i18n";
 import { Select } from "./select";
 import { CollaboratorAvatar, type Collaborator } from "./collaborator-avatar";
@@ -28,18 +30,74 @@ function isLinkShare(s: Share) {
     return !!s.token && !s.shared_with_email && !s.shared_with_id;
 }
 
-async function copyText(text: string): Promise<void> {
+const shareUrl = (token: string) => new URL("/shared/" + token, window.location.origin).href;
+
+async function copyText(text: string) {
     try {
         await navigator.clipboard.writeText(text);
     } catch {
         const ta = document.createElement("textarea");
         ta.value = text;
         ta.style.cssText = "position:fixed;left:-9999px;top:0;";
-        document.body.appendChild(ta);
-        ta.select();
-        try { document.execCommand("copy"); } catch {}
-        ta.remove();
+        (document.querySelector("[data-share-panel]") ?? document.body).appendChild(ta);
+        const previous = document.activeElement;
+        try {
+            ta.select();
+            if (!document.execCommand("copy")) throw new Error("Copy unavailable");
+        } finally {
+            ta.remove();
+            if (previous instanceof HTMLElement) previous.focus({ preventScroll: true });
+        }
     }
+}
+
+function ShareReveal({ children }: { children: ReactNode }) {
+    const reduced = useReducedMotion();
+    return (
+        <motion.div className="overflow-hidden shrink-0" variants={reduced ? undefined : collapse}
+            initial="hidden" animate="show"
+            exit={reduced ? undefined : { height: 0, opacity: 0, transition: { duration: 0.2, ease: "easeInOut" } }}>
+            {children}
+        </motion.div>
+    );
+}
+
+function SharePanel({ onClose, onDismissNotice, children }: {
+    onClose: () => void;
+    onDismissNotice: () => boolean;
+    children: ReactNode;
+}) {
+    const reduced = useReducedMotion();
+    const [trigger] = useState(() => document.activeElement);
+    const [compact] = useState(() => window.matchMedia("(max-width: 639px)").matches);
+    return (
+        <Dialog.Root open onOpenChange={open => { if (!open) onClose(); }}>
+            <Dialog.Portal>
+                <Dialog.Overlay asChild>
+                    <motion.div className="fixed inset-0 z-50 bg-black/25 sm:bg-black/10"
+                        variants={reduced ? undefined : backdrop} initial="hidden" animate="show" exit="exit" />
+                </Dialog.Overlay>
+                <Dialog.Content asChild aria-describedby={undefined}
+                    onEscapeKeyDown={event => {
+                        if (onDismissNotice()) event.preventDefault();
+                    }}
+                    onCloseAutoFocus={event => {
+                        if (trigger instanceof HTMLElement && trigger.isConnected) {
+                            event.preventDefault();
+                            trigger.focus({ preventScroll: true });
+                        }
+                    }}>
+                    <motion.div data-share-panel=""
+                        variants={reduced ? undefined : compact ? dialogPanel : popover}
+                        initial="hidden" animate="show" exit="exit"
+                        className="fixed inset-x-0 bottom-0 z-50 flex max-h-[92dvh] flex-col rounded-t-3xl border border-[var(--color-border-warm)] bg-[var(--color-card)] pb-[env(safe-area-inset-bottom)] shadow-[var(--shadow-floating)] outline-none sm:inset-auto sm:right-5 sm:top-14 sm:max-h-[calc(100dvh-5rem)] sm:w-[26rem] sm:origin-top-right sm:rounded-2xl"
+                    >
+                        {children}
+                    </motion.div>
+                </Dialog.Content>
+            </Dialog.Portal>
+        </Dialog.Root>
+    );
 }
 
 export function ShareDialog({ noteId, onClose, initialTab = "share", documentTitle, collaborators = [] }: {
@@ -52,21 +110,25 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     const t = useT();
     const adapter = useAdapter();
     const navigate = useNavigate();
-    const panelRef = useRef<HTMLDivElement>(null);
+    const reduced = useReducedMotion();
+    const timer = useRef<number | undefined>(undefined);
     const { notes, patchNote, createNote, saveNote } = useNotes();
     const { user } = useAuth();
     const note = notes.find((n) => n.id === noteId);
 
-    const [tab, setTab] = useState<Tab>(initialTab);
+    const body = useRef<HTMLDivElement>(null);
+    const [{ tab, fromHeight }, setTab] = useState<{ tab: Tab; fromHeight?: number }>({ tab: initialTab });
 
     // Share tab state
     const [shares, setShares] = useState<Share[]>([]);
     const [shareStatus, setShareStatus] = useState<"loading" | "ready" | "error">("loading");
     const [email, setEmail] = useState("");
     const [emailPermission, setEmailPermission] = useState<"view" | "edit">("view");
-    const [inviting, setInviting] = useState(false);
-    const [linkMode, setLinkMode] = useState<AccessMode>("collab");
-    const [linkBusy, setLinkBusy] = useState(false);
+    const [pending, setPending] = useState<"invite" | "access" | "revoke" | "copy">();
+    const [confirm, setConfirm] = useState<Share>();
+    const [inviteError, setInviteError] = useState("");
+    const [manual, setManual] = useState("");
+    const copyRequest = useRef(0);
     const [copied, setCopied] = useState<string | null>(null);
 
     // Publish tab state
@@ -77,61 +139,29 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     // Export tab state
     const [exportBusy, setExportBusy] = useState<string | null>(null);
     const [showAdvanced, setShowAdvanced] = useState(false);
-    const [copiedAction, setCopiedAction] = useState<string | null>(null);
+
 
     const linkShares = shares.filter(isLinkShare);
     const userShares = shares.filter((s) => s.shared_with_email || s.shared_with_id);
     const isPublished = !!note?.published;
-    const isAnonymous = !!(user as any)?.isAnonymous;
+    const isAnonymous = !!user?.isAnonymous;
     const publicUrl = profile?.username ? adapter.getPublicPageUrl(profile.username, noteId) : null;
-
-    const applyShares = useCallback((list: Share[]) => {
-        setShares(list);
-        const link = list.find(isLinkShare);
-        setLinkMode((link?.permission as AccessMode) || "collab");
-    }, []);
 
     const refreshShares = useCallback(async () => {
         try {
-            const list = await adapter.listShares(noteId);
-            applyShares(list);
+            setShares(await adapter.listShares(noteId));
             setShareStatus("ready");
-            return list;
-        } catch (error) {
+        } catch {
+            setShares([]);
             setShareStatus("error");
-            throw error;
         }
-    }, [adapter, noteId, applyShares]);
+    }, [adapter, noteId]);
 
     useEffect(() => {
-        if (tab === "share" && shareStatus === "loading") refreshShares().catch(() => {});
-    }, [refreshShares, tab, shareStatus]);
+        if (shareStatus === "loading") void refreshShares();
+    }, [refreshShares, shareStatus]);
 
-    // Dropdown behaviour: close on outside click / Escape (capture so the
-    // note page's Escape-to-go-back hotkey doesn't fire while the panel is open).
-    useEffect(() => {
-        const onPointerDown = (e: MouseEvent) => {
-            const target = e.target as HTMLElement | null;
-            if (panelRef.current?.contains(target)) return;
-            if (target?.closest("[data-share-trigger]")) return;
-            if (target?.closest("[data-select-menu]")) return;
-            onClose();
-        };
-        const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== "Escape") return;
-            // Let an open Select consume Escape first (it closes itself).
-            if (document.querySelector("[data-select-menu]")) return;
-            e.preventDefault();
-            e.stopImmediatePropagation();
-            onClose();
-        };
-        document.addEventListener("mousedown", onPointerDown);
-        window.addEventListener("keydown", onKeyDown, true);
-        return () => {
-            document.removeEventListener("mousedown", onPointerDown);
-            window.removeEventListener("keydown", onKeyDown, true);
-        };
-    }, [onClose]);
+    useEffect(() => () => window.clearTimeout(timer.current), []);
 
     useEffect(() => {
         if (tab === "publish" && !profile && !profileFailed) {
@@ -140,79 +170,77 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     }, [tab, profile, profileFailed, adapter]);
 
     const flashCopied = (key: string) => {
+        window.clearTimeout(timer.current);
+        setManual("");
         setCopied(key);
-        setTimeout(() => setCopied((v) => (v === key ? null : v)), 2000);
+        timer.current = window.setTimeout(() => setCopied(null), 2000);
     };
 
-    // --- Share actions ---
-
-    const handleInvite = async () => {
-        if (!email.trim() || inviting) return;
-        setInviting(true);
+    const copyUrl = async (url: string, key: string) => {
+        const request = ++copyRequest.current;
+        setCopied(null);
+        setManual("");
         try {
-            await flushNote(noteId);
-            await adapter.createShare(noteId, { email: email.trim(), permission: emailPermission });
-            setEmail("");
-            await refreshShares();
-        } catch (e) {
-            toast.error(t(e instanceof Error && "status" in e && e.status === 404
-                ? "share.accountMissing" : "errors.adapter.createShare"));
-        } finally {
-            setInviting(false);
+            await copyText(url);
+            if (request === copyRequest.current) flashCopied(key);
+        } catch {
+            if (request === copyRequest.current) setManual(url);
         }
     };
 
-    const handleRevoke = async (id: string) => {
+    const changeShares = async (key: NonNullable<typeof pending>, action: () => Promise<void>) => {
+        if (pending) return;
+        copyRequest.current++;
+        setPending(key);
+        setCopied(null);
+        setManual("");
         try {
-            await adapter.deleteShare(id);
-            await refreshShares();
-        } catch (e) {
-            console.error("Revoke share failed:", e);
-            toast.error(t("errors.adapter.deleteShare"));
-        }
-    };
-
-    const handleChangeAccess = async (mode: AccessMode) => {
-        if (linkBusy) return;
-        setLinkBusy(true);
-        try {
-            if (linkShares.length) {
-                await Promise.all(linkShares.map(s => adapter.changeLinkPermission(s.id, mode)));
+            await action();
+            setConfirm(undefined);
+        } catch (error) {
+            if (key === "invite" && error instanceof Error && "status" in error && error.status === 404) {
+                setInviteError(t("share.accountMissing"));
             } else {
-                await flushNote(noteId);
-                await adapter.createShare(noteId, { permission: mode });
+                toast.error(t(key === "revoke" ? "errors.adapter.deleteShare" : "errors.adapter.createShare"));
             }
-            await refreshShares();
-        } catch (e) {
-            console.error("Update link access failed:", e);
-            toast.error(t("errors.adapter.createShare"));
         } finally {
-            setLinkBusy(false);
+            await refreshShares();
+            setPending(undefined);
         }
     };
 
-    const handleCopyLink = async () => {
-        if (linkBusy) return;
-        setLinkBusy(true);
-        try {
-            await flushNote(noteId);
-            let link = shares.find(isLinkShare);
-            if (!link) {
-                await adapter.createShare(noteId, { permission: linkMode });
-                const list = await refreshShares();
-                link = list.find(isLinkShare);
-            }
-            if (link?.token) {
-                await copyText(`${window.location.origin}/shared/${link.token}`);
-                flashCopied("link");
-                toast.success(t("share.linkCopied"));
-            }
-        } catch (e) {
-            console.error("Copy link failed:", e);
-            toast.error(t("errors.adapter.createShare"));
-        } finally {
-            setLinkBusy(false);
+    const handleInvite = () => {
+        const recipient = email.trim();
+        if (!recipient || pending) return;
+        if (!lutraEmail(recipient) && !/^[^\s@]+@[^\s@]+$/.test(recipient)) {
+            setInviteError(t("share.invalidRecipient"));
+            return;
         }
+        setInviteError("");
+        void changeShares("invite", async () => {
+            await flushNote(noteId);
+            await adapter.createShare(noteId, { email: recipient, permission: emailPermission });
+            setEmail("");
+            toast.success(t("share.invited"), { id: "share-invited", position: "top-center" });
+        });
+    };
+
+    const handleChangeAccess = (mode: AccessMode, link?: Share) => changeShares("access", async () => {
+        if (link) {
+            await adapter.changeLinkPermission(link.id, mode);
+        } else {
+            await flushNote(noteId);
+            await adapter.createShare(noteId, { permission: mode });
+        }
+    });
+
+    const handleCopyLink = (link?: Share) => {
+        if (link?.token) return copyUrl(shareUrl(link.token), link.id);
+        return changeShares("copy", async () => {
+            await flushNote(noteId);
+            const created = await adapter.createShare(noteId, { permission: "collab" });
+            await copyUrl(shareUrl(created.shareToken), created.id);
+        });
     };
 
     // --- Publish actions ---
@@ -229,10 +257,10 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
             await adapter.publishNote(noteId, true);
             if (isPublished) toast.success(t("share.publish.updated"));
             patchNote(noteId, { published: 1, published_title: note?.title, published_at: Math.floor(Date.now() / 1000) });
-        } catch (e: any) {
-            console.error("Publish failed:", e);
-            if (e?.status === 409) toast.error(t("share.publish.notSynced"));
-            else if (e?.status === 401) toast.error(t("share.publish.signedOut"));
+        } catch (e) {
+            const status = e instanceof Error && "status" in e ? e.status : undefined;
+            if (status === 409) toast.error(t("share.publish.notSynced"));
+            else if (status === 401) toast.error(t("share.publish.signedOut"));
             else toast.error(t("share.publish.failed"));
         } finally {
             setPublishing(false);
@@ -254,18 +282,13 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
         }
     };
 
-    const copyPublicUrl = async () => {
-        if (!publicUrl) return;
-        await copyText(publicUrl);
-        flashCopied("public");
-        toast.success(t("share.linkCopied"));
-    };
+    const copyPublicUrl = () => publicUrl && copyUrl(publicUrl, "public");
 
     // --- Export actions ---
 
     const loadContent = async (): Promise<{ title: string; content: string } | null> => {
         await flushNote(noteId).catch(() => {});
-        let full: any = note;
+        let full = note;
         try {
             const fetched = await adapter.getNote(noteId);
             if (fetched) full = { ...note, ...fetched };
@@ -293,8 +316,8 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     };
 
     const shareLinkForNote = () => {
-        const link = shares.find((s) => isLinkShare(s) && s.permission !== "collab");
-        return link?.token ? `${window.location.origin}/shared/${link.token}` : null;
+        const link = linkShares.find(s => s.permission === "view") ?? linkShares.find(s => s.permission === "edit");
+        return link?.token ? shareUrl(link.token) : null;
     };
 
     const exportMarkdownFile = () => runExport("markdown", async () => {
@@ -350,9 +373,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
 
     const copyNoteLink = async () => {
         const link = shareLinkForNote() || `${window.location.origin}/note/${noteId}`;
-        await copyText(link);
-        flashCopied("export-link");
-        toast.success(t("share.export.linkCopied"));
+        await copyUrl(link, "export-link");
     };
 
     const copyAs = (key: "markdown" | "plain" | "html") => runExport(`copy-${key}`, async () => {
@@ -361,8 +382,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
         if (key === "markdown") await copyText(buildMarkdown(data.title, data.content));
         else if (key === "plain") await copyText(noteContentToPlainText(data.content));
         else await copyText(buildExportHtml(data.content, data.title));
-        setCopiedAction(key);
-        setTimeout(() => setCopiedAction((v) => (v === key ? null : v)), 2000);
+        flashCopied(key);
         toast.success(t("share.export.copied"));
     });
 
@@ -374,380 +394,360 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
 
     const cardClass = "rounded-[15px] bg-[var(--color-paper)]/55 p-[15px]";
     const rowClass = "w-full h-[42px] flex items-center gap-2.5 rounded-[10px] bg-[var(--color-paper)]/60 px-3.5 text-left text-[13px] text-[var(--color-ink)] transition-colors hover:bg-[var(--color-card)] disabled:opacity-50";
-    const badgeClass = (permission: string) =>
-        `text-[10px] leading-none px-1.5 py-1 rounded-full font-medium ${
-            permission === "edit"
-                ? "bg-emerald-500/10 text-emerald-600"
-                : permission === "collab"
-                    ? "bg-amber-500/10 text-amber-600"
-                    : "bg-blue-500/10 text-blue-600"
-        }`;
+    const primary = "flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--color-ink)] px-4 text-sm font-medium text-[var(--color-paper)] transition-[opacity,scale] duration-150 hover:opacity-90 motion-safe:active:scale-[0.98] disabled:opacity-40";
+    const iconButton = "inline-grid size-9 shrink-0 place-items-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]";
+    const hint = "text-xs leading-relaxed text-[var(--color-ink-muted)]";
+    const reveal = reduced ? false : { opacity: 0, y: 4 };
+    const revokeButton = (share: Share) => (
+        <button className={iconButton} disabled={!!pending} onClick={() => setConfirm(share)}
+            title={t(isLinkShare(share) ? "share.revokeLink" : "share.removePerson")}>
+            <Trash2 size={15} />
+        </button>
+    );
 
     const previewLines = (note?.preview || "").split(/\n+/).map((l) => l.trim()).filter(Boolean).slice(0, 8);
     const title = note?.title && note.title !== "Untitled" ? note.title : t("common.untitled");
 
     return (
-        <motion.div
-            ref={panelRef}
-            role="dialog"
-            aria-label={t("share.title")}
-            variants={popover}
-            initial="hidden"
-            animate="show"
-            className="fixed z-50 top-[3.25rem] right-3 sm:right-5 w-[400px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4.75rem)] overflow-y-auto rounded-[18px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] shadow-[var(--shadow-floating)] origin-top-right"
-        >
-            {documentTitle && <h2 className="truncate px-4 pt-4 text-sm font-medium" title={documentTitle}>{documentTitle}</h2>}
-            <div className="flex items-center gap-2 p-3.5 pb-2.5">
-                <div className="flex flex-1 items-center gap-0.5 rounded-[11px] bg-[var(--color-paper)]/85 p-[3px]">
-                    {tabs.map((item) => (
-                        <button
-                            key={item.id}
-                            onClick={() => setTab(item.id)}
-                            className={`flex-1 h-7 rounded-[9px] text-[12.5px] transition-all ${
-                                tab === item.id
-                                    ? "bg-[var(--color-card)] text-[var(--color-ink)] font-medium shadow-[0_1px_2px_rgba(0,0,0,0.08)]"
-                                    : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
-                            }`}
-                        >
+        <SharePanel onClose={onClose} onDismissNotice={() => {
+            if (!confirm && !manual) return false;
+            setConfirm(undefined);
+            setManual("");
+            return true;
+        }}>
+            <div className="flex items-center gap-2 px-4 pt-3">
+                <FileText className="shrink-0 text-[var(--color-ink-muted)]" size={16} />
+                <Dialog.Title className="flex-1 truncate text-sm font-semibold">
+                    <span className="sr-only">{t("share.title")} </span>{documentTitle || title}
+                </Dialog.Title>
+                <button onClick={onClose} aria-label={t("common.close")} className={iconButton}><X size={17} /></button>
+            </div>
+            <div className="mx-4 my-3 rounded-xl bg-[var(--color-paper)] p-1">
+                <div className="relative flex">
+                    <span aria-hidden className="absolute inset-y-0 left-0 w-1/3 rounded-lg bg-[var(--color-card)] shadow-[var(--shadow-hairline)] motion-safe:transition-transform motion-safe:duration-200 motion-safe:ease-out"
+                        style={{ transform: `translateX(${tabs.findIndex(item => item.id === tab) * 100}%)` }} />
+                    {tabs.map(item => (
+                        <button key={item.id} aria-pressed={tab === item.id}
+                            onClick={() => {
+                                if (item.id === tab) return;
+                                copyRequest.current++;
+                                setTab({ tab: item.id, fromHeight: reduced ? undefined : body.current?.offsetHeight });
+                                setManual("");
+                                setConfirm(undefined);
+                                setCopied(null);
+                            }}
+                            className="relative h-9 flex-1 rounded-lg text-sm text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] aria-pressed:font-medium aria-pressed:text-[var(--color-ink)]">
                             {item.label}
                         </button>
                     ))}
                 </div>
-                <button
-                    onClick={onClose}
-                    aria-label={t("common.close")}
-                    className="p-1.5 rounded-lg text-[var(--color-ink-muted)] hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)] transition-colors shrink-0"
-                >
-                    <X size={16} />
-                </button>
             </div>
-
-            {tab === "share" && shareStatus === "loading" && <p role="status" className="px-4 py-5 text-sm">{t("common.loading")}</p>}
-            {tab === "share" && shareStatus === "error" && (
-                <p role="alert" className="px-4 py-5 text-sm">
-                    {t("errors.adapter.listShares")} <button className="underline" onClick={() => setShareStatus("loading")}>{t("common.retry")}</button>
-                </p>
-            )}
-            {tab === "share" && shareStatus === "ready" && (
-                <div className="px-4 pb-4 space-y-2.5">
-                    {collaborators.length > 0 && (
-                        <div className="flex items-center gap-2 px-1 pt-0.5">
-                            <span className="relative flex h-1.5 w-1.5 shrink-0">
-                                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-60 animate-ping" />
-                                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            </span>
-                            <span className="text-[12px] font-medium text-[var(--color-ink)] shrink-0">
-                                {t("share.collab.active")}
-                            </span>
-                            <span className="flex -space-x-1.5 shrink-0">
-                                {collaborators.slice(0, 4).map((c) => (
-                                    <CollaboratorAvatar key={c.id} collaborator={c} />
-                                ))}
-                            </span>
-                            {collaborators.length > 4 && (
-                                <span className="text-[11px] text-[var(--color-ink-muted)] shrink-0">+{collaborators.length - 4}</span>
-                            )}
-                            <span className="flex-1 min-w-0 text-[11.5px] text-[var(--color-ink-muted)] truncate">
-                                {(() => {
-                                    const typingNames = collaborators.filter((c) => c.editing).map((c) => c.name);
-                                    return typingNames.length > 0
-                                        ? t("share.collab.typing", { name: typingNames.join("、") })
-                                        : collaborators.map((c) => c.name).join("、");
-                                })()}
-                            </span>
+            <span role="status" className="sr-only">{copied && t("share.export.copied")}</span>
+            <div ref={body} className="flex min-h-0 flex-col">
+                <motion.div key={tab}
+                    initial={reduced ? false : { opacity: 0, height: fromHeight ?? "auto" }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    transition={{ opacity: { duration: 0.16 }, height: enter }}
+                    inert={!!confirm} className="overflow-y-auto overscroll-contain">
+                    {manual && (
+                        <label className="mx-4 mb-3 block rounded-xl bg-[var(--color-paper)] p-3 text-sm">
+                            {t("share.manualCopy")}
+                            <input autoFocus readOnly onFocus={e => e.target.select()} onClick={e => e.currentTarget.select()}
+                                className="mt-2 w-full rounded-lg bg-[var(--color-card)] p-2" value={manual} />
+                        </label>
+                    )}
+                    {tab === "share" && shareStatus === "loading" && <p role="status" className="px-4 py-5 text-sm">{t("common.loading")}</p>}
+                    {tab === "share" && shareStatus === "error" && (
+                        <p role="alert" className="px-4 py-5 text-sm">
+                            {t("errors.adapter.listShares")} <button className="underline" onClick={() => setShareStatus("loading")}>{t("common.retry")}</button>
+                        </p>
+                    )}
+                    {tab === "share" && shareStatus === "ready" && (
+                        <div className="px-4 pb-4">
+                            <AnimatePresence initial={false}>
+                                {collaborators.length > 0 && (
+                                    <ShareReveal key="online">
+                                        <div className="flex items-center gap-2 px-1 pt-0.5 pb-2.5">
+                                            <span className="relative flex h-1.5 w-1.5 shrink-0">
+                                                <span className="absolute inline-flex h-full w-full rounded-full bg-emerald-500 opacity-60 motion-safe:animate-ping" />
+                                                <span className="relative inline-flex h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                                            </span>
+                                            <span className="text-[12px] font-medium text-[var(--color-ink)] shrink-0">
+                                                {t("share.collab.active")}
+                                            </span>
+                                            <span className="flex -space-x-1.5 shrink-0">
+                                                {collaborators.slice(0, 4).map((c) => (
+                                                    <CollaboratorAvatar key={c.id} collaborator={c} />
+                                                ))}
+                                            </span>
+                                            {collaborators.length > 4 && (
+                                                <span className="text-[11px] text-[var(--color-ink-muted)] shrink-0">+{collaborators.length - 4}</span>
+                                            )}
+                                            <span className="flex-1 min-w-0 text-[11.5px] text-[var(--color-ink-muted)] truncate">
+                                                {(() => {
+                                                    const typingNames = collaborators.filter((c) => c.editing).map((c) => c.name);
+                                                    return typingNames.length > 0
+                                                        ? t("share.collab.typing", { name: typingNames.join("、") })
+                                                        : collaborators.map((c) => c.name).join("、");
+                                                })()}
+                                            </span>
+                                        </div>
+                                    </ShareReveal>
+                                )}
+                            </AnimatePresence>
+                            <section className="py-2">
+                                <h3 className="flex items-center gap-2 text-sm font-medium"><Users size={16} />{t("share.inviteTitle")}</h3>
+                                <form className="mt-3 flex flex-wrap gap-2" onSubmit={event => { event.preventDefault(); handleInvite(); }}>
+                                    <input value={email} disabled={pending === "invite"} maxLength={254} autoCapitalize="none" spellCheck={false}
+                                        onChange={e => { setEmail(e.target.value); setInviteError(""); }}
+                                        aria-label={t("share.emailPlaceholder")} aria-invalid={!!inviteError}
+                                        placeholder={t("share.emailPlaceholder")}
+                                        className="h-10 min-w-0 basis-full rounded-xl border border-[var(--color-border-warm)] bg-transparent px-3 outline-none transition-colors focus:border-[var(--color-accent)] sm:flex-1 sm:text-sm" />
+                                    <Select value={emailPermission} options={[
+                                        { value: "view", label: t("share.permission.view") },
+                                        { value: "edit", label: t("share.permission.edit") },
+                                    ]} onChange={setEmailPermission} disabled={!!pending}
+                                        ariaLabel={t("share.invitePermission")} className="h-10 flex-1 sm:flex-none" />
+                                    <button type="submit" disabled={!!pending || !email.trim()} className={primary}>
+                                        {pending === "invite" && <Loader2 size={16} className="motion-safe:animate-spin" />}
+                                        {t("share.invite")}
+                                    </button>
+                                </form>
+                                {inviteError && <p role="alert" className="mt-3 text-sm text-[var(--color-danger)]">{inviteError}</p>}
+                                <div className="max-h-36 overflow-y-auto overscroll-contain [overflow-anchor:none]">
+                                    <AnimatePresence initial={false}>
+                                        {userShares.map(s => {
+                                            const name = s.shared_with_name || s.shared_with_email || t("share.visitor");
+                                            return (
+                                                <ShareReveal key={s.id}>
+                                                    <div className="flex items-center gap-2 pt-2">
+                                                        <span className="grid size-8 shrink-0 place-items-center rounded-full bg-[var(--color-paper)] text-sm font-medium">{Array.from(name)[0]}</span>
+                                                        <div className="min-w-0 flex-1 truncate text-sm" title={name}>{name}
+                                                            <p className={hint}>{s.permission === "edit" ? t("share.permission.edit") : t("share.permission.view")}</p>
+                                                        </div>
+                                                        {s.token && <button className={iconButton} title={t("share.copyInviteLink")}
+                                                            onClick={() => s.token && copyUrl(shareUrl(s.token), s.id)}>
+                                                            {copied === s.id ? <Check size={16} /> : <Copy size={16} />}
+                                                        </button>}
+                                                        {revokeButton(s)}
+                                                    </div>
+                                                </ShareReveal>
+                                            );
+                                        })}
+                                    </AnimatePresence>
+                                </div>
+                            </section>
+                            {(linkShares.length ? linkShares : [undefined]).map(link => {
+                                const mode = link?.permission ?? "collab";
+                                const Icon = mode === "collab" ? Lock : mode === "view" ? Eye : Pencil;
+                                const done = !!link && copied === link.id;
+                                return (
+                                    <section key={link?.id ?? "new"} className="mt-2.5 space-y-3 border-t border-[var(--color-border-warm)] pt-3">
+                                        <div className="flex min-h-9 items-center gap-2">
+                                            <Link2 size={16} />
+                                            <h3 className="flex-1 text-sm font-medium">{t("share.viaLink")}</h3>
+                                            {linkShares.length > 1 && <span className={hint}>…{link?.token?.slice(-6)}</span>}
+                                            {link && revokeButton(link)}
+                                        </div>
+                                        <Select value={mode} options={[
+                                            { value: "collab", label: t("share.access.collab"), icon: <Lock size={15} /> },
+                                            { value: "view", label: t("share.access.view"), icon: <Eye size={15} /> },
+                                            { value: "edit", label: t("share.access.edit"), icon: <Pencil size={15} /> },
+                                        ]} onChange={value => handleChangeAccess(value, link)} leftIcon={<Icon size={16} />}
+                                            disabled={!!pending} ariaLabel={t("share.access.label")} className="h-11 w-full" />
+                                        <p className={hint}>{t(`share.hints.${mode}`)}</p>
+                                        <button onClick={() => handleCopyLink(link)} disabled={!!pending} className={primary + " w-full"}>
+                                            <motion.span key={String(done)} initial={reveal} animate={{ opacity: 1, y: 0 }}
+                                                transition={{ duration: 0.16 }} className="flex items-center gap-2">
+                                                {pending === "copy" || pending === "access" ? <Loader2 className="motion-safe:animate-spin" size={16} /> :
+                                                    done ? <Check size={16} /> : <Copy size={16} />}
+                                                {t(done ? "share.linkCopied" : "share.copyLink")}
+                                            </motion.span>
+                                        </button>
+                                    </section>
+                                );
+                            })}
                         </div>
                     )}
-                    <section className={cardClass}>
-                        <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-ink)]">
-                            <Users size={15} strokeWidth={1.8} className="text-[var(--color-ink-muted)]" />
-                            {t("share.inviteTitle")}
-                        </div>
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
-                            {t("share.inviteSubtitle")}
-                        </p>
-                        <div className="mt-2.5 flex items-center gap-1.5">
-                            <input
-                                type="text"
-                                value={email}
-                                onChange={(e) => setEmail(e.target.value)}
-                                onKeyDown={(e) => e.key === "Enter" && handleInvite()}
-                                placeholder={t("share.emailPlaceholder")}
-                                className="flex-1 min-w-0 h-9 px-3 rounded-[9px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] text-[12.5px] text-[var(--color-ink)] placeholder-[var(--color-ink-muted)]/60 outline-none transition-colors focus:border-[var(--color-ink)]/25"
-                            />
-                            <Select
-                                value={emailPermission}
-                                options={[
-                                    { value: "view", label: t("share.permission.view") },
-                                    { value: "edit", label: t("share.permission.edit") },
-                                ]}
-                                onChange={setEmailPermission}
-                                ariaLabel={t("share.emailPlaceholder")}
-                                className="shrink-0 w-[72px]"
-                            />
-                            <button
-                                onClick={handleInvite}
-                                disabled={inviting || !email.trim()}
-                                className="h-9 px-3.5 rounded-[9px] bg-[var(--color-ink)] text-[var(--color-paper)] text-[12.5px] font-medium transition-all hover:opacity-90 active:scale-[0.98] disabled:opacity-25 shrink-0"
-                            >
-                                {t("share.share")}
-                            </button>
-                        </div>
-                        {userShares.length > 0 && (
-                            <div className="mt-3 space-y-1">
-                                {userShares.map((s) => (
-                                    <div key={s.id} className="group flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] bg-[var(--color-card)]">
-                                        <span className="flex-1 text-[12px] text-[var(--color-ink)] truncate">
-                                            {s.shared_with_name || s.shared_with_email}
-                                        </span>
-                                        {s.token && (
-                                            <button
-                                                onClick={async () => {
-                                                    await copyText(`${window.location.origin}/shared/${s.token}`);
-                                                    flashCopied(s.id);
-                                                }}
-                                                className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)]/80 hover:text-[var(--color-ink)] transition-colors"
-                                                title={t("share.copyLink")}
-                                            >
-                                                {copied === s.id ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-                                            </button>
-                                        )}
-                                        <span className={badgeClass(s.permission)}>
-                                            {s.permission === "edit" ? t("share.permission.edit") : t("share.permission.view")}
-                                        </span>
-                                        <button
-                                            onClick={() => handleRevoke(s.id)}
-                                            aria-label={t("common.delete")}
-                                            className="p-1 -mr-1 rounded hover:bg-red-500/10 text-[var(--color-ink-muted)]/70 hover:text-red-500 transition-colors"
-                                        >
-                                            <Trash2 size={12} />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </section>
 
-                    <section className={cardClass}>
-                        <div className="mb-2 text-[11.5px] font-medium text-[var(--color-ink-muted)]">
-                            {t("share.inviteLink")}
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                            <Select
-                                value={linkMode}
-                                options={[
-                                    { value: "collab", label: t("share.access.collab"), icon: <Lock size={13} /> },
-                                    { value: "view", label: t("share.access.view"), icon: <Globe size={13} /> },
-                                    { value: "edit", label: t("share.access.edit"), icon: <Globe size={13} /> },
-                                ]}
-                                onChange={(v) => handleChangeAccess(v)}
-                                leftIcon={linkMode === "collab" ? <Lock size={13} /> : <Globe size={13} />}
-                                disabled={linkBusy}
-                                ariaLabel={t("share.access.label")}
-                                className="flex-1 min-w-0"
-                                menuWidth={218}
-                            />
-                            <button
-                                onClick={handleCopyLink}
-                                disabled={linkBusy}
-                                className="h-9 px-3.5 rounded-[9px] bg-[var(--color-ink)] text-[var(--color-paper)] text-[12.5px] font-medium flex items-center gap-1.5 shrink-0 transition-all hover:opacity-90 active:scale-[0.98] disabled:opacity-50"
-                            >
-                                {copied === "link" ? <Check size={13} /> : <Link2 size={13} />}
-                                {t("share.copyInviteLink")}
-                            </button>
-                        </div>
-                        <p className="mt-2 flex items-center gap-1.5 text-[11px] text-[var(--color-ink-muted)]/90">
-                            <Info size={12} strokeWidth={1.7} className="shrink-0" />
-                            {t("share.access.hint")}
-                        </p>
-                        {linkShares.length > 0 && (
-                            <div className="mt-2.5 pt-2.5 border-t border-[var(--color-border-warm)]/70 space-y-1">
-                                {linkShares.map((s) => (
-                                    <div key={s.id} className="flex items-center gap-2 px-2.5 py-1.5 rounded-[8px] bg-[var(--color-card)]">
-                                        <Link2 size={11} className="text-[var(--color-ink-muted)]/80 shrink-0" />
-                                        <span className="flex-1 text-[11.5px] text-[var(--color-ink)] font-mono truncate">
-                                            /shared/{s.token?.slice(0, 8)}...
-                                        </span>
-                                        <span className={badgeClass(s.permission)}>
-                                            {s.permission === "edit"
-                                                ? t("share.permission.edit")
-                                                : s.permission === "collab"
-                                                    ? t("share.access.collab")
-                                                    : t("share.permission.view")}
-                                        </span>
-                                        <button
-                                            onClick={async () => {
-                                                if (s.token) await copyText(`${window.location.origin}/shared/${s.token}`);
-                                                flashCopied(s.id);
-                                            }}
-                                            className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)]/80 hover:text-[var(--color-ink)] transition-colors"
-                                            title={t("share.copyLink")}
-                                        >
-                                            {copied === s.id ? <Check size={12} className="text-emerald-500" /> : <Copy size={12} />}
-                                        </button>
-                                        <button
-                                            onClick={() => handleRevoke(s.id)}
-                                            aria-label={t("common.delete")}
-                                            className="p-1 -mr-1 rounded hover:bg-red-500/10 text-[var(--color-ink-muted)]/70 hover:text-red-500 transition-colors"
-                                        >
-                                            <Trash2 size={12} />
-                                        </button>
-                                    </div>
-                                ))}
-                            </div>
-                        )}
-                    </section>
-                </div>
-            )}
-
-            {tab === "publish" && (
-                <div className="px-4 pb-4">
-                    <section className={cardClass}>
-                        <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-ink)]">
-                            <Globe size={15} strokeWidth={1.8} className="text-[var(--color-ink-muted)]" />
-                            {t("share.publish.heading")}
-                        </div>
-                        <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
-                            {t("share.publish.description")}
-                        </p>
-
-                        <div className="mt-3 rounded-[12px] border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] shadow-[0_1px_2px_rgba(0,0,0,0.04)] px-3.5 py-3.5">
-                            <div className="text-[14px] font-bold tracking-[-0.01em] text-[var(--color-ink)]">
-                                {title}
-                            </div>
-                            {previewLines.length > 0 ? (
-                                <div className="mt-2 space-y-1 text-[11px] leading-[1.7] text-[var(--color-ink-muted)]">
-                                    {previewLines.map((line, i) => (
-                                        <div key={i} className={i === 0 ? "text-[var(--color-ink)]/75" : ""}>{line}</div>
-                                    ))}
+                    {tab === "publish" && (
+                        <div className="px-4 pb-4">
+                            <section className={cardClass}>
+                                <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-ink)]">
+                                    <Globe size={15} strokeWidth={1.8} className="text-[var(--color-ink-muted)]" />
+                                    {t("share.publish.heading")}
                                 </div>
-                            ) : (
-                                <div className="mt-3 h-10 rounded-[8px] bg-[var(--color-paper)]/70" />
-                            )}
-                        </div>
+                                <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
+                                    {t("share.publish.description")}
+                                </p>
 
-                        <button
-                            onClick={handlePublish}
-                            disabled={publishing}
-                            className="mt-3 w-full h-9 rounded-[9px] bg-[var(--color-ink)] text-[var(--color-paper)] text-[12.5px] font-medium flex items-center justify-center gap-1.5 transition-all hover:opacity-90 active:scale-[0.99] disabled:opacity-30"
-                        >
-                            {publishing && <Loader2 size={13} className="animate-spin" />}
-                            {publishing ? t("share.publish.creating") : isPublished ? t("share.publish.update") : t("share.publish.createLink")}
-                        </button>
-                        {isPublished ? (
-                            <div className="mt-3 space-y-2.5">
-                                {profileFailed ? (
-                                    <p role="alert" className="text-xs">
-                                        {t("settings.publicSection.loadFailed")} <button className="underline" onClick={() => setProfileFailed(false)}>{t("common.retry")}</button>
-                                    </p>
-                                ) : !profile ? (
-                                    <p role="status" className="text-xs">{t("common.loading")}</p>
-                                ) : publicUrl ? (
-                                    <div className="flex items-center gap-1.5 rounded-[9px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] px-3 h-9">
-                                        <span className="flex-1 text-[11.5px] text-[var(--color-ink)] truncate font-mono">
-                                            {publicUrl.replace(/^https?:\/\//, "")}
-                                        </span>
-                                        <button
-                                            onClick={copyPublicUrl}
-                                            className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)] shrink-0"
-                                            title={t("share.publish.copyLink")}
-                                        >
-                                            {copied === "public" ? <Check size={13} className="text-emerald-500" /> : <Copy size={13} />}
-                                        </button>
-                                        <a
-                                            href={publicUrl}
-                                            target="_blank"
-                                            rel="noopener noreferrer"
-                                            className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)] shrink-0"
-                                            title={t("share.publish.open")}
-                                        >
-                                            <ExternalLink size={13} />
-                                        </a>
+                                <div className="mt-3 rounded-[12px] border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] shadow-[var(--shadow-hairline)] px-3.5 py-3.5">
+                                    <div className="break-words text-sm font-bold tracking-[-0.01em] text-[var(--color-ink)]">
+                                        {title}
                                     </div>
-                                ) : (
-                                    <p className="text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
-                                        {t("share.publish.usernameBefore")}{" "}
-                                        <a href="/settings/public" className="underline">{t("share.publish.publicPageSettings")}</a>{" "}
-                                        {t("share.publish.usernameAfter")}
-                                    </p>
-                                )}
-                                <button
-                                    onClick={handleUnpublish}
-                                    disabled={publishing}
-                                    className="text-[11.5px] text-red-500 hover:text-red-600 transition-colors disabled:opacity-50"
-                                >
-                                    {t("share.publish.unpublish")}
-                                </button>
-                            </div>
-                        ) : isAnonymous && (
-                            <p className="mt-3 text-[11px] text-[var(--color-ink-muted)]">{t("share.publish.needAccount")}</p>
-                        )}
-                    </section>
-                </div>
-            )}
+                                    {previewLines.length > 0 ? (
+                                        <div className="mt-2 space-y-1 break-words text-xs leading-[1.7] text-[var(--color-ink-muted)]">
+                                            {previewLines.map((line, i) => (
+                                                <div key={i} className={i === 0 ? "text-[var(--color-ink)]/75" : ""}>{line}</div>
+                                            ))}
+                                        </div>
+                                    ) : (
+                                        <div className="mt-3 h-10 rounded-[8px] bg-[var(--color-paper)]/70" />
+                                    )}
+                                </div>
 
-            {tab === "export" && (
-                <div className="px-4 pb-4 space-y-1.5">
-                    {([
-                        { key: "pdf", label: t("share.export.pdf"), icon: FileDown, action: exportPdfFile },
-                        { key: "markdown", label: t("share.export.markdown"), icon: FileText, action: exportMarkdownFile },
-                        { key: "print", label: t("share.export.print"), icon: Printer, action: printFile },
-                        { key: "image", label: t("share.export.image"), icon: ImageIcon, action: exportImageFile },
-                        { key: "word", label: t("share.export.word"), icon: FileType, action: exportWordFile },
-                        { key: "email", label: t("share.export.email"), icon: Mail, action: exportEmail },
-                        { key: "duplicate", label: t("share.export.duplicate"), icon: Files, action: duplicateNote },
-                        { key: "link", label: t("share.export.link"), icon: Link2, action: copyNoteLink },
-                    ] as { key: string; label: string; icon: any; action: () => void | Promise<void> }[]).map((item) => {
-                        const Icon = item.icon;
-                        const busy = exportBusy === item.key;
-                        return (
+                                <button
+                                    onClick={handlePublish}
+                                    disabled={publishing}
+                                    className={primary + " mt-3 w-full"}
+                                >
+                                    {publishing && <Loader2 size={13} className="motion-safe:animate-spin" />}
+                                    {publishing ? t("share.publish.creating") : isPublished ? t("share.publish.update") : t("share.publish.createLink")}
+                                </button>
+                                {isPublished ? (
+                                    <div className="mt-3 space-y-2.5">
+                                        {profileFailed ? (
+                                            <p role="alert" className="text-xs">
+                                                {t("settings.publicSection.loadFailed")} <button className="underline" onClick={() => setProfileFailed(false)}>{t("common.retry")}</button>
+                                            </p>
+                                        ) : !profile ? (
+                                            <p role="status" className="text-xs">{t("common.loading")}</p>
+                                        ) : publicUrl ? (
+                                            <div className="flex items-center gap-1.5 rounded-[9px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] px-3 h-9">
+                                                <span className="flex-1 text-[11.5px] text-[var(--color-ink)] truncate font-mono">
+                                                    {publicUrl.replace(/^https?:\/\//, "")}
+                                                </span>
+                                                <button
+                                                    onClick={copyPublicUrl}
+                                                    className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)] shrink-0"
+                                                    title={t("share.publish.copyLink")}
+                                                >
+                                                    {copied === "public" ? <Check size={13} className="text-[var(--color-ink)]" /> : <Copy size={13} />}
+                                                </button>
+                                                <a
+                                                    href={publicUrl}
+                                                    target="_blank"
+                                                    rel="noopener noreferrer"
+                                                    className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)] shrink-0"
+                                                    title={t("share.publish.open")}
+                                                >
+                                                    <ExternalLink size={13} />
+                                                </a>
+                                            </div>
+                                        ) : (
+                                            <p className="text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
+                                                {t("share.publish.usernameBefore")}{" "}
+                                                <a href="/settings/public" className="underline">{t("share.publish.publicPageSettings")}</a>{" "}
+                                                {t("share.publish.usernameAfter")}
+                                            </p>
+                                        )}
+                                        <button
+                                            onClick={handleUnpublish}
+                                            disabled={publishing}
+                                            className="text-[11.5px] text-[var(--color-danger)] hover:underline transition-colors disabled:opacity-50"
+                                        >
+                                            {t("share.publish.unpublish")}
+                                        </button>
+                                    </div>
+                                ) : isAnonymous && (
+                                    <p className="mt-3 text-[11px] text-[var(--color-ink-muted)]">{t("share.publish.needAccount")}</p>
+                                )}
+                            </section>
+                        </div>
+                    )}
+
+                    {tab === "export" && (
+                        <div className="px-4 pb-4 space-y-1.5">
+                            {shareStatus === "error" && <p role="alert" className={hint}>
+                                {t("errors.adapter.listShares")} <button className="underline" onClick={() => setShareStatus("loading")}>{t("common.retry")}</button>
+                            </p>}
+                            {([
+                                { key: "pdf", label: t("share.export.pdf"), icon: FileDown, action: exportPdfFile },
+                                { key: "markdown", label: t("share.export.markdown"), icon: FileText, action: exportMarkdownFile },
+                                { key: "print", label: t("share.export.print"), icon: Printer, action: printFile },
+                                { key: "image", label: t("share.export.image"), icon: ImageIcon, action: exportImageFile },
+                                { key: "word", label: t("share.export.word"), icon: FileType, action: exportWordFile },
+                                { key: "email", label: t("share.export.email"), icon: Mail, action: exportEmail },
+                                { key: "duplicate", label: t("share.export.duplicate"), icon: Files, action: duplicateNote },
+                                { key: "link", label: t("share.export.link"), icon: Link2, action: copyNoteLink },
+                            ] as { key: string; label: string; icon: typeof FileDown; action: () => void | Promise<void> }[]).map((item) => {
+                                const Icon = item.icon;
+                                const busy = exportBusy === item.key;
+                                return (
+                                    <button
+                                        key={item.key}
+                                        onClick={item.action}
+                                        disabled={!!exportBusy || ((item.key === "link" || item.key === "email") && (!!pending || shareStatus !== "ready"))}
+                                        className={rowClass}
+                                    >
+                                        {busy
+                                            ? <Loader2 size={16} className="motion-safe:animate-spin text-[var(--color-ink-muted)]" />
+                                            : item.key === "link" && copied === "export-link"
+                                                ? <Check size={16} className="text-[var(--color-ink)]" />
+                                                : <Icon size={16} strokeWidth={1.7} className="text-[var(--color-ink-muted)]" />}
+                                        <span className="flex-1">{item.label}</span>
+                                    </button>
+                                );
+                            })}
+
+                            <AnimatePresence initial={false}>
+                                {showAdvanced && (
+                                    <ShareReveal key="advanced">
+                                        <div className="space-y-1.5 pt-1">
+                                            {([
+                                                { key: "markdown", label: t("share.export.copyMarkdown"), action: () => copyAs("markdown") },
+                                                { key: "plain", label: t("share.export.copyPlainText"), action: () => copyAs("plain") },
+                                                { key: "html", label: t("share.export.copyHtml"), action: () => copyAs("html") },
+                                            ] as { key: string; label: string; action: () => void }[]).map((item) => (
+                                                <button
+                                                    key={item.key}
+                                                    onClick={item.action}
+                                                    disabled={!!exportBusy}
+                                                    className={rowClass}
+                                                >
+                                                    {copied === item.key
+                                                        ? <Check size={15} className="text-[var(--color-ink)]" />
+                                                        : <Copy size={15} strokeWidth={1.7} className="text-[var(--color-ink-muted)]" />}
+                                                    <span className="flex-1">{item.label}</span>
+                                                </button>
+                                            ))}
+                                        </div>
+                                    </ShareReveal>
+                                )}
+                            </AnimatePresence>
+
                             <button
-                                key={item.key}
-                                onClick={item.action}
-                                disabled={!!exportBusy}
+                                aria-expanded={showAdvanced}
+                                onClick={() => setShowAdvanced((v) => !v)}
                                 className={rowClass}
                             >
-                                {busy
-                                    ? <Loader2 size={16} className="animate-spin text-[var(--color-ink-muted)]" />
-                                    : item.key === "link" && copied === "export-link"
-                                        ? <Check size={16} className="text-emerald-500" />
-                                        : <Icon size={16} strokeWidth={1.7} className="text-[var(--color-ink-muted)]" />}
-                                <span className="flex-1">{item.label}</span>
+                                <MoreHorizontal size={16} strokeWidth={1.7} className="text-[var(--color-ink-muted)]" />
+                                <span className="flex-1">{t("share.export.advanced")}</span>
+                                {showAdvanced ? <ChevronDown size={14} className="text-[var(--color-ink-muted)]" /> : <ChevronRight size={14} className="text-[var(--color-ink-muted)]" />}
                             </button>
-                        );
-                    })}
-
-                    {showAdvanced && (
-                        <div className="space-y-1.5 pt-1">
-                            {([
-                                { key: "markdown", label: t("share.export.copyMarkdown"), action: () => copyAs("markdown") },
-                                { key: "plain", label: t("share.export.copyPlainText"), action: () => copyAs("plain") },
-                                { key: "html", label: t("share.export.copyHtml"), action: () => copyAs("html") },
-                            ] as { key: string; label: string; action: () => void }[]).map((item) => (
-                                <button
-                                    key={item.key}
-                                    onClick={item.action}
-                                    disabled={!!exportBusy}
-                                    className={rowClass}
-                                >
-                                    {copiedAction === item.key
-                                        ? <Check size={15} className="text-emerald-500" />
-                                        : <Copy size={15} strokeWidth={1.7} className="text-[var(--color-ink-muted)]" />}
-                                    <span className="flex-1">{item.label}</span>
-                                </button>
-                            ))}
                         </div>
                     )}
-
-                    <button
-                        onClick={() => setShowAdvanced((v) => !v)}
-                        className={rowClass}
-                    >
-                        <MoreHorizontal size={16} strokeWidth={1.7} className="text-[var(--color-ink-muted)]" />
-                        <span className="flex-1">{t("share.export.advanced")}</span>
-                        {showAdvanced ? <ChevronDown size={14} className="text-[var(--color-ink-muted)]" /> : <ChevronRight size={14} className="text-[var(--color-ink-muted)]" />}
-                    </button>
-                </div>
-            )}
-        </motion.div>
+                </motion.div>
+                <AnimatePresence initial={false} key={`notice-${tab}`}>
+                    {confirm && (
+                        <ShareReveal key={confirm.id}>
+                            <div role="alert"
+                                className="max-h-[50dvh] shrink-0 overflow-auto border-t border-[var(--color-border-warm)] p-4 text-sm">
+                                {isLinkShare(confirm) && linkShares.length > 1 && <p className={hint}>…{confirm.token?.slice(-6)}</p>}
+                                <p className="break-words">{isLinkShare(confirm) ? t("share.revokeHint") :
+                                    t("share.removeHint", { name: confirm.shared_with_name || confirm.shared_with_email || t("share.visitor") })}</p>
+                                <div className="mt-3 flex min-h-9 justify-end gap-4">
+                                    <button autoFocus disabled={!!pending} onClick={() => setConfirm(undefined)}>{t("common.cancel")}</button>
+                                    <button disabled={!!pending} className="font-medium text-[var(--color-danger)]"
+                                        onClick={() => changeShares("revoke", () => adapter.deleteShare(confirm.id))}>
+                                        {pending === "revoke" ? t("common.saving") : t(isLinkShare(confirm) ? "share.revokeLink" : "share.removePerson")}
+                                    </button>
+                                </div>
+                            </div>
+                        </ShareReveal>
+                    )}
+                </AnimatePresence>
+            </div>
+        </SharePanel>
     );
 }

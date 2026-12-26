@@ -108,7 +108,6 @@ test('clearing a synced draft removes it from shared reads and search without ch
     const { request, connect } = fixture(t);
     await request('/notes', { id: 'n', content: body('removeThisText') });
     await request('/notes/n/published', { published: true }, 'PATCH');
-    const original = await request('/notes/n/branches', { name: 'original' });
     const owner = connect();
     const root = owner.doc.getXmlFragment('default');
     const paragraph = root.get(0).get(0).get(0);
@@ -118,33 +117,54 @@ test('clearing a synced draft removes it from shared reads and search without ch
     assert.deepEqual(await request('/notes/search?q=removeThisText'), []);
     assert.doesNotMatch(connect('view').doc.getXmlFragment('default').toString(), /removeThisText/);
     assert.match((await request('/public-notes/n')).content, /removeThisText/);
-    const draft = await request('/notes/n/branches', { name: 'cleared' });
-    const checkout = branch => request('/notes/n/branches/checkout', { branch_id: branch.id });
-    assert.match((await checkout(original)).content, /removeThisText/);
-    assert.doesNotMatch((await checkout(draft)).content, /removeThisText/);
     assert.doesNotMatch((await request('/notes/n')).title, /removeThisText/);
 });
 
-test('branch creation captures current text and checkout restores branch-specific discussions', async t => {
+test('restoring a version recovers its discussion and preserves the replaced draft', async t => {
     const { request, connect } = fixture(t);
     await request('/notes', { id: 'n', content: body('review') });
-    const [main] = await request('/notes/n/branches');
     const owner = connect();
+    const { sessionId } = await request('/notes/n/sessions', {});
     owner.doc.getMap('threads').set('discussion', new Y.Map([['reply', 'original']]));
-    const draft = await request('/notes/n/branches', { name: 'draft' });
-    const checkout = branch => request('/notes/n/branches/checkout', { branch_id: branch.id });
-    assert.match((await checkout(draft)).content, /review/);
-    const other = connect();
-    other.doc.getMap('threads').get('discussion').set('reply', 'draft only');
-    await checkout(main);
+    const { versionId } = await request('/notes/n/sessions/' + sessionId + '/finalize', {});
+    owner.doc.getMap('threads').get('discussion').set('reply', 'edited');
+    const restore = version_id => request('/notes/n/history/restore', { version_id });
+    await restore(versionId);
     assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'original');
-    await checkout(draft);
-    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'draft only');
-    await checkout(main);
-    await request('/notes/n/branches/merge', { source_branch_id: draft.id });
-    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'draft only');
-    await request('/notes/n/history/restore', { version_id: draft.head_version_id });
-    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'original');
+    const history = await request('/notes/n/history');
+    assert.deepEqual(history.map(v => v.kind), ['restore', 'backup', 'session']);
+    assert.ok(history.every(v => !('branch_id' in v)));
+    await restore(history[1].id);
+    assert.equal(connect().doc.getMap('threads').get('discussion').get('reply'), 'edited');
+});
+
+test('old draft snapshots remain recoverable after editing the live note', async t => {
+    const dir = mkdtempSync(join(tmpdir(), 'lutra-history-'));
+    const path = join(dir, 'notes.db');
+    t.after(() => rmSync(dir, { recursive: true, force: true }));
+    const db = new Database(path);
+    db.exec(`CREATE TABLE notes (id TEXT PRIMARY KEY, title TEXT, content TEXT, folder_id TEXT,
+        published INTEGER, created_at INTEGER, updated_at INTEGER, current_branch_id TEXT);
+        CREATE TABLE note_branches (id TEXT PRIMARY KEY, note_id TEXT, name TEXT, head_version_id TEXT, is_default INTEGER);
+        INSERT INTO note_branches VALUES ('m','n','main',NULL,1),('b','n','draft','v',0);
+        CREATE TABLE note_versions (id TEXT PRIMARY KEY, note_id TEXT, parent_id TEXT, title TEXT,
+            is_checkpoint INTEGER, data TEXT, created_by TEXT, kind TEXT, storage TEXT, created_at INTEGER DEFAULT (unixepoch()));
+        INSERT INTO note_versions VALUES ('v','n',NULL,'saved',1,'saved.json','session','session','r2',unixepoch())`);
+    db.prepare("INSERT INTO notes VALUES ('n','live',?,NULL,0,1,1,'m')").run(body('live'));
+    db.close();
+    const storage = new LocalDiskStorage(dir);
+    await storage.put('saved.json', body('saved'));
+    const store = new UserNotesService(path, 'owner', storage, new SocketHub());
+    t.after(() => store.shutdown());
+    const post = async (url, payload) => {
+        const res = await store.fetch(new Request('https://local/notes' + url, { method: 'POST', body: JSON.stringify(payload) }));
+        assert.equal(res.status, 200);
+        return res.json();
+    };
+    const { sessionId } = await post('/n/sessions', {});
+    await post('', { id: 'n', content: body('new') });
+    await post('/n/sessions/' + sessionId + '/finalize', {});
+    assert.equal((await post('/n/history/restore', { version_id: 'v' })).content, body('saved'));
 });
 
 test('public text and media only change on explicit publish, including same-second updates', async t => {

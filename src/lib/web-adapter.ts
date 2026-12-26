@@ -1,5 +1,5 @@
 import { documentCacheName } from "./account-cache";
-import type { KernAdapter, Note, NoteVersion, NoteBranch, NoteTree, User, ResolvedUser, Folder, Share, SharedNote, OutgoingShare, Profile, MediaItem, SaveResult, SessionHandle, NoteEvent } from "./adapter";
+import type { KernAdapter, Note, NoteVersion, User, ResolvedUser, Folder, Share, SharedNote, OutgoingShare, Profile, MediaItem, SaveResult, SessionHandle, NoteEvent } from "./adapter";
 import { authClient } from "./auth-client";
 import { WEB_API_URL } from "./cloud-config";
 import { t, type TranslationKey } from "@/i18n";
@@ -338,7 +338,7 @@ export class WebAdapter implements KernAdapter {
         return res.json();
     }
 
-    // History (git-style versioning — server reconstructs content from patches)
+    // History (server reconstructs content from patches)
     async getNoteHistory(noteId: string): Promise<NoteVersion[]> {
         const res = await this.request(`/api/notes/${noteId}/history`);
         await assertOk(res, "errors.adapter.fetchHistory");
@@ -375,54 +375,6 @@ export class WebAdapter implements KernAdapter {
             body: JSON.stringify({ reason }),
         });
         await assertOk(res, "errors.adapter.finalizeSession");
-        return res.json();
-    }
-
-    // Branches
-    async getBranches(noteId: string): Promise<NoteBranch[]> {
-        const res = await this.request(`/api/notes/${noteId}/branches`);
-        await assertOk(res, "errors.adapter.fetchBranches");
-        return res.json();
-    }
-
-    async createBranch(noteId: string, name: string): Promise<NoteBranch> {
-        const res = await this.request(`/api/notes/${noteId}/branches`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ name }),
-        });
-        await assertOk(res, "errors.adapter.createBranch");
-        return res.json();
-    }
-
-    async checkoutBranch(noteId: string, branchId: string): Promise<{ branch: string; content: string }> {
-        const res = await this.request(`/api/notes/${noteId}/branches/checkout`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ branch_id: branchId }),
-        });
-        await assertOk(res, "errors.adapter.checkoutBranch");
-        return res.json();
-    }
-
-    async deleteBranch(noteId: string, branchId: string): Promise<void> {
-        const res = await this.request(`/api/notes/${noteId}/branches/${branchId}`, { method: "DELETE" });
-        await assertOk(res, "errors.adapter.deleteBranch");
-    }
-
-    async mergeBranch(noteId: string, sourceBranchId: string): Promise<{ ok: boolean; source_branch: string }> {
-        const res = await this.request(`/api/notes/${noteId}/branches/merge`, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ source_branch_id: sourceBranchId }),
-        });
-        await assertOk(res, "errors.adapter.mergeBranch");
-        return res.json();
-    }
-
-    async getNoteTree(noteId: string): Promise<NoteTree> {
-        const res = await this.request(`/api/notes/${noteId}/tree`);
-        await assertOk(res, "errors.adapter.fetchTree");
         return res.json();
     }
 

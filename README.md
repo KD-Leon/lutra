@@ -4,13 +4,13 @@
 
 <p align="center">
   <strong>A self-hosted notebook for writing together.</strong><br>
-  Try a different draft, keep the original, and publish the version you like.
+  Capture ideas, write with friends and publish to your own page.
 </p>
 
 <p align="center">
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="#quick-start">Quick start</a> ·
-  <a href="#one-note-two-openings">Branches</a> ·
+  <a href="#version-history">Version history</a> ·
   <a href="#self-hosting">Deploy</a>
 </p>
 
@@ -30,28 +30,21 @@ npm ci
 npm run dev
 ```
 
+Visit the [Lutra introduction](http://localhost:5174/welcome) to preview the collaborative editor. Choose **Start writing** to enter the workspace.
+
 Open [localhost:5174](http://localhost:5174) and press <kbd>N</kbd> in the note list. Type **Before the river wakes**, press <kbd>Enter</kbd>, then type `/` to add an image or a checklist. Lutra uses the first text block as the title and saves as you write.
 
 > [!IMPORTANT]
 > The web app assigns a temporary account. Choose **Save login details** in the sidebar, keep your ID, password and single-use recovery code somewhere safe, then confirm activation. Expired temporary accounts and notes may be removed. Once activated, you can sign in on another device without email. Change the password or add a passkey in **Settings → Account**. Signing into an existing account merges your temporary notes into it.
 
-## One note, two openings
+## Version history
 
-The note above starts with a boat. What if the reader heard the oars first?
-
-| Branch | Opening line |
-| --- | --- |
-| `main` | At 5:17 the first boat came out of the mist. We heard the oars before we saw it. |
-| `short-intro` | First came the sound of oars. |
-
-1. **Save the original.** Write the first opening in the web editor. Return to the note list, reopen the note, and click the branch icon at the top right. Check that your draft appears in **Version history**.
-2. **Try the shorter version.** Click **+**, name the branch `short-intro`, then click its name to switch to it. The branch starts with the current text and comments. Rewrite the opening and switch back to `main` to read the original discussion and draft.
-3. **Choose a draft.** Keep both branches or hover over `short-intro` and select **Merge into main**. Lutra backs up `main`, then **replaces the entire note** with the saved version of `short-intro`. You can restore an earlier version from the same panel.
+Open a note you own in your workspace and select the clock icon at the top right, or **Version history** in the mobile menu. **Restore** brings back the saved text and comments and keeps a copy of the work it replaces. After an upgrade, saved drafts appear in the same timeline without changing the current note.
 
 ### From draft to publication
 
-- **Invite a reader.** In **Share**, grant view or edit access by activated Lutra ID, email or link. Web links open the document on its own. Open it from **Shared with me** to keep the workspace sidebar visible. Changing link permissions keeps the same URL. Editors can write together and leave comments on selected text. Click a colored number in the text to open a discussion, or the matching excerpt in the comments list to jump back to the text. Images they upload count toward the note owner's storage.
-- **Publish to your page.** Sign in, pick a username in **Settings → Public page**, then choose **Share → Publish**. Readers can visit `/u/username` or subscribe to `/u/username/rss`. Edits and branch changes stay in the draft until you select **Update published version**. Unpublishing removes the public copy and keeps the draft.
+- **Invite a reader.** In **Share**, grant view or edit access by activated Lutra ID, email or link. Web links open the document on its own. Open it from **Shared with me** to keep the workspace sidebar visible. New links default to collaborators only. Change access for each link independently without changing its URL. Disabling a link removes access granted through that link. Separate invitations stay valid. Editors can write together and leave comments on selected text. Click a colored number in the text to open a discussion, or the matching excerpt in the comments list to jump back to the text. Images they upload count toward the note owner's storage.
+- **Publish to your page.** Sign in, pick a username in **Settings → Public page**, then choose **Share → Publish**. Readers can visit `/u/username` or subscribe to `/u/username/rss`. Edits stay in the draft until you select **Update published version**. Unpublishing removes the public copy and keeps the draft.
 - **Keep a copy.** Choose **Share → Export** to download Markdown, PDF, Word, or an image.
 
 <details>

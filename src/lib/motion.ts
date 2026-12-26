@@ -6,7 +6,7 @@ import type { Transition, Variants } from "motion/react";
 const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
 const EASE_IN: [number, number, number, number] = [0.4, 0, 1, 1];
 
-const enter: Transition = { duration: 0.22, ease: EASE_OUT };
+export const enter: Transition = { duration: 0.22, ease: EASE_OUT };
 const exit: Transition = { duration: 0.14, ease: EASE_IN };
 
 export const backdrop: Variants = {

@@ -1,0 +1,205 @@
+.river {
+    --sheet: oklch(98% .016 83);
+    --sky: oklch(94% .043 79);
+    --print: oklch(24% .048 250);
+    --copy: color-mix(in srgb, var(--print) 85%, var(--sheet));
+    --rule: color-mix(in srgb, var(--print) 20%, transparent);
+    --book: Georgia, "Songti SC", "STSong", "Noto Serif CJK SC", SimSun, serif;
+    --display: clamp(4rem, 6.45vw, 8rem);
+    --heading: clamp(2rem, 4vw, 4rem);
+    --reading: clamp(1rem, 1.34vw, 1.375rem);
+    --label: clamp(.92rem, 1.08vw, 1.125rem);
+    --gutter: max(6vw, (100vw - 100rem) / 2);
+    --bar: calc(5rem + env(safe-area-inset-top));
+    --pill: 100vmax;
+    background: var(--sheet);
+    color: var(--print);
+    font-size: var(--label);
+}
+
+.dark .river {
+    --sheet: var(--color-paper);
+    --sky: oklch(24% .048 250);
+    --print: oklch(96% .025 83);
+}
+
+.river :is(a, button) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: .45em;
+    font-weight: 500;
+    min-height: 44px;
+    cursor: pointer;
+}
+
+.river :is(a, button):hover { text-decoration: underline; text-underline-offset: .35em; }
+.river :is(a, button):active { opacity: .72; }
+.river :focus-visible { outline: 2px solid currentColor; outline-offset: 4px; }
+.river-cover {
+    padding-top: var(--bar);
+    isolation: isolate;
+    position: relative;
+    background: var(--sky);
+    min-height: clamp(42rem, 100svh, 76vw);
+    overflow: hidden;
+}
+
+.river-scene {
+    position: absolute;
+    inset: 0;
+    height: 100%;
+    width: 100%;
+    z-index: -1;
+}
+
+.dark .river-scene { filter: brightness(.68); }
+.dark .river-cover::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    z-index: 0;
+    background: linear-gradient(var(--sky), transparent 35%), linear-gradient(110deg, var(--sky) 10%, transparent 72%);
+    pointer-events: none;
+}
+
+.river header, .river nav, .river header div, .river-intro > div, .river footer {
+    display: flex;
+    align-items: center;
+    gap: clamp(1.25rem, 2.5vw, 3rem);
+}
+
+.river header {
+    position: fixed;
+    inset: 0 0 auto;
+    z-index: 10;
+    height: var(--bar);
+    justify-content: space-between;
+    padding: env(safe-area-inset-top) var(--gutter) 0;
+    background: var(--sky);
+    border-bottom: 1px solid var(--rule);
+}
+
+@supports ((backdrop-filter: blur(1rem)) or (-webkit-backdrop-filter: blur(1rem))) {
+    .river header {
+        background: color-mix(in srgb, var(--sky) 87%, transparent);
+        -webkit-backdrop-filter: blur(1rem);
+        backdrop-filter: blur(1rem);
+    }
+}
+
+.river .river-brand {
+    font: bold var(--text-4xl) var(--book);
+    letter-spacing: -.055em;
+    gap: .2em;
+}
+
+.river nav { position: absolute; left: 50%; transform: translateX(-50%); }
+.river .river-open {
+    border: 1px solid;
+    border-radius: var(--pill);
+    padding-inline: 1.3em;
+}
+
+.river-intro {
+    position: relative;
+    margin: clamp(1.5rem, min(7svh, 5vw), 7rem) 0 0 calc(var(--gutter) + 3vw);
+    width: 42%;
+}
+
+.river h1 {
+    white-space: pre-line;
+    font: 600 var(--display)/1.14 var(--book);
+    letter-spacing: -.055em;
+}
+
+.river:lang(en) h1 { font-size: calc(var(--display) * .98); font-weight: 400; line-height: .99; }
+.river-intro p, .river-section > p {
+    font-size: var(--reading);
+    line-height: 1.8;
+    color: var(--copy);
+    margin-block: 1.25em 1.7em;
+    max-width: 23em;
+    text-wrap: pretty;
+}
+
+.river-intro:lang(en) p { max-width: 25em; line-height: 1.6; }
+
+.river .river-action {
+    font-size: var(--text-base);
+    gap: 1.2em;
+    padding: 1em 1.7em;
+    background: var(--print);
+    color: var(--sheet);
+    border-radius: var(--pill);
+}
+
+.river .river-action:hover { background: var(--copy); text-decoration: none; }
+.river .river-action:focus-visible { outline-color: var(--print); }
+
+.river-section {
+    scroll-margin-top: var(--bar);
+    display: flex;
+    align-items: center;
+    flex-direction: column;
+    padding: clamp(5rem, 9vw, 10rem) var(--gutter);
+    text-align: center;
+}
+
+.river-section h2 { font: 500 var(--heading)/1.25 var(--book); margin-top: .55em; letter-spacing: -.04em; }
+.river-section > p { max-width: 32em; text-wrap: balance; }
+.river-preview {
+    margin: 1.5rem 0 4rem;
+    width: min(100%, 68rem);
+    overflow: hidden;
+    border-radius: var(--radius-xl);
+    box-shadow: var(--shadow-floating);
+}
+
+.river-preview img { margin-top: -8.7%; }
+.river footer { padding: 2rem var(--gutter); flex-wrap: wrap; }
+.river footer a:last-child { margin-left: auto; }
+
+@media (min-aspect-ratio: 17/10) {
+    .river-cover { min-height: 56.25vw; }
+    .river-intro { margin-top: 2.8vw; }
+}
+
+@media (max-width: 1000px) {
+    .river nav { display: none; }
+    .river-intro { width: 48%; margin-left: var(--gutter); }
+}
+
+@media (max-width: 820px), (max-aspect-ratio: 1/1) {
+    .river { --bar: calc(4.5rem + env(safe-area-inset-top)); --display: clamp(3rem, 12vw, 5.5rem); }
+    .river-cover { min-height: 100svh; padding-bottom: max(16rem, 69vw); }
+    .river-scene {
+        inset: auto 0 0 auto;
+        width: auto;
+        max-width: none;
+        height: clamp(90vw, 57svh, 117vw);
+        mask-image: linear-gradient(transparent, black 36%);
+    }
+    .dark .river-cover::before { background: linear-gradient(var(--sky) 42%, transparent 72%); }
+    .river-intro { width: auto; margin: 5svh var(--gutter) 0; }
+    .river-intro p { max-width: 25em; }
+    .river .river-brand { font-size: var(--text-3xl); }
+    .river-brand img { width: 32px; }
+    .river header div { gap: .9rem; }
+    .river .river-open { padding-inline: .8em; }
+    .river .river-action { padding: .8em 1.2em; gap: .65em; }
+    .river footer { gap: .75rem; font-size: var(--text-sm); }
+}
+
+@media (max-width: 380px) {
+    .river header button svg, .river-open svg, .river footer img { display: none; }
+    .river header, .river header div { gap: .5rem; }
+    .river-intro { margin-top: 2svh; }
+    .river-intro > div { gap: .75rem; flex-wrap: wrap; }
+    .river-intro .river-action { font-size: var(--text-sm); padding-inline: 1em; }
+    .river-intro p { margin-block: 1em; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    html:has(.river) { scroll-behavior: auto; }
+}

@@ -1,4 +1,18 @@
 const home = {
+	welcome: {
+		title: "Take notes.\nWrite together.",
+		description: "Lutra is an open-source notebook for capturing ideas, writing together and publishing to your own page.",
+		open: "Open app",
+		start: "Start writing",
+		editor: "Collaboration",
+		host: "Self-host",
+		explore: "See the editor",
+		switchLanguage: "中文",
+		together: "Invite a friend onto the page",
+		share: "Share an edit link and write together in real time. Highlight a sentence to start a conversation, then jump back to it from the comments.",
+		preview: "The Lutra editor showing Before the river wakes with a river illustration and an observation checklist",
+		top: "Back to top",
+	},
 	fileCount: {
 		one: "{count} file",
 		other: "{count} files",

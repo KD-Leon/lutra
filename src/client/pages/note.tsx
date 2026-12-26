@@ -1,7 +1,7 @@
 import { documentCacheName } from "@/lib/account-cache";
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams, Link } from "react-router";
-import { ArrowLeft, LayoutGrid, Share2, GitBranch, MoreVertical, Trash2, FolderInput, ChevronLeft, Menu, AlignJustify, Star, MessageSquare } from "lucide-react";
+import { ArrowLeft, LayoutGrid, Share2, History, MoreVertical, Trash2, FolderInput, ChevronLeft, Menu, AlignJustify, Star, MessageSquare } from "lucide-react";
 import { ShareDialog } from "@/components/share-dialog";
 import { CollaboratorAvatar, type Collaborator } from "@/components/collaborator-avatar";
 import { NoteHistory } from "@/components/note-history";
@@ -14,7 +14,7 @@ import { useHotkeys } from "@/lib/hotkeys";
 import { StorageBadge, OfflineBanner } from "@/components/sync-status";
 import { useT } from "@/i18n";
 import { useLayoutControls } from "@/context/layout-context";
-import { motion } from "motion/react";
+import { AnimatePresence, motion } from "motion/react";
 import { popover } from "@/lib/motion";
 
 const Editor = lazy(() => import("@/components/editor").then((m) => ({ default: m.Editor })));
@@ -108,7 +108,7 @@ function NoteMenu({
                                 onClick={() => { onShowHistory(); onClose(); }}
                                 className="w-full flex items-center gap-2 px-3 py-2 text-[13px] text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)] transition-colors sm:hidden"
                             >
-                                <GitBranch size={14} /> {t("editor.history.title")}
+                                <History size={14} /> {t("editor.history.title")}
                             </button>
                         )}
                         <div className="h-px bg-[var(--color-border-warm)] mx-2 my-1" />
@@ -153,8 +153,8 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
     const [noteMeta, setNoteMeta] = useState<Partial<Note> | null>(null);
     const [accessRevoked, setAccessRevoked] = useState(false);
 
-    // Save guard: blocks editor saves during checkout/restore/merge
-    // so the old editor's unmount flush can't overwrite new branch content
+    // Save guard: blocks editor saves during restore
+    // so the old editor's unmount flush can't overwrite restored content
     const saveGuardRef = useRef(false);
 
     const standalone = !!shareToken;
@@ -248,14 +248,12 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                     <p className="text-sm text-[var(--color-ink-muted)]">
                         {accessRevoked ? t("editor.note.accessRevokedDescription") : t("editor.note.notFoundDescription")}
                     </p>
-                    {!standalone && (
-                        <button
-                            onClick={() => navigate("/")}
-                            className="px-4 py-2 rounded-lg bg-[var(--color-ink)] text-[var(--color-paper)] text-sm font-medium"
-                        >
-                            {t("editor.note.goHome")}
-                        </button>
-                    )}
+                    <button
+                        onClick={() => navigate("/")}
+                        className="px-4 py-2 rounded-lg bg-[var(--color-ink)] text-[var(--color-paper)] text-sm font-medium"
+                    >
+                        {t("editor.note.goHome")}
+                    </button>
                 </div>
             </div>
         );
@@ -345,10 +343,10 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                                 onClick={() => setShowHistory((v) => !v)}
                                 data-history-trigger
                                 className="h-8 w-8 inline-flex items-center justify-center rounded-lg hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors"
-                                title={t("editor.note.versionControl")}
+                                title={t("editor.history.title")}
                                 aria-label={t("editor.history.title")}
                             >
-                                <GitBranch size={16} strokeWidth={1.7} />
+                                <History size={16} strokeWidth={1.7} />
                             </button>
                         )}
                     </span>
@@ -410,6 +408,8 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                     {canManage && (
                         <button
                             onClick={() => setShowShare((v) => !v)}
+                            aria-haspopup="dialog"
+                            aria-expanded={showShare}
                             data-share-trigger
                             className="h-8 w-8 inline-flex items-center justify-center rounded-lg hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors"
                             title={t("share.title")}
@@ -465,11 +465,10 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                 </div>
             </div>
 
-            {showShare && <ShareDialog noteId={id} onClose={() => setShowShare(false)} collaborators={collaborators} />}
+            <AnimatePresence>{showShare && <ShareDialog key={id} documentTitle={noteTitle} noteId={id} onClose={() => setShowShare(false)} collaborators={collaborators} />}</AnimatePresence>
             {showHistory && (
                 <NoteHistory
                     noteId={id}
-                    currentContent={note?.content || ""}
                     saveGuardRef={saveGuardRef}
                     onContentReset={handleContentReset}
                     onClose={() => setShowHistory(false)}

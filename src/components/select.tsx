@@ -54,7 +54,7 @@ export function Select<T extends string>({
                 <RadixSelect.Icon asChild>
                     <ChevronDown
                         size={12}
-                        className="shrink-0 text-[var(--color-ink-muted)] transition-transform duration-150 group-data-[state=open]:rotate-180"
+                        className="ml-auto shrink-0 text-[var(--color-ink-muted)] motion-safe:transition-transform duration-150 group-data-[state=open]:rotate-180"
                     />
                 </RadixSelect.Icon>
             </RadixSelect.Trigger>

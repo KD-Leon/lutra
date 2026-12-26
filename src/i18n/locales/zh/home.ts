@@ -1,6 +1,20 @@
 import type home from "../en/home";
 
 export default {
+	welcome: {
+		title: "写下所想，\n一起成文。",
+		description: "Lutra 是一款开源协作笔记。随手记录灵感，邀请朋友一起写作，把文章发布到自己的主页。",
+		open: "打开应用",
+		start: "开始写作",
+		editor: "协作编辑",
+		host: "自行部署",
+		explore: "看看编辑器",
+		switchLanguage: "English",
+		together: "把朋友请到这一页",
+		share: "分享编辑链接，实时合写。选中一句话就能留下评论，之后从讨论里跳回原文。",
+		preview: "Lutra 编辑器中的《河流醒来之前》，含河景插图和观察清单",
+		top: "回到顶部",
+	},
 	fileCount: {
 		one: "{count} 个文件",
 		other: "{count} 个文件",

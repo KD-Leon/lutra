@@ -662,40 +662,6 @@ export async function buildApp(services: Services) {
         });
     });
 
-    // Branches
-    app.get("/api/notes/:id/branches", (req, reply) => {
-        const { id } = req.params as { id: string };
-        return forward(req, reply, storeOf(req), `/notes/${id}/branches`);
-    });
-    app.post("/api/notes/:id/branches", (req, reply) => {
-        const { id } = req.params as { id: string };
-        return forward(req, reply, storeOf(req), `/notes/${id}/branches`, {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req.body ?? {}),
-        });
-    });
-    app.post("/api/notes/:id/branches/checkout", (req, reply) => {
-        const { id } = req.params as { id: string };
-        return forward(req, reply, storeOf(req), `/notes/${id}/branches/checkout`, {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req.body ?? {}),
-        });
-    });
-    app.delete("/api/notes/:id/branches/:branchId", (req, reply) => {
-        const { id, branchId } = req.params as { id: string; branchId: string };
-        return forward(req, reply, storeOf(req), `/notes/${id}/branches/${branchId}`, { method: "DELETE" });
-    });
-    app.post("/api/notes/:id/branches/merge", (req, reply) => {
-        const { id } = req.params as { id: string };
-        return forward(req, reply, storeOf(req), `/notes/${id}/branches/merge`, {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(req.body ?? {}),
-        });
-    });
-
-    // Tree
-    app.get("/api/notes/:id/tree", (req, reply) => {
-        const { id } = req.params as { id: string };
-        return forward(req, reply, storeOf(req), `/notes/${id}/tree`);
-    });
-
     // History
     app.get("/api/notes/:id/history", (req, reply) => {
         const { id } = req.params as { id: string };

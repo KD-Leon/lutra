@@ -57,8 +57,6 @@ export type NoteVersion = {
     note_id: string;
     title: string;
     is_checkpoint: number;
-    branch_id?: string;
-    parent_id?: string | null;
     content?: string;
     created_by: string;
     kind?: "session" | "backup" | "restore" | "merge" | "manual";
@@ -73,21 +71,6 @@ export type SaveResult = {
 
 export type SessionHandle = {
     sessionId: string;
-};
-
-export type NoteBranch = {
-    id: string;
-    name: string;
-    head_version_id: string | null;
-    is_default: number;
-    is_current: number;
-    created_at: number;
-};
-
-export type NoteTree = {
-    branches: NoteBranch[];
-    versions: NoteVersion[];
-    sync_mode: string;
 };
 
 export type Folder = {
@@ -173,20 +156,12 @@ export interface KernAdapter {
     getSharedWithMe(): Promise<SharedNote[]>;
     getSharedByMe?(): Promise<OutgoingShare[]>;
 
-    // History (git-style versioning)
+    // History
     getNoteHistory(noteId: string): Promise<NoteVersion[]>;
     getVersion(noteId: string, versionId: string): Promise<NoteVersion | null>;
     restoreVersion(noteId: string, versionId: string): Promise<Note | null>;
     beginEditSession(noteId: string): Promise<SessionHandle>;
     finalizeEditSession(noteId: string, sessionId: string, reason: string): Promise<{ versionId?: string }>;
-
-    // Branches
-    getBranches(noteId: string): Promise<NoteBranch[]>;
-    createBranch(noteId: string, name: string): Promise<NoteBranch>;
-    checkoutBranch(noteId: string, branchId: string): Promise<{ branch: string; content: string }>;
-    deleteBranch(noteId: string, branchId: string): Promise<void>;
-    mergeBranch(noteId: string, sourceBranchId: string): Promise<{ ok: boolean; source_branch: string }>;
-    getNoteTree(noteId: string): Promise<NoteTree>;
 
     // Media
     getMedia(): Promise<MediaItem[]>;

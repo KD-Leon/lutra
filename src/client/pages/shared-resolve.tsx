@@ -56,10 +56,11 @@ function SharedDocument({ token }: { token?: string }) {
                 <div className="text-center space-y-4 p-8 text-[var(--color-ink)]">
                     <h1 role="alert" className="font-serif text-xl">{failure === "invalid" ? t("errors.invalidShareLink") : t("editor.note.loadFailed")}</h1>
                     <div className="flex justify-center gap-4 text-sm">
+                        <button onClick={() => navigate("/")}>{t("editor.note.goHome")}</button>
                         {failure === "network" && <button onClick={() => navigate(0)}>{t("common.retry")}</button>}
                     </div>
                 </div>
-            ) : <p className="text-sm text-[var(--color-ink-muted)]">{t("share.openingSharedNote")}</p>}
+            ) : <p role="status" className="text-sm text-[var(--color-ink-muted)]">{t("share.openingSharedNote")}</p>}
         </div>
     );
 }
