@@ -112,6 +112,7 @@ export class AuthService {
                 "created_at" INTEGER NOT NULL DEFAULT (unixepoch()),
                 "expires_at" INTEGER
             );
+            CREATE INDEX IF NOT EXISTS share_owner_note ON "share" (owner_id, note_id);
             CREATE TABLE IF NOT EXISTS "profile" (
                 "user_id" TEXT PRIMARY KEY NOT NULL REFERENCES "user"("id"),
                 "username" TEXT UNIQUE,
@@ -388,9 +389,21 @@ export class AuthService {
             `SELECT s.id, s.shared_with_id, s.shared_with_email, s.permission, s.token, s.created_at,
                     u.name as shared_with_name
              FROM "share" s LEFT JOIN "user" u ON s.shared_with_id = u.id
-             WHERE s.note_id = ? AND s.owner_id = ?`,
+             WHERE s.note_id = ? AND s.owner_id = ? AND (s.expires_at IS NULL OR s.expires_at > unixepoch())`,
             noteId, ownerId
         ).toArray() as ShareRow[];
+    }
+
+    sharedByMe(ownerId: string) {
+        return this.handle_.sql.exec(
+            `SELECT note_id AS id, max(created_at) AS shared_at,
+                    count(DISTINCT coalesce(shared_with_id, lower(shared_with_email))) AS recipients,
+                    CASE max(CASE WHEN shared_with_id IS NULL AND shared_with_email IS NULL AND token IS NOT NULL
+                        THEN CASE permission WHEN 'edit' THEN 3 WHEN 'view' THEN 2 ELSE 1 END END)
+                        WHEN 3 THEN 'edit' WHEN 2 THEN 'view' WHEN 1 THEN 'collab' END AS link_access
+             FROM "share" WHERE owner_id = ? AND (expires_at IS NULL OR expires_at > unixepoch())
+             GROUP BY note_id ORDER BY shared_at DESC, note_id`, ownerId
+        ).toArray();
     }
 
     sharedWithMe(userId: string, userEmail?: string | null): any[] {
@@ -410,6 +423,10 @@ export class AuthService {
             seen.add(row.note_id);
             return true;
         });
+    }
+
+    deleteNoteShares(ownerId: string, noteId: string) {
+        this.handle_.sql.exec(`DELETE FROM "share" WHERE owner_id = ? AND note_id = ?`, ownerId, noteId);
     }
 
     /** Remove a share and return it, so callers can revoke live access to the same note. */

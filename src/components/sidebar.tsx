@@ -3,18 +3,21 @@ import { useNavigate, useLocation } from "react-router";
 import {
     ChevronDown,
     ChevronRight,
+    Clock3,
     FilePlus,
     FileText,
     Folder,
     FolderMinus,
     FolderOpen,
     FolderPlus,
+    Globe,
     Library,
     MoreHorizontal,
     PanelLeft,
     Pencil,
     Search,
     Settings,
+    Share2,
     SquarePen,
     Star,
     Trash2,
@@ -58,6 +61,7 @@ function NavRow({
     return (
         <button
             onClick={onClick}
+            aria-current={active ? "page" : undefined}
             className={`w-full flex items-center gap-2.5 px-2.5 py-[6px] rounded-[8px] text-[13px] transition-colors duration-150 ${
                 active
                     ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium"
@@ -76,7 +80,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const tabNavigate = useTabNavigate();
     const location = useLocation();
     const { folders, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor } = useFolders();
-    const { notes, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
+    const { notes, trash, trashStatus, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
     const adapter = useAdapter();
     const { user } = useAuth();
     const [sharedNotes, setSharedNotes] = useState<SharedNote[]>([]);
@@ -220,7 +224,12 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         return items;
     };
 
-    const allNotesActive = selectedFolderId === null && (location.pathname === "/" || location.pathname.startsWith("/note/"));
+    const libraryActive = location.pathname === "/" || location.pathname.startsWith("/note/");
+    const browse = (path: string, folder: string | null = null) => {
+        selectFolder(folder);
+        navigate(path);
+        closeOnMobile();
+    };
 
     return (
         <aside
@@ -230,7 +239,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             {/* Workspace */}
             <div className="group px-3.5 pt-4 pb-1.5 flex items-center justify-between" {...(isTauri ? { "data-tauri-drag-region": true } : {})}>
                 <button
-                    onClick={() => { selectFolder(null); navigate("/"); }}
+                    onClick={() => browse("/")}
                     className="flex items-center gap-2.5 min-w-0 -ml-1 px-1.5 py-1 rounded-[8px] hover:bg-[var(--color-sidebar-active)]/40 transition-colors"
                 >
                     <BrandMark />
@@ -260,19 +269,35 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             </div>
 
             {/* Primary navigation */}
+            <div className="flex-1 min-h-0 overflow-y-auto scrollbar-hide">
             <nav className="px-3 mt-3 space-y-0.5">
                 <NavRow
                     icon={<Library size={16} strokeWidth={1.7} />}
                     label={t("sidebar.allNotes")}
-                    active={allNotesActive}
-                    onClick={() => { selectFolder(null); navigate("/"); }}
+                    active={libraryActive && selectedFolderId === null}
+                    onClick={() => browse("/")}
+                />
+                <NavRow
+                    icon={<Clock3 size={16} strokeWidth={1.7} />}
+                    label={t("home.recentlyAccessed")}
+                    active={location.pathname === "/recent"}
+                    onClick={() => browse("/recent")}
                 />
                 <NavRow
                     icon={<Star size={16} strokeWidth={1.7} fill={selectedFolderId === FAVORITES_VIEW_ID ? "currentColor" : "none"} />}
                     label={t("sidebar.favorites")}
-                    active={selectedFolderId === FAVORITES_VIEW_ID}
-                    onClick={() => { selectFolder(FAVORITES_VIEW_ID); navigate("/"); }}
+                    active={libraryActive && selectedFolderId === FAVORITES_VIEW_ID}
+                    onClick={() => browse("/", FAVORITES_VIEW_ID)}
                 />
+                {adapter.getSharedByMe && <>
+                    <NavRow icon={<Share2 size={16} strokeWidth={1.7} />} label={t("sidebar.sharedByMe")}
+                        active={location.pathname === "/shared-by-me"} onClick={() => browse("/shared-by-me")} />
+                    <NavRow icon={<Globe size={16} strokeWidth={1.7} />} label={t("sidebar.published")}
+                        active={location.pathname === "/published"} onClick={() => browse("/published")} />
+                </>}
+                <NavRow icon={<Trash2 size={16} strokeWidth={1.7} />}
+                    label={trashStatus === "ready" && trash.length ? t("sidebar.trashCount", { count: trash.length }) : t("sidebar.trash")}
+                    active={location.pathname === "/trash"} onClick={() => browse("/trash")} />
                 {sharedNotes.length > 0 && (
                     <NavRow
                         icon={<Users size={16} strokeWidth={1.7} />}
@@ -299,7 +324,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             )}
 
             {/* Folders */}
-            <div className="flex-1 min-h-0 overflow-y-auto px-3 pt-5 pb-4 scrollbar-hide">
+            <div className="px-3 pt-5 pb-4">
                 <div className="flex items-center justify-between pl-2.5 pr-1 mb-1.5">
                     <span className="text-[11.5px] font-medium tracking-[0.02em] text-[var(--color-ink-muted)]/90">{t("sidebar.folders")}</span>
                     <button
@@ -334,7 +359,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                         {isOpen ? <ChevronDown size={12} strokeWidth={2} /> : <ChevronRight size={12} strokeWidth={2} />}
                                     </button>
                                     <button
-                                        onClick={() => { selectFolder(folder.id); navigate("/"); }}
+                                        onClick={() => browse("/", folder.id)}
                                         className={`flex-1 min-w-0 flex items-center gap-2 py-[6px] text-[13px] text-left ${isSelected ? "text-[var(--color-ink)]" : "text-[var(--color-ink)]/85"}`}
                                     >
                                         <span
@@ -429,7 +454,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                     {isOpen ? <ChevronDown size={12} strokeWidth={2} /> : <ChevronRight size={12} strokeWidth={2} />}
                                 </button>
                                 <button
-                                    onClick={() => { selectFolder(UNCATEGORIZED_FOLDER_ID); navigate("/"); }}
+                                    onClick={() => browse("/", UNCATEGORIZED_FOLDER_ID)}
                                     className={`flex-1 min-w-0 flex items-center gap-2 py-[6px] text-[13px] text-left ${isSelected ? "text-[var(--color-ink)]" : "text-[var(--color-ink)]/85"}`}
                                 >
                                     <span className="w-[18px] h-[18px] flex items-center justify-center shrink-0 text-[var(--color-ink-muted)]">
@@ -482,6 +507,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 )}
             </div>
 
+            </div>
             {/* Account + footer */}
             <div className="mt-auto">
                 <AuthSection />

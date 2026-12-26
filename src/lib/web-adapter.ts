@@ -1,4 +1,4 @@
-import type { KernAdapter, Note, NoteVersion, NoteBranch, NoteTree, User, ResolvedUser, Folder, Share, SharedNote, Profile, MediaItem, SaveResult, SessionHandle, NoteEvent } from "./adapter";
+import type { KernAdapter, Note, NoteVersion, NoteBranch, NoteTree, User, ResolvedUser, Folder, Share, SharedNote, OutgoingShare, Profile, MediaItem, SaveResult, SessionHandle, NoteEvent } from "./adapter";
 import { authClient } from "./auth-client";
 import { DEFAULT_WEB_URL, WEB_API_URL } from "./cloud-config";
 import { isTauri } from "./platform";
@@ -238,6 +238,7 @@ export class WebAdapter implements KernAdapter {
     async permanentlyDeleteNote(id: string): Promise<void> {
         const res = await this.request(`/api/notes/${id}/permanent`, { method: "DELETE" });
         await assertOk(res, "errors.adapter.permanentDeleteNote");
+        try { indexedDB.deleteDatabase(`kern-${id}`); } catch {}
     }
 
     async getCachedFolders(): Promise<Folder[]> {
@@ -330,7 +331,13 @@ export class WebAdapter implements KernAdapter {
 
     async getSharedWithMe(): Promise<SharedNote[]> {
         const res = await this.request("/api/shared-with-me");
-        if (!res.ok) return [];
+        await assertOk(res, "errors.adapter.listShares");
+        return res.json();
+    }
+
+    async getSharedByMe(): Promise<OutgoingShare[]> {
+        const res = await this.request("/api/shared-by-me");
+        await assertOk(res, "errors.adapter.listShares");
         return res.json();
     }
 
@@ -500,6 +507,7 @@ export class WebAdapter implements KernAdapter {
 
     async getProfile(): Promise<Profile> {
         const res = await this.request("/api/profile");
+        await assertOk(res, "settings.publicSection.loadFailed");
         return res.json();
     }
 

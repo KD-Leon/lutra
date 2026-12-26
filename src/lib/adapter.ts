@@ -9,6 +9,7 @@ export type Note = {
     sync_mode?: "cloud" | "local";
     published?: boolean | number;
     published_at?: number | null;
+    published_title?: string | null;
     favorite?: boolean | number;
     color?: string | null;
     deleted_at?: number | null;
@@ -25,6 +26,13 @@ export type Share = {
     permission: "view" | "edit" | "collab";
     token?: string;
     created_at: number;
+};
+
+export type OutgoingShare = {
+    id: string;
+    shared_at: number;
+    recipients: number;
+    link_access: Share["permission"] | null;
 };
 
 export type SharedNote = {
@@ -161,6 +169,7 @@ export interface KernAdapter {
     changeLinkPermission(id: string, permission: "collab" | "view" | "edit"): Promise<void>;
     deleteShare(id: string): Promise<void>;
     getSharedWithMe(): Promise<SharedNote[]>;
+    getSharedByMe?(): Promise<OutgoingShare[]>;
 
     // History (git-style versioning)
     getNoteHistory(noteId: string): Promise<NoteVersion[]>;

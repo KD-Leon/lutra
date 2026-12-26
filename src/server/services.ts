@@ -57,7 +57,8 @@ export class Services {
                 }
             }
         }
-        store = new UserNotesService(this.userDbPath(userId), userId, this.storage, this.hub);
+        store = new UserNotesService(this.userDbPath(userId), userId, this.storage, this.hub,
+            noteId => this.auth.deleteNoteShares(userId, noteId));
         this.stores.set(userId, store);
         return store;
     }

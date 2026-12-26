@@ -8,6 +8,7 @@ export default {
 	},
 	emptyTrash: "清空回收站",
 	confirmEmpty: "永久删除回收站中的所有文档？",
+	confirmDelete: "永久删除《{title}》？此操作无法撤销。",
 	empty: "清空",
 	emptyTitle: "回收站为空",
 	deletedNotesHere: "已删除的文档会显示在这里。",

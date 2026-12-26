@@ -37,6 +37,8 @@ export function MobileHomePage() {
 
             <div className="flex gap-2 overflow-x-auto scrollbar-hide px-5 py-3">
                 <Chip active={!selectedFolderId} onClick={() => selectFolder(null)} label={t("home.mobile.all")} />
+                <Chip active={false} onClick={() => navigate("/m/recent")} label={t("home.recentlyAccessed")} />
+                <Chip active={false} onClick={() => navigate("/m/trash")} label={t("trash.title")} />
                 {folders.map((f) => (
                     <Chip
                         key={f.id}

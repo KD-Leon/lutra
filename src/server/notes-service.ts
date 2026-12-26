@@ -74,7 +74,8 @@ export class UserNotesService {
     private readonly clientIdsByWs = new Map<NodeWebSocket, Set<number>>();
     private readonly userId: string;
 
-    constructor(dbPath: string, userId: string, storage: ObjectStorage, hub: SocketHub) {
+    constructor(dbPath: string, userId: string, storage: ObjectStorage, hub: SocketHub,
+        private readonly deleteShares?: (noteId: string) => void) {
         this.userId = userId;
         this.bucket = storage;
         this.hub = hub;
@@ -659,10 +660,10 @@ export class UserNotesService {
     }
 
     /** Flush live edits and fence off sockets while a destructive mutation runs. */
-    private beginNoteMutation(noteId: string) {
+    private beginNoteMutation(noteId: string, reason: "content-reset" | "deleted" = "content-reset") {
         this.flushPendingSave(noteId);
         this.resettingNotes.add(noteId);
-        this.resetNoteSync(noteId);
+        this.resetNoteSync(noteId, reason);
     }
 
     private endNoteMutation(noteId: string) {
@@ -670,14 +671,14 @@ export class UserNotesService {
     }
 
     /** Evict Yjs doc, cancel save timer, and close all WS connections for a note. */
-    private resetNoteSync(noteId: string) {
+    private resetNoteSync(noteId: string, reason: "content-reset" | "deleted" = "content-reset") {
         const doc = this.docs.get(noteId);
         if (doc) this.docs.delete(noteId);
         const timer = this.saveTimers.get(noteId);
         if (timer) { clearTimeout(timer); this.saveTimers.delete(noteId); }
         // Close all WebSocket connections for this note so clients can't
         // push stale Yjs state back into a freshly created doc
-        this.hub.closeNote(this.userId, noteId, 4000, "content-reset");
+        this.hub.closeNote(this.userId, noteId, reason === "deleted" ? 4403 : 4000, reason);
         const awareness = this.awarenessMap.get(noteId);
         if (awareness) {
             awareness.destroy();
@@ -845,7 +846,7 @@ export class UserNotesService {
                 // Unpublish on trash — a trashed note must not stay readable at
                 // its public URL. Flush pending edits first so restore-from-trash
                 // recovers everything the user typed.
-                this.beginNoteMutation(id);
+                this.beginNoteMutation(id, "deleted");
                 try {
                     this.handle.db.transaction(() => {
                         this.sql.exec(`UPDATE notes SET deleted_at = unixepoch(), published = 0, published_content = NULL,
@@ -873,8 +874,12 @@ export class UserNotesService {
         if (request.method === "DELETE" && path.match(/^\/notes\/[^/]+\/permanent$/)) {
             const id = path.split("/")[2];
             return this.withNoteLock(id, async () => {
-                this.beginNoteMutation(id);
+                if (!this.isTrashed(id)) {
+                    return new Response("Note is no longer in trash", { status: 409 });
+                }
+                this.beginNoteMutation(id, "deleted");
                 try {
+                    this.deleteShares?.(id);
                     this.sql.exec("DELETE FROM notes WHERE id = ?", id);
                     this.syncPublishedMediaFlags();
                 } finally {
@@ -1519,9 +1524,13 @@ export class UserNotesService {
             .toArray();
     }
 
+    activeNoteIds() {
+        return new Set(this.sql.exec("SELECT id FROM notes WHERE deleted_at IS NULL").toArray().map(row => row.id));
+    }
+
     private getNotesList() {
         return this.sql
-            .exec("SELECT id, title, preview, folder_id, sync_mode, published, published_at, favorite, created_at, updated_at FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC")
+            .exec("SELECT id, title, preview, folder_id, sync_mode, published, published_at, published_title, favorite, created_at, updated_at FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC")
             .toArray()
             .map((row: any) => ({ ...row, title: row.title || DEFAULT_NOTE_TITLE }));
     }
@@ -1578,6 +1587,10 @@ export class UserNotesService {
         ).toArray();
     }
 
+    isTrashed(noteId: string) {
+        return this.sql.exec("SELECT 1 FROM notes WHERE id = ? AND deleted_at IS NOT NULL", noteId).toArray().length > 0;
+    }
+
     getNoteMeta(noteId: string): Record<string, any> | null {
         const rows = this.sql.exec(
             "SELECT id, title, published, folder_id, sync_mode, favorite, yjs_initialized_at, created_at, updated_at FROM notes WHERE id = ? AND deleted_at IS NULL",
@@ -1596,7 +1609,7 @@ export class UserNotesService {
 
     private getNote(id: string) {
         const rows = this.sql
-            .exec("SELECT id, title, preview, content, folder_id, sync_mode, published, published_at, favorite, deleted_at, current_branch_id, created_at, updated_at FROM notes WHERE id = ?", id)
+            .exec("SELECT id, title, preview, content, folder_id, sync_mode, published, published_at, published_title, favorite, deleted_at, current_branch_id, created_at, updated_at FROM notes WHERE id = ?", id)
             .toArray();
         return rows[0] || null;
     }

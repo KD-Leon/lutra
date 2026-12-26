@@ -20,6 +20,7 @@ import "@/styles/globals.css";
 
 const NotePage = lazy(() => import("./pages/note").then((m) => ({ default: m.NotePage })));
 const TrashPage = lazy(() => import("./pages/trash").then((m) => ({ default: m.TrashPage })));
+const LibraryPage = lazy(() => import("./pages/library").then((m) => ({ default: m.LibraryPage })));
 const QuickNotePage = lazy(() => import("./pages/quick-note").then((m) => ({ default: m.QuickNotePage })));
 const AuthPasskeyPage = lazy(() => import("./pages/auth-passkey").then((m) => ({ default: m.AuthPasskeyPage })));
 const SharedResolvePage = lazy(() => import("./pages/shared-resolve").then((m) => ({ default: m.SharedResolvePage })));
@@ -28,7 +29,6 @@ const MobileHomePage = lazy(() => import("./pages/mobile/mobile-home").then((m) 
 const MobileSearchPage = lazy(() => import("./pages/mobile/mobile-search").then((m) => ({ default: m.MobileSearchPage })));
 const MobileSettingsPage = lazy(() => import("./pages/mobile/mobile-settings").then((m) => ({ default: m.MobileSettingsPage })));
 const MobileNotePage = lazy(() => import("./pages/mobile/mobile-note").then((m) => ({ default: m.MobileNotePage })));
-const MobileTrashPage = lazy(() => import("./pages/mobile/mobile-trash").then((m) => ({ default: m.MobileTrashPage })));
 
 function PageFallback() {
     return <div className="min-h-screen bg-[var(--color-paper)]" aria-busy="true" />;
@@ -59,6 +59,9 @@ function AppRoutes() {
                 <Route element={<AppLayout />}>
                     <Route path="/" element={<HomePage />} />
                     <Route path="/trash" element={<TrashPage />} />
+                    <Route path="/recent" element={<LibraryPage view="recent" />} />
+                    <Route path="/shared-by-me" element={isTauri ? <Navigate to="/" replace /> : <LibraryPage view="shared-by-me" />} />
+                    <Route path="/published" element={isTauri ? <Navigate to="/" replace /> : <LibraryPage view="published" />} />
                     <Route path="/tasks" element={<Navigate to="/" replace />} />
                     <Route path="/calendar" element={<Navigate to="/" replace />} />
                     <Route path="/note/:id" element={<NotePage />} />
@@ -83,7 +86,8 @@ function MobileRoutes() {
                     <Route path="/m" element={<MobileHomePage />} />
                     <Route path="/m/search" element={<MobileSearchPage />} />
                     <Route path="/m/settings" element={<MobileSettingsPage />} />
-                    <Route path="/m/trash" element={<MobileTrashPage />} />
+                    <Route path="/m/trash" element={<TrashPage />} />
+                    <Route path="/m/recent" element={<LibraryPage view="recent" />} />
                     <Route path="/m/note/:id" element={<MobileNotePage />} />
                     {/* Passkey return + share links still resolve without the tab chrome */}
                     <Route path="/auth/passkey" element={<AuthPasskeyPage />} />

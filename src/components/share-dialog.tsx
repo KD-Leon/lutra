@@ -41,7 +41,13 @@ async function copyText(text: string): Promise<void> {
     }
 }
 
-export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: string; onClose: () => void; collaborators?: { id: string; name: string; color: string; editing?: boolean }[] }) {
+export function ShareDialog({ noteId, onClose, initialTab = "share", documentTitle, collaborators = [] }: {
+    noteId: string;
+    onClose: () => void;
+    initialTab?: Tab;
+    documentTitle?: string;
+    collaborators?: { id: string; name: string; color: string; editing?: boolean }[];
+}) {
     const t = useT();
     const adapter = useAdapter();
     const navigate = useNavigate();
@@ -50,10 +56,11 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
     const { user } = useAuth();
     const note = notes.find((n) => n.id === noteId);
 
-    const [tab, setTab] = useState<Tab>("share");
+    const [tab, setTab] = useState<Tab>(initialTab);
 
     // Share tab state
     const [shares, setShares] = useState<Share[]>([]);
+    const [shareStatus, setShareStatus] = useState<"loading" | "ready" | "error">("loading");
     const [email, setEmail] = useState("");
     const [emailPermission, setEmailPermission] = useState<"view" | "edit">("view");
     const [inviting, setInviting] = useState(false);
@@ -63,7 +70,7 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
 
     // Publish tab state
     const [profile, setProfile] = useState<Profile | null>(null);
-    const [profileLoaded, setProfileLoaded] = useState(false);
+    const [profileFailed, setProfileFailed] = useState(false);
     const [publishing, setPublishing] = useState(false);
 
     // Export tab state
@@ -84,14 +91,20 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
     }, []);
 
     const refreshShares = useCallback(async () => {
-        const list = await adapter.listShares(noteId);
-        applyShares(list);
-        return list;
+        try {
+            const list = await adapter.listShares(noteId);
+            applyShares(list);
+            setShareStatus("ready");
+            return list;
+        } catch (error) {
+            setShareStatus("error");
+            throw error;
+        }
     }, [adapter, noteId, applyShares]);
 
     useEffect(() => {
-        refreshShares().catch(() => {});
-    }, [refreshShares]);
+        if (tab === "share" && shareStatus === "loading") refreshShares().catch(() => {});
+    }, [refreshShares, tab, shareStatus]);
 
     // Dropdown behaviour: close on outside click / Escape (capture so the
     // note page's Escape-to-go-back hotkey doesn't fire while the panel is open).
@@ -120,11 +133,10 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
     }, [onClose]);
 
     useEffect(() => {
-        if (tab === "publish" && !profileLoaded) {
-            setProfileLoaded(true);
-            adapter.getProfile().then(setProfile).catch(() => {});
+        if (tab === "publish" && !profile && !profileFailed) {
+            adapter.getProfile().then(setProfile).catch(() => setProfileFailed(true));
         }
-    }, [tab, profileLoaded, adapter]);
+    }, [tab, profile, profileFailed, adapter]);
 
     const flashCopied = (key: string) => {
         setCopied(key);
@@ -215,11 +227,7 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
             await flushNote(noteId);
             await adapter.publishNote(noteId, true);
             if (isPublished) toast.success(t("share.publish.updated"));
-            patchNote(noteId, { published: 1, published_at: Math.floor(Date.now() / 1000) } as any);
-            if (!profileLoaded) {
-                setProfileLoaded(true);
-                adapter.getProfile().then(setProfile).catch(() => {});
-            }
+            patchNote(noteId, { published: 1, published_title: note?.title, published_at: Math.floor(Date.now() / 1000) });
         } catch (e: any) {
             console.error("Publish failed:", e);
             if (e?.status === 409) toast.error(t("share.publish.notSynced"));
@@ -235,9 +243,11 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
         setPublishing(true);
         try {
             await adapter.publishNote(noteId, false);
-            patchNote(noteId, { published: 0 } as any);
+            patchNote(noteId, { published: 0, published_title: null });
+            if (initialTab === "publish") onClose();
         } catch (e) {
             console.error("Unpublish failed:", e);
+            toast.error(t("errors.adapter.publishNote"));
         } finally {
             setPublishing(false);
         }
@@ -385,6 +395,7 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
             animate="show"
             className="fixed z-50 top-[3.25rem] right-3 sm:right-5 w-[400px] max-w-[calc(100vw-1.5rem)] max-h-[calc(100vh-4.75rem)] overflow-y-auto rounded-[18px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] shadow-[var(--shadow-floating)] origin-top-right"
         >
+            {documentTitle && <h2 className="truncate px-4 pt-4 text-sm font-medium" title={documentTitle}>{documentTitle}</h2>}
             <div className="flex items-center gap-2 p-3.5 pb-2.5">
                 <div className="flex flex-1 items-center gap-0.5 rounded-[11px] bg-[var(--color-paper)]/85 p-[3px]">
                     {tabs.map((item) => (
@@ -410,7 +421,13 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
                 </button>
             </div>
 
-            {tab === "share" && (
+            {tab === "share" && shareStatus === "loading" && <p role="status" className="px-4 py-5 text-sm">{t("common.loading")}</p>}
+            {tab === "share" && shareStatus === "error" && (
+                <p role="alert" className="px-4 py-5 text-sm">
+                    {t("errors.adapter.listShares")} <button className="underline" onClick={() => setShareStatus("loading")}>{t("common.retry")}</button>
+                </p>
+            )}
+            {tab === "share" && shareStatus === "ready" && (
                 <div className="px-4 pb-4 space-y-2.5">
                     {collaborators.length > 0 && (
                         <div className="flex items-center gap-2 px-1 pt-0.5">
@@ -623,7 +640,13 @@ export function ShareDialog({ noteId, onClose, collaborators = [] }: { noteId: s
                         </button>
                         {isPublished ? (
                             <div className="mt-3 space-y-2.5">
-                                {publicUrl ? (
+                                {profileFailed ? (
+                                    <p role="alert" className="text-xs">
+                                        {t("settings.publicSection.loadFailed")} <button className="underline" onClick={() => setProfileFailed(false)}>{t("common.retry")}</button>
+                                    </p>
+                                ) : !profile ? (
+                                    <p role="status" className="text-xs">{t("common.loading")}</p>
+                                ) : publicUrl ? (
                                     <div className="flex items-center gap-1.5 rounded-[9px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] px-3 h-9">
                                         <span className="flex-1 text-[11.5px] text-[var(--color-ink)] truncate font-mono">
                                             {publicUrl.replace(/^https?:\/\//, "")}

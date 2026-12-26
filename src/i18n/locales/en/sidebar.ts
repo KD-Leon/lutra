@@ -13,6 +13,8 @@ const sidebar = {
 	calendar: "Calendar",
 	notAvailable: "This feature is not available yet.",
 	sharedWithMe: "Shared with me",
+	sharedByMe: "Shared by me",
+	published: "Published",
 	folders: "Folders",
 	newFolder: "New folder",
 	create: "Create",

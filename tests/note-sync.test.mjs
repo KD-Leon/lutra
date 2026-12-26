@@ -156,6 +156,7 @@ test('public text and media only change on explicit publish, including same-seco
     await publish(true);
     const revision = store.publicRevision();
     await save('secret', 'bbb');
+    assert.equal((await request('/notes/list'))[0].published_title, 'release');
     assert.equal((await request('/public-notes'))[0].title, 'release');
     assert.deepEqual((await request('/public-media')).map(item => item.id), ['aaa']);
     await publish(true);
@@ -165,6 +166,20 @@ test('public text and media only change on explicit publish, including same-seco
     await publish(false);
     assert.deepEqual(await request('/public-notes'), []);
     assert.deepEqual(await request('/public-media'), []);
+});
+
+test('a stale trash selection cannot permanently delete a restored note', async t => {
+    const { request, store } = fixture(t);
+    const remove = path => store.fetch(new Request(`https://local/notes/n${path}`, { method: 'DELETE' }));
+    await request('/notes', { id: 'n', title: 'kept', content: body('kept') });
+    await remove('');
+    assert.equal((await request('/notes/trash'))[0].id, 'n');
+    await request('/notes/n/restore', {});
+    assert.equal((await remove('/permanent')).status, 409);
+    assert.equal((await request('/notes/n')).title, 'kept');
+    await remove('');
+    assert.equal((await remove('/permanent')).status, 200);
+    assert.deepEqual(await request('/notes/trash'), []);
 });
 
 test('upgrading legacy published notes captures the old public copy only once', async t => {

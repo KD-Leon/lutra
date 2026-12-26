@@ -383,6 +383,7 @@ export async function buildApp(services: Services) {
         if (shareToken && isValidShareToken(shareToken)) {
             const share = services.auth.shareByToken(shareToken);
             if (share && share.noteId === noteId) {
+                if (!services.store(share.ownerId).getNoteMeta(noteId)) return null;
                 if (share.ownerId === userId && check.ok) return { store: ownStore, ownerId: userId, permission: "owner" as const };
                 if (share.sharedWithId ? share.sharedWithId !== userId :
                     share.sharedWithEmail && share.sharedWithEmail.toLowerCase() !== userEmail?.toLowerCase()) return null;
@@ -404,7 +405,7 @@ export async function buildApp(services: Services) {
         }
         if (shareToken) return null;
         const resolved = services.auth.resolveShareForUser(noteId, userId, userEmail);
-        if (resolved) {
+        if (resolved && services.store(resolved.ownerId).getNoteMeta(noteId)) {
             return { store: services.store(resolved.ownerId), ownerId: resolved.ownerId, permission: resolved.permission as "owner" | "edit" | "view" };
         }
         return null;
@@ -836,6 +837,7 @@ export async function buildApp(services: Services) {
             if (!created.ok) return reply.code(500).type("text/plain; charset=utf-8").send("Failed to create note");
         }
 
+        if (!store.getNoteMeta(noteId)) return reply.code(404).send();
         const shareToken = crypto.randomUUID();
         let sharedWithId: string | null = null;
         if (normalizedEmail) {
@@ -911,6 +913,16 @@ export async function buildApp(services: Services) {
         return reply.send({ ok: true });
     });
 
+    app.get("/api/shared-by-me", async (req, reply) => {
+        const session = await services.auth.getSession(toWebRequest(req));
+        if (!session) return reply.code(401).send();
+        const owner = session.user.id;
+        const shares = services.auth.sharedByMe(owner);
+        if (!shares.length) return reply.send([]);
+        const active = services.store(owner).activeNoteIds();
+        return reply.send(shares.filter(row => active.has(row.id)));
+    });
+
     app.get("/api/shared-with-me", async (req, reply) => {
         const session = await services.auth.getSession(toWebRequest(req));
         if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
@@ -972,14 +984,15 @@ export async function buildApp(services: Services) {
         const { token } = req.params as { token: string };
         const language = detectLanguage(req.headers["accept-language"] as string);
         if (!isValidShareToken(token)) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.invalidShareLink"));
-        const share = services.auth.shareByToken(token);
-        if (!share) return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.invalidShareLink"));
-
         const accept = (req.headers.accept as string) || "";
+        const session = accept.includes("application/json") ? await services.auth.getSession(toWebRequest(req)) : null;
+        const share = services.auth.shareByToken(token);
+        if (!share || !services.store(share.ownerId).getNoteMeta(share.noteId)) {
+            return reply.code(404).type("text/plain; charset=utf-8").send(translate(language, "errors.invalidShareLink"));
+        }
         if (accept.includes("application/json")) {
             // A signed-in visitor opening an invite link becomes a collaborator
             // so the note appears in both sides' share lists.
-            const session = await services.auth.getSession(toWebRequest(req));
             if (session?.user?.id) {
                 recordShareVisit(share, token, session.user.id, session.user.email);
             }
@@ -1431,7 +1444,7 @@ ${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
 
             let access = await resolveNoteAccess(userId, userEmail, noteId, shareToken);
             if (!access) {
-                if (shareToken || url.searchParams.get("shared") === "1") {
+                if (shareToken || url.searchParams.get("shared") === "1" || services.store(userId).isTrashed(noteId)) {
                     // The link was revoked while this viewer was offline. Complete
                     // the upgrade and close 4403 so the client stops retrying and
                     // shows the revoked state instead of a bare 403.

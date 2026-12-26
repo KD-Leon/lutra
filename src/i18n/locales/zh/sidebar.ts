@@ -15,6 +15,8 @@ export default {
 	calendar: "日历",
 	notAvailable: "此功能尚未开放。",
 	sharedWithMe: "与我共享",
+	sharedByMe: "我共享的",
+	published: "已发布",
 	folders: "文件夹",
 	newFolder: "新建文件夹",
 	create: "创建",

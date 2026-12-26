@@ -12,6 +12,7 @@
     --color-ink-muted: #73777E;
     --color-border-warm: #E5E8EA;
     --color-accent: #52565E;
+    --color-danger: var(--color-red-700);
     --color-card: #FFFFFF;
     --color-sidebar: #F0F2F3;
     --color-sidebar-top: #F0F2F3;
@@ -47,6 +48,7 @@ body {
     --color-ink-muted: #8E9299;
     --color-border-warm: #2A2C30;
     --color-accent: #B5BAC2;
+    --color-danger: var(--color-red-400);
     --color-card: #1E2023;
     --color-sidebar: #17181A;
     --color-sidebar-top: #1B1D20;

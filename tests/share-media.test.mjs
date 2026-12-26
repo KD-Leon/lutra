@@ -7,7 +7,7 @@ import Database from 'better-sqlite3';
 import { buildApp } from '../src/server/app.ts';
 import { Services } from '../src/server/services.ts';
 
-test('a link keeps its URL and grants access to collaborator images only while authorized', async t => {
+async function fixture(t) {
     delete process.env.S3_BUCKET;
     process.env.LOG_LEVEL = 'error';
     const dir = mkdtempSync(join(tmpdir(), 'lutra-share-'));
@@ -29,6 +29,49 @@ test('a link keeps its URL and grants access to collaborator images only while a
     const request = (user, method, url, payload, headers) => app.inject({
         method, url, payload, headers: { 'x-test-user': user, ...headers },
     });
+    return request;
+}
+
+test('outgoing shares are grouped, owner-only, and follow trash, restore and revocation', async t => {
+    const request = await fixture(t);
+    const list = async user => (await request(user, 'GET', '/api/shared-by-me')).json();
+    const share = async email => (await request('owner', 'POST', '/api/shares', { noteId: 'n', permission: 'view', email })).json();
+    const link = await share();
+    const invite = await share('reader@example.invalid');
+    const [row] = await list('owner');
+    assert.equal(row.id, 'n');
+    assert.equal(row.link_access, 'view');
+    assert.equal(row.recipients, 1);
+    assert.doesNotMatch(JSON.stringify(row), /token|email/);
+    assert.deepEqual(await list('reader'), []);
+    await request('owner', 'DELETE', '/api/notes/n');
+    assert.deepEqual(await list('owner'), []);
+    await request('owner', 'POST', '/api/notes/n/restore');
+    await request('owner', 'DELETE', `/api/shares/${link.id}`);
+    assert.equal((await list('owner'))[0].link_access, null);
+    await request('owner', 'DELETE', `/api/shares/${invite.id}`);
+    assert.deepEqual(await list('owner'), []);
+});
+
+test('trash suspends a shared link and permanent deletion removes its grant', async t => {
+    const request = await fixture(t);
+    const link = (await request('owner', 'POST', '/api/shares', { noteId: 'n', permission: 'edit' })).json();
+    const resolve = () => request('reader', 'GET', `/api/shared/${link.token}`, undefined, { accept: 'application/json' });
+    assert.equal((await resolve()).statusCode, 200);
+    await request('owner', 'DELETE', '/api/notes/n');
+    assert.equal((await resolve()).statusCode, 404);
+    await request('owner', 'POST', '/api/notes/n/restore');
+    assert.equal((await resolve()).statusCode, 200);
+    await request('owner', 'DELETE', '/api/notes/n');
+    await request('owner', 'DELETE', '/api/notes/n/permanent');
+    assert.deepEqual((await request('owner', 'GET', '/api/shares?noteId=n')).json(), []);
+    await request('owner', 'POST', '/api/notes', { id: 'n', content: '' });
+    assert.equal((await resolve()).statusCode, 404);
+    assert.equal((await request('reader', 'GET', '/api/notes/n')).statusCode, 404);
+});
+
+test('a link keeps its URL and grants access to collaborator images only while authorized', async t => {
+    const request = await fixture(t);
     const link = (await request('owner', 'POST', '/api/shares', { noteId: 'n', permission: 'view' })).json();
     const meta = () => request('reader', 'GET', `/api/notes/n/meta?share=${link.token}`);
     const change = permission => request('owner', 'PATCH', `/api/shares/${link.id}`, { permission });

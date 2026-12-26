@@ -138,6 +138,8 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
     const t = useT();
     const navigate = useNavigate();
     const { notes, setNoteFavorite } = useNotes();
+    const [params] = useSearchParams();
+    const from = params.get("from");
     const { folders, selectFolder } = useFolders();
     const adapter = useAdapter();
     const { user, loading: authLoading, failed: authFailed, retry: retryAuth } = useAuth();
@@ -194,11 +196,12 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
     }, [id, adapter, shared, shareToken, noteMeta?.permission]);
 
     const handleAccessRevoked = useCallback(() => {
-        setAccessRevoked(true);
+        if (shared || (noteMeta?.permission && noteMeta.permission !== "owner")) setAccessRevoked(true);
+        else setNoteState("not-found");
         try {
             if (typeof indexedDB !== "undefined") indexedDB.deleteDatabase(`kern-${id}`);
         } catch {}
-    }, [id]);
+    }, [id, shared, noteMeta?.permission]);
 
     // Check note access + lock state — wait for auth first
     useEffect(() => {
@@ -219,13 +222,17 @@ function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: string; shar
     }, [id, adapter, shared, shareToken, authLoading, user]);
 
     const handleBack = useCallback(() => {
+        if (!isTauri && (from === "recent" || from === "shared-by-me" || from === "published")) {
+            navigate(`/${from}`, { replace: true });
+            return;
+        }
         if (effectiveFolderId) selectFolder(effectiveFolderId);
         if (isTauri && activeTabId && activeTabId !== "home") {
             closeTab(activeTabId);
         } else {
             navigate("/", { viewTransition: true });
         }
-    }, [effectiveFolderId, selectFolder, activeTabId, closeTab, navigate]);
+    }, [effectiveFolderId, selectFolder, activeTabId, closeTab, navigate, from]);
 
     useHotkeys([
         { key: "escape", handler: handleBack, allowInInput: true },

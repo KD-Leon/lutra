@@ -59,6 +59,10 @@ The note above starts with a boat. What if the reader heard the oars first?
 
 Organize notes in folders, star favorites, or press <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> to search.
 
+- **Recently accessed** lists the last 100 distinct notes you opened with this account on this device. Clearing the list keeps your notes. **Recently modified** sorts by edit time.
+- **Shared by me** groups links and invitations by note. Select **Manage access** to change link permissions or revoke access. **Published** shows live titles and publication dates. Select **Manage publication** to open, update, or unpublish the public copy. Both views are available in the web app, including mobile browsers.
+- **Trash** lets you restore or permanently delete notes. Moving a published note to Trash takes it offline immediately. Restoring it, including with **Undo**, leaves it unpublished. Existing collaboration links work again after restoration. Permanent deletion removes links and invitations.
+
 If you go offline, keep editing an open personal note. Lutra caches edits in IndexedDB and syncs them when you reconnect. Notes opened through share links or **Shared with me** skip this cache.
 
 On macOS, press <kbd>⌘ ⌥ N</kbd> in any app to open Quick Note. The Tauri app stores notes in local SQLite and exports Markdown by folder to `~/Documents/Kern/`. Use the web editor for branch history, live collaboration, and comments.

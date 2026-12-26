@@ -22,6 +22,7 @@ import { apiUrl } from "@/lib/cloud-config";
 import { useNotesActions } from "@/context/notes-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useAuth } from "@/context/auth-context";
+import { recordVisit } from "@/lib/recent-notes";
 import type { Note } from "@/lib/adapter";
 import { hashStr } from "@/lib/note-style";
 import { useLanguage, useT } from "@/i18n";
@@ -179,6 +180,9 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const isTauri = "__TAURI_INTERNALS__" in window;
     const shared = !!shareToken || initialMeta?.permission === "view" || initialMeta?.permission === "edit";
     const [ready, setReady] = useState(false);
+    useEffect(() => {
+        if (ready && user?.id) recordVisit(user.id, noteId, shared);
+    }, [ready, noteId, user?.id, shared]);
     const [syncDelayed, setSyncDelayed] = useState(false);
     const [commentsSidebarEl, setCommentsSidebarEl] = useState<HTMLElement | null>(null);
     const editorRef = useRef<EditorInstance | null>(null);

@@ -159,7 +159,7 @@ export function HomePage() {
                                 className={`text-[12.5px] px-2.5 py-1 rounded-[7px] transition-colors ${
                                     sortMode === mode ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium" : "text-[var(--color-ink-muted)]/85 hover:text-[var(--color-ink)]"
                                 }`}>
-                                {mode === "recent" ? t("home.recentlyAccessed") : t("home.dateCreated")}
+                                {mode === "recent" ? t("home.recentlyModified") : t("home.dateCreated")}
                             </button>
                         ))}
                     </div>

@@ -90,27 +90,37 @@ pub fn get_notes(db: tauri::State<Database>) -> Result<Vec<Note>, String> {
     Ok(notes)
 }
 
+#[derive(Serialize)]
+pub struct TrashedNote {
+    #[serde(flatten)]
+    note: Note,
+    deleted_at: i64,
+}
+
 #[tauri::command]
-pub fn get_trash_notes(db: tauri::State<Database>) -> Result<Vec<Note>, String> {
+pub fn get_trash_notes(db: tauri::State<Database>) -> Result<Vec<TrashedNote>, String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
     let mut stmt = conn
-        .prepare("SELECT id, title, content, folder_id, sync_mode, created_at, updated_at FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
+        .prepare("SELECT id, title, content, folder_id, sync_mode, created_at, updated_at, deleted_at FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
         .map_err(|e| e.to_string())?;
     let notes = stmt
         .query_map([], |row| {
-            Ok(Note {
-                id: row.get(0)?,
-                title: row.get(1)?,
-                content: row.get(2)?,
-                folder_id: row.get(3)?,
-                sync_mode: row.get(4)?,
-                created_at: row.get(5)?,
-                updated_at: row.get(6)?,
+            Ok(TrashedNote {
+                note: Note {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    content: row.get(2)?,
+                    folder_id: row.get(3)?,
+                    sync_mode: row.get(4)?,
+                    created_at: row.get(5)?,
+                    updated_at: row.get(6)?,
+                },
+                deleted_at: row.get(7)?,
             })
         })
         .map_err(|e| e.to_string())?
-        .filter_map(|n| n.ok())
-        .collect();
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
     Ok(notes)
 }
 
@@ -223,8 +233,11 @@ pub fn set_sync_mode(db: tauri::State<Database>, id: String, sync_mode: String) 
 #[tauri::command]
 pub fn delete_note(db: tauri::State<Database>, id: String) -> Result<(), String> {
     let conn = db.0.lock().map_err(|e| e.to_string())?;
-    conn.execute("DELETE FROM notes WHERE id = ?1", params![id])
+    let deleted = conn.execute("DELETE FROM notes WHERE id = ?1 AND deleted_at IS NOT NULL", params![id])
         .map_err(|e| e.to_string())?;
+    if deleted == 0 {
+        return Err("Note is no longer in trash".into());
+    }
     Ok(())
 }
 

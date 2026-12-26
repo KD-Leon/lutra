@@ -6,6 +6,7 @@ const trash = {
 	},
 	emptyTrash: "Empty trash",
 	confirmEmpty: "Permanently delete all notes in trash?",
+	confirmDelete: "Permanently delete “{title}”? This cannot be undone.",
 	empty: "Empty",
 	emptyTitle: "Trash is empty",
 	deletedNotesHere: "Deleted notes show up here.",
