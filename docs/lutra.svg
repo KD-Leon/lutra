@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1104 240" width="1104" height="240" role="img" aria-labelledby="title">
+  <title id="title">Lutra</title>
+  <defs>
+    <style>
+      .ink { fill: #2c2416 }
+      .paper { fill: #faf8f5 }
+      .accent { fill: #2aa198 }
+      .pencil { stroke: #a69d8d }
+      .pen { stroke: #2c2416 }
+      .revision { stroke: #2aa198 }
+    </style>
+    <pattern id="dots" width="20" height="20" patternUnits="userSpaceOnUse">
+      <circle cx="10" cy="10" r="1.2" fill="#d6cfc3"/>
+    </pattern>
+    <linearGradient id="fade">
+      <stop offset=".38" stop-color="white" stop-opacity="0"/>
+      <stop offset=".58" stop-color="white"/>
+    </linearGradient>
+    <mask id="grid"><rect width="1104" height="240" rx="22" fill="url(#fade)"/></mask>
+    <g id="page" stroke-width="2" stroke-linejoin="round" stroke-linecap="round">
+      <rect x="-33" y="-39" width="72" height="88" rx="7" class="ink" opacity=".08"/>
+      <path d="M-29-44H16L36-24V37Q36 44 29 44H-29Q-36 44-36 37V-37Q-36-44-29-44Z" fill="white"/>
+      <path d="M16-44V-30Q16-24 22-24H36" fill="none"/>
+      <path d="M-21-22H3" stroke-width="5"/>
+      <path d="M-21-5H21M-21 6H15M-21 17H21M-21 28H-5" stroke-width="3"/>
+    </g>
+  </defs>
+
+  <rect width="1104" height="240" rx="22" class="paper"/>
+  <rect width="1104" height="240" fill="url(#dots)" mask="url(#grid)"/>
+  <g transform="translate(68 62)">
+    <g transform="translate(0 0) scale(0.16)"><path fill-rule="evenodd" d="M458.3 43C441 44.8 426.7 50.4 422.3 57.2C414.2 69.4 423.4 82.8 456.5 107.2C490.5 132.3 497.8 137.8 507.4 145.4C541.3 172.3 569.7 202.7 591.5 235.5C634.1 299.5 643 361.4 619.1 427.6C615.9 436.7 608 454.1 606.4 455.9C606.2 456.1 603.2 453.6 599.8 450.4C585.2 436.4 566.7 428.4 544.6 426.4C540.4 426 537 425.4 537.1 425.1C537.1 424.8 540.1 422.3 543.7 419.5C573.2 397 579.1 358.8 556.3 338C527 311.2 466.3 331.6 426.8 381.6C412.3 399.9 389.4 439.9 381 461.7C380.5 462.9 375.7 467.2 370.2 471.3C317 511.7 253.6 524.8 199.1 506.8L192.7 504.7 203.3 501C215.8 496.6 220.3 494.1 230.5 485.9C237.9 479.9 242 475.6 259.5 455.7C281 431 302.8 415.4 326.5 407.4C339.3 403.2 350.4 401.4 370.9 400.2C386.6 399.3 387.5 399.1 393.8 395.9C403.2 391.1 406.5 385.7 406.5 375.1C406.4 359 394.2 346 374 340.4C360 336.5 331.7 337.7 310 343.1C246.6 358.7 180.9 399.1 154.8 438.5C147.1 450.1 144.8 455 142.3 465.4C141.3 469.6 140.3 473 140 473C138 473 121.4 455.7 114 445.9C94.1 419.5 85.7 395.9 85.6 366.5C85.5 336 94.8 312 115.6 288.8C135.1 267.1 156.7 253.8 197 238.8C240.8 222.4 256.8 211.6 274.8 186.3C286.3 170.2 292.8 165.6 304 165.6C319.9 165.6 327.3 177.2 325.5 199.3C323.4 226.9 313.4 244.6 282.3 275.7C258.7 299.3 251 312 251 327.2C251 340 257.7 346.7 269.5 345.8C276.3 345.2 284.4 341.5 283.6 339.4C278.8 327 282.6 308.7 293 293.5C294.5 291.3 299.2 285.4 303.5 280.5C323 257.8 332.8 235.8 335 209.3C337.7 176.5 328.6 143.7 312.8 129.5C302 119.7 291.3 119.4 272.3 128.2C257.7 135 253.9 135.7 244.5 133.5C213 126.2 189.9 126.3 159.3 134C111.3 146.1 76.6 172.2 55.9 211.9C52 219.3 51 220.5 46.5 222.7C9.5 241.5 -3.8 275.9 17.2 298.6C19.4 301 22.9 304 24.9 305.2C26.9 306.4 28.6 307.4 28.7 307.5C28.9 307.6 27.8 312.1 26.4 317.6C14.6 364.2 15.7 411.8 29.9 460.8C43.9 509.2 79 563.4 121 601.7C202 675.6 304.6 703.8 416 683C470.4 672.8 524.7 648.8 568.5 615.7C655 550.3 708.3 454.6 719.5 344.5C730.8 234.1 675.6 121 586.1 71.6C547.4 50.2 496.9 38.9 458.3 43ZM196.7 177.4C184.4 181.8 176 193.7 176 206.5C176 212.4 176.7 212.5 180.9 207.2C192.8 192.2 208.9 186.3 228 190C230.5 190.4 232.7 190.6 232.9 190.4C234.1 189.2 221.9 179.2 217.5 177.7C211.7 175.7 201.9 175.6 196.7 177.4Z"/></g><g transform="translate(142 17.5) scale(1)"><path fill-rule="evenodd" transform="translate(0)" d="M0 0H15.8V66.5H54C52.4 75.6 46.4 80 36 80H0Z"/>
+    <path fill-rule="evenodd" transform="translate(56.5)" d="M0 21H15V54.8C15 64.2 18.8 68.8 26.9 68.8C35.1 68.8 40.8 62.5 40.8 53V21H55.8V80H41V71.5C37.1 77.8 30.6 81.4 22.3 81.4C8.6 81.4 0 72.9 0 57.8Z"/>
+    <path fill-rule="evenodd" transform="translate(120.1)" d="M9.7 6.3L24.7 2.5V21H39.5V33H24.7V59.5C24.7 65.2 27 68 32.4 68H40.1C38.9 76 35.2 80.6 27.3 80.6C15.9 80.6 9.7 74.3 9.7 61V33H0V21H9.7Z"/>
+    <path fill-rule="evenodd" transform="translate(168.2)" d="M0 21H14.7V32C18.2 23.4 24.8 19.3 36 20.4V34.9C23.1 33 15 38 15 51V80H0Z"/>
+    <path fill-rule="evenodd" transform="translate(208.7)" d="M41.7 71.5C37.5 78 30.6 81.4 21.4 81.4C8.5 81.4 0 74.6 0 63.6C0 51.8 8.4 46.5 22.8 44.9L41.2 42.8V40.9C41.2 34.3 37 30.6 29.5 30.6C22.3 30.6 17.8 33.5 17 39H2.6C3.9 26.7 14 19.5 30 19.5C46.4 19.5 56 26.8 56 41V80H41.7Z M41.2 52.4L26 54.3C18.7 55.2 14.9 57.6 14.9 62.8C14.9 67.7 18.9 70.4 25.4 70.4C34.7 70.4 41.2 64.9 41.2 56.1Z"/></g>
+  </g>
+
+  <g fill="none" stroke-width="3" stroke-linecap="round">
+    <path d="M562 120H640C689 120 685 178 734 178H823C872 178 868 120 917 120H985" class="pencil"/>
+    <path d="M640 120C689 120 685 62 734 62H823C872 62 868 120 917 120H985" class="revision"/>
+    <circle cx="640" cy="120" r="8" class="paper pen"/>
+    <circle cx="917" cy="120" r="8" class="paper revision"/>
+  </g>
+  <use xlink:href="#page" transform="translate(565 120) rotate(-8) scale(.9)" class="pen"/>
+  <use xlink:href="#page" transform="translate(774 178) rotate(6) scale(.76)" class="pencil"/>
+  <g transform="translate(774 62) rotate(-5) scale(.84)" class="revision">
+    <use xlink:href="#page"/>
+    <path d="M-26 6H19" stroke-width="10" opacity=".22"/>
+  </g>
+  <use xlink:href="#page" transform="translate(996 120) rotate(5) scale(1.22)" class="pen"/>
+  <path d="M968 125 1018 129" class="revision" stroke-width="13" opacity=".25"/>
+  <path d="M1014 135 1023 169 1031 158 1045 155Z" class="accent" stroke="white" stroke-width="3" stroke-linejoin="round"/>
+</svg>

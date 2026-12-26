@@ -1,0 +1,212 @@
+export type Note = {
+    id: string;
+    title: string;
+    content: string;
+    /** Short snippet of body text for list rows; populated by the list endpoint. */
+    preview?: string;
+    folder_id?: string | null;
+    sync_mode?: "cloud" | "local";
+    published?: boolean | number;
+    published_at?: number | null;
+    favorite?: boolean | number;
+    color?: string | null;
+    deleted_at?: number | null;
+    yjs_initialized_at?: number | null;
+    created_at: number;
+    updated_at: number;
+};
+
+export type Share = {
+    id: string;
+    shared_with_id?: string | null;
+    shared_with_email?: string | null;
+    shared_with_name?: string | null;
+    permission: "view" | "edit" | "collab";
+    token?: string;
+    created_at: number;
+};
+
+export type SharedNote = {
+    id: string;
+    title: string;
+    owner_name: string;
+    permission: "view" | "edit";
+    shared_at: number;
+};
+
+export type Profile = {
+    userId: string;
+    username?: string | null;
+    pageTitle: string;
+    pageDescription: string;
+    font: "sans" | "serif" | "mono";
+    colorMode: "light" | "dark";
+};
+
+export type NoteVersion = {
+    id: string;
+    note_id: string;
+    title: string;
+    is_checkpoint: number;
+    branch_id?: string;
+    parent_id?: string | null;
+    content?: string;
+    created_by: string;
+    kind?: "session" | "backup" | "restore" | "merge" | "manual";
+    summary?: string | null;
+    created_at: number;
+};
+
+export type SaveResult = {
+    ok: true;
+    note?: Note | null;
+};
+
+export type SessionHandle = {
+    sessionId: string;
+};
+
+export type NoteBranch = {
+    id: string;
+    name: string;
+    head_version_id: string | null;
+    is_default: number;
+    is_current: number;
+    created_at: number;
+};
+
+export type NoteTree = {
+    branches: NoteBranch[];
+    versions: NoteVersion[];
+    sync_mode: string;
+};
+
+export type Folder = {
+    id: string;
+    name: string;
+    color: string;
+    description?: string;
+    icon?: string;
+    sort_order: number;
+    created_at: number;
+    updated_at: number;
+};
+
+export type MediaItem = {
+    id: string;
+    type: "image" | "video" | "pdf";
+    filename: string;
+    r2_key: string;
+    mime_type: string;
+    size: number;
+    width?: number | null;
+    height?: number | null;
+    published?: boolean | number;
+    caption?: string | null;
+    created_at: number;
+    updated_at: number;
+};
+
+export type User = {
+    id: string;
+    name?: string;
+    email?: string;
+};
+
+export type ResolvedUser = {
+    id: string;
+    name?: string | null;
+    image?: string | null;
+};
+
+export interface KernAdapter {
+    // Auth
+    getSession(): Promise<User | null>;
+    signIn(): Promise<User | null>;
+    signOut(): Promise<void>;
+    resolveUsers(ids: string[]): Promise<ResolvedUser[]>;
+
+    // Notes
+    getNotes(): Promise<Note[]>;
+    getNotesList(): Promise<Note[]>;
+    getCachedNotesList?(): Promise<Note[]>;
+    /**
+     * Full-text search over the user's notes (title + body). Server-side: the
+     * notes list deliberately omits `content`, so nothing client-side can search
+     * bodies. Optional — adapters without a server fall back to a local scan.
+     */
+    searchNotes?(query: string, limit?: number): Promise<Note[]>;
+    getNote(id: string, shareToken?: string): Promise<Note | null>;
+    getNoteMeta(id: string, shareToken?: string): Promise<Partial<Note> | null>;
+    saveNote(id: string, title: string, content: string, folderId?: string | null): Promise<SaveResult>;
+    flushNote(noteId: string, reason: string): Promise<SaveResult>;
+    deleteNote(id: string): Promise<void>;
+    getTrash(): Promise<Note[]>;
+    restoreNote(id: string): Promise<Note | null>;
+    permanentlyDeleteNote(id: string): Promise<void>;
+
+    // Folders
+    getFolders(): Promise<Folder[]>;
+    getCachedFolders?(): Promise<Folder[]>;
+    saveFolder(folder: Partial<Folder> & { id: string; name: string }): Promise<void>;
+    deleteFolder(id: string): Promise<void>;
+    moveNoteToFolder(noteId: string, folderId: string | null): Promise<void>;
+    setNoteSyncMode(noteId: string, mode: "cloud" | "local"): Promise<void>;
+    setNoteFavorite?(noteId: string, favorite: boolean): Promise<void>;
+
+    // Sharing
+    createShare(noteId: string, opts: { email?: string; permission?: string }): Promise<{ id: string; shareToken: string }>;
+    listShares(noteId: string): Promise<Share[]>;
+    deleteShare(id: string): Promise<void>;
+    getSharedWithMe(): Promise<SharedNote[]>;
+
+    // History (git-style versioning)
+    getNoteHistory(noteId: string): Promise<NoteVersion[]>;
+    getVersion(noteId: string, versionId: string): Promise<NoteVersion | null>;
+    restoreVersion(noteId: string, versionId: string): Promise<Note | null>;
+    beginEditSession(noteId: string): Promise<SessionHandle>;
+    finalizeEditSession(noteId: string, sessionId: string, reason: string): Promise<{ versionId?: string }>;
+
+    // Branches
+    getBranches(noteId: string): Promise<NoteBranch[]>;
+    createBranch(noteId: string, name: string): Promise<NoteBranch>;
+    checkoutBranch(noteId: string, branchId: string): Promise<{ branch: string; content: string }>;
+    deleteBranch(noteId: string, branchId: string): Promise<void>;
+    mergeBranch(noteId: string, sourceBranchId: string): Promise<{ ok: boolean; source_branch: string }>;
+    getNoteTree(noteId: string): Promise<NoteTree>;
+
+    // Media
+    getMedia(): Promise<MediaItem[]>;
+    uploadMedia(file: File, dimensions?: { width: number; height: number }): Promise<MediaItem>;
+    deleteMedia(id: string): Promise<void>;
+    publishMedia(id: string, published: boolean): Promise<void>;
+    updateMediaCaption(id: string, caption: string): Promise<void>;
+    getMediaUrl(id: string): string;
+
+    // Account
+    deleteAccount(): Promise<void>;
+
+    // Publishing
+    publishNote(noteId: string, published: boolean): Promise<void>;
+
+    // Profile
+    getProfile(): Promise<Profile>;
+    updateProfile(data: Partial<Profile>): Promise<void>;
+    getPublicPageUrl(username: string, noteId?: string): string;
+
+    /**
+     * Subscribe to server-pushed note/media changes for the signed-in user so
+     * lists stay live across devices without a manual refresh. Opens a single
+     * lightweight WebSocket that receives the DO's `broadcastJson` control
+     * messages (it does NOT run the CRDT/collab protocol). Returns an
+     * unsubscribe function. Optional — surfaces without a realtime channel
+     * simply omit it and fall back to revalidate-on-navigation.
+     */
+    subscribeToNoteEvents?(handler: (evt: NoteEvent) => void): () => void;
+}
+
+export type NoteEvent =
+    | { type: "note-updated"; note: Note }
+    | { type: "note-deleted"; id: string }
+    | { type: "media-added"; media: MediaItem }
+    | { type: "media-deleted"; id: string };

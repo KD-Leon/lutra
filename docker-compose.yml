@@ -1,0 +1,22 @@
+services:
+  kern:
+    build:
+      context: .
+      args:
+        VITE_CLOUD_URL: ${VITE_CLOUD_URL:-}
+        VITE_API_URL: ${VITE_API_URL:-}
+        VITE_WEB_URL: ${VITE_WEB_URL:-}
+    env_file: .env
+    environment:
+      NODE_ENV: production
+      HOST: 0.0.0.0
+      PORT: 8787
+      DATA_DIR: /data
+    volumes:
+      - kern-data:/data
+    ports:
+      - "127.0.0.1:8787:8787"
+    restart: unless-stopped
+
+volumes:
+  kern-data:

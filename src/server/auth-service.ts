@@ -1,0 +1,571 @@
+import { randomBytes } from "node:crypto";
+import { betterAuth } from "better-auth";
+import { anonymous } from "better-auth/plugins";
+import { passkey } from "@better-auth/passkey";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import * as schema from "./auth-schema";
+import { openSqlite, type SqliteHandle } from "./sqlite";
+import { HttpError } from "./http-error";
+import { authBaseUrl, betterAuthSecret, passkeyRpId, publicOrigin, sessionCookiePrefix, trustedOrigins } from "./config";
+
+export type SharePermission = "view" | "edit" | "collab";
+
+export interface AuthServiceOptions {
+    onAnonymousLink?: (anonymousUserId: string, targetUserId: string) => void | Promise<void>;
+}
+
+export function normalizeSharePermission(value: string | null | undefined): SharePermission {
+    return value === "edit" || value === "collab" ? value : "view";
+}
+
+export interface ShareRow {
+    id: string;
+    note_id: string;
+    owner_id: string;
+    shared_with_id: string | null;
+    shared_with_email: string | null;
+    permission: string;
+    token: string | null;
+    source_token?: string | null;
+    created_at: number;
+    shared_with_name?: string | null;
+}
+
+export class AuthService {
+    private readonly handle_: SqliteHandle;
+    private authInstance: { handler: (request: Request) => Promise<Response> } | null = null;
+    private pendingTokens = new Map<string, { sessionToken: string; expires: number }>();
+    private streamTokens = new Map<string, { sessionToken: string; expires: number }>();
+    private tokenSweep: ReturnType<typeof setInterval>;
+    private readonly onAnonymousLink?: AuthServiceOptions["onAnonymousLink"];
+
+    constructor(dbPath: string, options: AuthServiceOptions = {}) {
+        this.handle_ = openSqlite(dbPath);
+        this.onAnonymousLink = options.onAnonymousLink;
+        const sql = this.handle_.sql;
+        sql.exec(`
+            CREATE TABLE IF NOT EXISTS "user" (
+                "id" TEXT PRIMARY KEY NOT NULL,
+                "name" TEXT NOT NULL,
+                "email" TEXT NOT NULL UNIQUE,
+                "email_verified" INTEGER NOT NULL DEFAULT 0,
+                "image" TEXT,
+                "created_at" INTEGER NOT NULL,
+                "updated_at" INTEGER NOT NULL,
+                "is_anonymous" INTEGER DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS "session" (
+                "id" TEXT PRIMARY KEY NOT NULL,
+                "expires_at" INTEGER NOT NULL,
+                "token" TEXT NOT NULL UNIQUE,
+                "ip_address" TEXT,
+                "user_agent" TEXT,
+                "user_id" TEXT NOT NULL REFERENCES "user"("id"),
+                "created_at" INTEGER NOT NULL,
+                "updated_at" INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS "account" (
+                "id" TEXT PRIMARY KEY NOT NULL,
+                "account_id" TEXT NOT NULL,
+                "provider_id" TEXT NOT NULL,
+                "user_id" TEXT NOT NULL REFERENCES "user"("id"),
+                "access_token" TEXT,
+                "refresh_token" TEXT,
+                "id_token" TEXT,
+                "access_token_expires_at" INTEGER,
+                "refresh_token_expires_at" INTEGER,
+                "scope" TEXT,
+                "password" TEXT,
+                "created_at" INTEGER NOT NULL,
+                "updated_at" INTEGER NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS "verification" (
+                "id" TEXT PRIMARY KEY NOT NULL,
+                "identifier" TEXT NOT NULL,
+                "value" TEXT NOT NULL,
+                "expires_at" INTEGER NOT NULL,
+                "created_at" INTEGER,
+                "updated_at" INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS "passkey" (
+                "id" TEXT PRIMARY KEY NOT NULL,
+                "name" TEXT,
+                "public_key" TEXT NOT NULL,
+                "user_id" TEXT NOT NULL REFERENCES "user"("id"),
+                "credential_id" TEXT NOT NULL,
+                "counter" INTEGER NOT NULL,
+                "device_type" TEXT NOT NULL,
+                "backed_up" INTEGER NOT NULL,
+                "transports" TEXT,
+                "created_at" INTEGER,
+                "aaguid" TEXT
+            );
+            CREATE TABLE IF NOT EXISTS "share" (
+                "id" TEXT PRIMARY KEY NOT NULL,
+                "note_id" TEXT NOT NULL,
+                "owner_id" TEXT NOT NULL REFERENCES "user"("id"),
+                "shared_with_id" TEXT REFERENCES "user"("id"),
+                "shared_with_email" TEXT,
+                "permission" TEXT NOT NULL DEFAULT 'view',
+                "token" TEXT UNIQUE,
+                "source_token" TEXT,
+                "created_at" INTEGER NOT NULL DEFAULT (unixepoch()),
+                "expires_at" INTEGER
+            );
+            CREATE TABLE IF NOT EXISTS "profile" (
+                "user_id" TEXT PRIMARY KEY NOT NULL REFERENCES "user"("id"),
+                "username" TEXT UNIQUE,
+                "page_title" TEXT NOT NULL DEFAULT 'My Notes',
+                "page_description" TEXT NOT NULL DEFAULT '',
+                "font" TEXT NOT NULL DEFAULT 'serif',
+                "color_mode" TEXT NOT NULL DEFAULT 'light',
+                "updated_at" INTEGER NOT NULL DEFAULT (unixepoch())
+            );
+        `);
+        const migrateSafe = (statement: string) => {
+            try {
+                sql.exec(statement);
+            } catch (e: any) {
+                if (!e?.message?.includes("duplicate column")) throw e;
+            }
+        };
+        migrateSafe(`ALTER TABLE "profile" ADD COLUMN "font" TEXT NOT NULL DEFAULT 'serif'`);
+        migrateSafe(`ALTER TABLE "profile" ADD COLUMN "color_mode" TEXT NOT NULL DEFAULT 'light'`);
+        migrateSafe(`ALTER TABLE "share" ADD COLUMN "source_token" TEXT`);
+        this.tokenSweep = setInterval(() => this.sweepPendingTokens(), 60_000);
+        this.tokenSweep.unref?.();
+    }
+
+    private sweepPendingTokens() {
+        const now = Date.now();
+        for (const [token, entry] of this.pendingTokens) {
+            if (entry.expires < now) this.pendingTokens.delete(token);
+        }
+        for (const [token, entry] of this.streamTokens) {
+            if (entry.expires < now) this.streamTokens.delete(token);
+        }
+    }
+
+    private v(key: string): string | undefined {
+        return process.env[key];
+    }
+
+    private async getAuth() {
+        if (this.authInstance) return this.authInstance;
+
+        const socialProviders: Record<string, any> = {};
+        if (this.v("GOOGLE_CLIENT_ID") && this.v("GOOGLE_CLIENT_SECRET")) {
+            socialProviders.google = {
+                clientId: this.v("GOOGLE_CLIENT_ID"),
+                clientSecret: this.v("GOOGLE_CLIENT_SECRET"),
+            };
+        }
+        if (this.v("GITHUB_CLIENT_ID") && this.v("GITHUB_CLIENT_SECRET")) {
+            socialProviders.github = {
+                clientId: this.v("GITHUB_CLIENT_ID"),
+                clientSecret: this.v("GITHUB_CLIENT_SECRET"),
+            };
+        }
+        const linkHandler = this.onAnonymousLink;
+        const anonymousPlugin = anonymous({
+            disableDeleteAnonymousUser: Boolean(linkHandler),
+            ...(linkHandler ? {
+                onLinkAccount: async (ctx: any) => {
+                    const anonymousUser = ctx?.anonymousUser?.user;
+                    const targetUser = ctx?.newUser?.user;
+                    if (!anonymousUser?.isAnonymous || !targetUser || targetUser.isAnonymous) return;
+                    if (!anonymousUser.id || !targetUser.id || anonymousUser.id === targetUser.id) return;
+                    await linkHandler(anonymousUser.id, targetUser.id);
+                },
+            } : {}),
+        });
+        this.authInstance = betterAuth({
+            database: drizzleAdapter(this.handle_.orm, { provider: "sqlite", schema }),
+            plugins: [anonymousPlugin, passkey({ rpName: "Lutra", rpID: passkeyRpId() })],
+            socialProviders,
+            secret: betterAuthSecret(),
+            baseURL: authBaseUrl(),
+            trustedOrigins: trustedOrigins(),
+            account: { storeStateStrategy: "cookie" },
+            onAPIError: { errorURL: `${publicOrigin()}/` },
+        });
+        return this.authInstance;
+    }
+
+    async handle(request: Request): Promise<Response> {
+        const auth = await this.getAuth();
+        return auth.handler(request);
+    }
+
+    // --- Session ---
+
+    async getSession(request: Request, opts: { allowStreamToken?: boolean } = {}): Promise<{ user: any; session?: any } | null> {
+        const url = new URL(request.url);
+        const headers = new Headers();
+        const existingCookie = request.headers.get("Cookie");
+        const headerToken = request.headers.get("X-Session-Token");
+        let streamToken: string | null = null;
+        const explicitStream = opts.allowStreamToken ? url.searchParams.get("st") : null;
+        if (explicitStream) {
+            const entry = this.streamTokens.get(explicitStream);
+            if (entry && entry.expires > Date.now()) {
+                streamToken = entry.sessionToken;
+            } else if (entry) {
+                this.streamTokens.delete(explicitStream);
+            }
+        }
+        if (explicitStream) {
+            if (!streamToken) return null;
+            headers.set("Cookie", `${sessionCookiePrefix()}better-auth.session_token=${streamToken}`);
+        } else if (headerToken) {
+            headers.set("Cookie", `${sessionCookiePrefix()}better-auth.session_token=${headerToken}`);
+        } else if (existingCookie) {
+            headers.set("Cookie", existingCookie);
+        }
+        const auth = await this.getAuth();
+        const res = await auth.handler(new Request(`${url.origin}/api/auth/get-session`, { headers }));
+        if (!res.ok) return null;
+        const data = await res.json() as any;
+        return data?.user ? data : null;
+    }
+
+    // --- Desktop one-time tokens ---
+
+    createPendingToken(token: string, sessionToken: string) {
+        if (this.pendingTokens.size >= 1000) this.sweepPendingTokens();
+        this.pendingTokens.set(token, { sessionToken, expires: Date.now() + 60_000 });
+    }
+
+    /** Short-lived credential for media/WebSocket URLs where browsers cannot set headers. */
+    createStreamToken(sessionToken: string): { token: string; expiresAt: number } {
+        if (this.streamTokens.size >= 5000) this.sweepPendingTokens();
+        while (this.streamTokens.size >= 5000) {
+            const oldest = this.streamTokens.keys().next().value;
+            if (!oldest) break;
+            this.streamTokens.delete(oldest);
+        }
+        const token = randomBytes(24).toString("base64url");
+        const expiresAt = Date.now() + 24 * 60 * 60 * 1000;
+        this.streamTokens.set(token, { sessionToken, expires: expiresAt });
+        return { token, expiresAt };
+    }
+
+    takePendingToken(token: string): string | null {
+        const entry = this.pendingTokens.get(token);
+        this.pendingTokens.delete(token);
+        if (!entry || entry.expires < Date.now()) return null;
+        return entry.sessionToken;
+    }
+
+    // --- Shares ---
+
+    createShare(input: {
+        noteId: string;
+        ownerId: string;
+        email?: string | null;
+        userId?: string | null;
+        permission?: string;
+        token?: string | null;
+        sourceToken?: string | null;
+    }): { id: string; token: string | null } {
+        const id = crypto.randomUUID();
+        const permission = normalizeSharePermission(input.permission);
+        this.handle_.sql.exec(
+            `INSERT INTO "share" (id, note_id, owner_id, shared_with_id, shared_with_email, permission, token, source_token, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())`,
+            id, input.noteId, input.ownerId, input.userId || null, input.email || null,
+            permission, input.token || null, input.sourceToken || null
+        );
+        return { id, token: input.token ?? null };
+    }
+
+    /** Record a link visitor as a collaborator so the note shows up in their
+     * "shared with me" list and in the owner's collaborator list. */
+    ensureUserShare(input: { noteId: string; ownerId: string; userId: string; email?: string | null; permission: string; sourceToken?: string | null }): void {
+        if (!input.userId || input.userId === input.ownerId) return;
+        if (input.permission !== "view" && input.permission !== "edit") return;
+        const existing = this.handle_.sql.exec(
+            `SELECT id, permission FROM "share" WHERE note_id = ? AND owner_id = ? AND shared_with_id = ?`,
+            input.noteId, input.ownerId, input.userId
+        ).toArray() as { id: string; permission: string }[];
+        if (existing[0]) {
+            if (input.permission === "edit" && existing[0].permission === "view") {
+                this.handle_.sql.exec(`UPDATE "share" SET permission = 'edit' WHERE id = ?`, existing[0].id);
+            }
+            return;
+        }
+        this.createShare({
+            noteId: input.noteId,
+            ownerId: input.ownerId,
+            userId: input.userId,
+            email: input.email || null,
+            permission: input.permission,
+            token: null,
+            sourceToken: input.sourceToken || null,
+        });
+    }
+
+    /** Bind an emailed invite (no account yet) to the signed-in user whose email matches it. */
+    claimPendingShare(token: string, userId: string, userEmail?: string | null): void {
+        const email = (userEmail ?? "").trim().toLowerCase();
+        if (!email) return;
+        this.handle_.sql.exec(
+            `UPDATE "share" SET shared_with_id = ?
+             WHERE token = ? AND shared_with_id IS NULL AND shared_with_email IS NOT NULL
+               AND LOWER(shared_with_email) = ?`,
+            userId, token, email
+        );
+    }
+
+    userExists(userId: string): boolean {
+        const rows = this.handle_.sql.exec(`SELECT 1 AS ok FROM "user" WHERE id = ?`, userId).toArray();
+        return rows.length > 0;
+    }
+
+    userByEmail(email: string): { id: string; name: string; email: string } | null {
+        const rows = this.handle_.sql.exec(
+            `SELECT id, name, email FROM "user" WHERE LOWER(email) = LOWER(?) LIMIT 1`, email.trim()
+        ).toArray() as any[];
+        return rows[0] ?? null;
+    }
+
+    usersByIds(ids: string[]): { id: string; name: string; image: string | null }[] {
+        const unique = [...new Set(ids)].filter(Boolean).slice(0, 50);
+        if (unique.length === 0) return [];
+        const placeholders = unique.map(() => "?").join(", ");
+        return this.handle_.sql.exec(
+            `SELECT id, name, image FROM "user" WHERE id IN (${placeholders})`, ...unique
+        ).toArray() as { id: string; name: string; image: string | null }[];
+    }
+
+    resolveShareForUser(noteId: string, userId: string, userEmail?: string | null): { ownerId: string; permission: string } | null {
+        const now = Math.floor(Date.now() / 1000);
+        const rows = this.handle_.sql.exec(
+            `SELECT owner_id, permission FROM "share"
+             WHERE note_id = ?
+               AND permission IN ('view', 'edit')
+               AND (shared_with_id = ? OR (shared_with_email IS NOT NULL AND LOWER(shared_with_email) = ?))
+               AND (expires_at IS NULL OR expires_at > ?)
+             ORDER BY CASE permission WHEN 'edit' THEN 0 ELSE 2 END
+             LIMIT 1`,
+            noteId, userId, (userEmail ?? "").trim().toLowerCase(), now
+        ).toArray() as any[];
+        if (!rows[0]) return null;
+        return { ownerId: rows[0].owner_id, permission: rows[0].permission };
+    }
+
+    shareByToken(token: string): { noteId: string; ownerId: string; permission: string; sharedWithId: string | null; sharedWithEmail: string | null } | null {
+        const now = Math.floor(Date.now() / 1000);
+        const rows = this.handle_.sql.exec(
+            `SELECT note_id, owner_id, permission, shared_with_id, shared_with_email FROM "share"
+             WHERE token = ? AND (expires_at IS NULL OR expires_at > ?)`,
+            token, now
+        ).toArray() as any[];
+        if (!rows[0]) return null;
+        return {
+            noteId: rows[0].note_id,
+            ownerId: rows[0].owner_id,
+            permission: rows[0].permission,
+            sharedWithId: rows[0].shared_with_id ?? null,
+            sharedWithEmail: rows[0].shared_with_email ?? null,
+        };
+    }
+
+    sharesForNote(noteId: string, ownerId: string): ShareRow[] {
+        return this.handle_.sql.exec(
+            `SELECT s.id, s.shared_with_id, s.shared_with_email, s.permission, s.token, s.created_at,
+                    u.name as shared_with_name
+             FROM "share" s LEFT JOIN "user" u ON s.shared_with_id = u.id
+             WHERE s.note_id = ? AND s.owner_id = ?`,
+            noteId, ownerId
+        ).toArray() as ShareRow[];
+    }
+
+    sharedWithMe(userId: string, userEmail?: string | null): any[] {
+        const now = Math.floor(Date.now() / 1000);
+        const rows = this.handle_.sql.exec(
+            `SELECT s.note_id, s.owner_id, s.permission, s.created_at,
+                    u.name as owner_name
+             FROM "share" s JOIN "user" u ON s.owner_id = u.id
+             WHERE (s.shared_with_id = ? OR (s.shared_with_email IS NOT NULL AND LOWER(s.shared_with_email) = ?))
+               AND (s.expires_at IS NULL OR s.expires_at > ?)
+             ORDER BY CASE s.permission WHEN 'edit' THEN 0 ELSE 2 END`,
+            userId, (userEmail ?? "").trim().toLowerCase(), now
+        ).toArray() as any[];
+        const seen = new Set<string>();
+        return rows.filter((row) => {
+            if (seen.has(row.note_id)) return false;
+            seen.add(row.note_id);
+            return true;
+        });
+    }
+
+    /** Remove a share and return it, so callers can revoke live access to the same note. */
+    deleteShare(id: string, ownerId: string): { noteId: string; sharedWithId: string | null; sharedWithEmail: string | null; token: string | null } | null {
+        const rows = this.handle_.sql.exec(
+            `SELECT note_id, shared_with_id, shared_with_email, token FROM "share" WHERE id = ? AND owner_id = ?`, id, ownerId
+        ).toArray() as { note_id: string; shared_with_id: string | null; shared_with_email: string | null; token: string | null }[];
+        if (!rows[0]) return null;
+        this.handle_.sql.exec(`DELETE FROM "share" WHERE id = ? AND owner_id = ?`, id, ownerId);
+        return { noteId: rows[0].note_id, sharedWithId: rows[0].shared_with_id, sharedWithEmail: rows[0].shared_with_email, token: rows[0].token };
+    }
+
+    /**
+     * Link-joined collaborators are recorded as shares with no token of their
+     * own (ensureUserShare). Their access derives from the link, so removing
+     * the link removes them too. Returns the affected user ids.
+     */
+    deleteLinkJoinedShares(noteId: string, ownerId: string, sourceToken: string): string[] {
+        const rows = this.handle_.sql.exec(
+            `SELECT shared_with_id FROM "share"
+             WHERE note_id = ? AND owner_id = ? AND token IS NULL AND shared_with_id IS NOT NULL AND source_token = ?`,
+            noteId, ownerId, sourceToken
+        ).toArray() as { shared_with_id: string }[];
+        this.handle_.sql.exec(
+            `DELETE FROM "share" WHERE note_id = ? AND owner_id = ? AND token IS NULL AND shared_with_id IS NOT NULL AND source_token = ?`,
+            noteId, ownerId, sourceToken
+        );
+        return rows.map((r) => r.shared_with_id);
+    }
+
+    /** Whether a user still holds any access to a note (owner or an unexpired share). */
+    sharesWithNoteAccess(noteId: string, ownerId: string, userId: string): boolean {
+        const now = Math.floor(Date.now() / 1000);
+        const rows = this.handle_.sql.exec(
+            `SELECT 1 FROM "share" s
+             WHERE s.note_id = ? AND s.owner_id = ?
+               AND (s.shared_with_id = ?
+                    OR (s.shared_with_email IS NOT NULL
+                        AND LOWER(s.shared_with_email) = LOWER(COALESCE((SELECT email FROM "user" WHERE id = ?), ''))))
+               AND (s.expires_at IS NULL OR s.expires_at > ?)`,
+            noteId, ownerId, userId, userId, now
+        ).toArray();
+        return rows.length > 0;
+    }
+
+    // --- Profile ---
+
+    updateProfile(input: {
+        userId: string;
+        username?: string | null;
+        pageTitle?: string;
+        pageDescription?: string;
+        font?: string;
+        colorMode?: string;
+    }): void {
+        const { userId, username, pageTitle, pageDescription, font, colorMode } = input;
+        const cleanFont = ["serif", "sans", "mono"].includes(font || "") ? font! : "serif";
+        const cleanColorMode = ["light", "dark", "system"].includes(colorMode || "") ? colorMode! : "light";
+        let cleanUsername: string | null = null;
+        if (username) {
+            const RESERVED = ["www", "api", "auth", "app", "admin", "mail", "smtp", "ftp", "ns1", "ns2", "cdn", "static"];
+            const clean = username.trim().toLowerCase();
+            if (!/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(clean) || RESERVED.includes(clean)) {
+                throw new HttpError(400, "Invalid username");
+            }
+            cleanUsername = clean;
+            const existing = this.handle_.sql.exec(
+                `SELECT user_id FROM "profile" WHERE username = ? AND user_id != ?`, clean, userId
+            ).toArray();
+            if (existing.length > 0) throw new HttpError(409, "Username taken");
+        }
+        this.handle_.sql.exec(
+            `INSERT INTO "profile" (user_id, username, page_title, page_description, font, color_mode, updated_at)
+             VALUES (?, ?, ?, ?, ?, ?, unixepoch())
+             ON CONFLICT(user_id) DO UPDATE SET
+                username = COALESCE(excluded.username, profile.username),
+                page_title = excluded.page_title,
+                page_description = excluded.page_description,
+                font = excluded.font,
+                color_mode = excluded.color_mode,
+                updated_at = unixepoch()`,
+            userId, cleanUsername, pageTitle || "My Notes", pageDescription || "",
+            cleanFont, cleanColorMode
+        );
+    }
+
+    getProfile(userId: string): any | null {
+        const rows = this.handle_.sql.exec(
+            `SELECT user_id, username, page_title, page_description, font, color_mode FROM "profile" WHERE user_id = ?`, userId
+        ).toArray() as any[];
+        return rows[0] ?? null;
+    }
+
+    profileByUsername(username: string): any | null {
+        const rows = this.handle_.sql.exec(
+            `SELECT p.user_id, p.username, p.page_title, p.page_description, p.font, p.color_mode, u.name, u.image
+             FROM "profile" p JOIN "user" u ON p.user_id = u.id
+             WHERE p.username = ?`, username.toLowerCase()
+        ).toArray() as any[];
+        return rows[0] ?? null;
+    }
+
+    /** Move shares and profile from an anonymous user to the signed-in account, then remove the anonymous user. */
+    linkAnonymousAccount(anonymousUserId: string, targetUserId: string): void {
+        if (!anonymousUserId || !targetUserId || anonymousUserId === targetUserId) return;
+        const sql = this.handle_.sql;
+        const users = sql.exec(
+            `SELECT id, is_anonymous FROM "user" WHERE id IN (?, ?)`, anonymousUserId, targetUserId
+        ).toArray() as { id: string; is_anonymous: number | null }[];
+        const anonymous = users.find((user) => user.id === anonymousUserId);
+        const target = users.find((user) => user.id === targetUserId);
+        if (!anonymous) return;
+        if (!target) throw new Error("Target account not found");
+        if (!anonymous.is_anonymous) throw new Error("Source account is not anonymous");
+        if (target.is_anonymous) throw new Error("Target account is anonymous");
+        const targetProfile = sql.exec(`SELECT 1 FROM "profile" WHERE user_id = ?`, targetUserId).toArray();
+        sql.exec("BEGIN IMMEDIATE");
+        try {
+            sql.exec(`UPDATE "share" SET owner_id = ? WHERE owner_id = ?`, targetUserId, anonymousUserId);
+            sql.exec(`UPDATE "share" SET shared_with_id = ? WHERE shared_with_id = ?`, targetUserId, anonymousUserId);
+            if (targetProfile.length === 0) {
+                sql.exec(`UPDATE "profile" SET user_id = ? WHERE user_id = ?`, targetUserId, anonymousUserId);
+            }
+            this.deleteUser(anonymousUserId);
+            sql.exec("COMMIT");
+        } catch (e) {
+            try { sql.exec("ROLLBACK"); } catch {}
+            throw e;
+        }
+    }
+
+    // --- Account deletion ---
+
+    deleteUser(userId: string): void {
+        const sql = this.handle_.sql;
+        const userName = sql.exec(`SELECT email FROM "user" WHERE id = ?`, userId).toArray()[0] as { email?: string } | undefined;
+        sql.exec(`DELETE FROM "session" WHERE user_id = ?`, userId);
+        sql.exec(`DELETE FROM "account" WHERE user_id = ?`, userId);
+        sql.exec(`DELETE FROM "passkey" WHERE user_id = ?`, userId);
+        sql.exec(`DELETE FROM "share" WHERE owner_id = ? OR shared_with_id = ?`, userId, userId);
+        if (userName?.email) {
+            // Email-only invites would otherwise keep granting access if another
+            // account later signs up with the same address.
+            sql.exec(`DELETE FROM "share" WHERE shared_with_id IS NULL AND LOWER(shared_with_email) = LOWER(?)`, userName.email);
+        }
+        sql.exec(`DELETE FROM "profile" WHERE user_id = ?`, userId);
+        sql.exec(`DELETE FROM "user" WHERE id = ?`, userId);
+    }
+
+    /** Anonymous accounts whose last session expired before the cutoff. */
+    purgeableAnonymousUsers(cutoffSeconds: number, nowSeconds: number): string[] {
+        return this.handle_.sql.exec(
+            `SELECT u.id FROM "user" u
+             WHERE u.is_anonymous = 1
+               AND u.updated_at < ?
+               AND NOT EXISTS (
+                   SELECT 1 FROM "session" s WHERE s.user_id = u.id AND s.expires_at > ?
+               )`,
+            cutoffSeconds, nowSeconds
+        ).toArray().map((row: any) => row.id as string);
+    }
+
+    ping(): void {
+        this.handle_.sql.exec("SELECT 1 AS ok").toArray();
+    }
+
+    close() {
+        clearInterval(this.tokenSweep);
+        this.handle_.close();
+    }
+}

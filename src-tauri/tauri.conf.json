@@ -1,0 +1,52 @@
+{
+    "$schema": "https://schema.tauri.app/config/2",
+    "productName": "Lutra",
+    "version": "0.1.0",
+    "identifier": "dev.kern.app",
+    "build": {
+        "frontendDist": "../dist/client",
+        "devUrl": "http://localhost:5173",
+        "beforeDevCommand": "npx vite --port 5173",
+        "beforeBuildCommand": "npx vite build"
+    },
+    "plugins": {
+        "deep-link": {
+            "desktop": {
+                "schemes": [
+                    "kern"
+                ]
+            }
+        }
+    },
+    "app": {
+        "windows": [
+            {
+                "title": "",
+                "titleBarStyle": "Overlay",
+                "hiddenTitle": true,
+                "transparent": true,
+                "width": 1000,
+                "height": 700,
+                "minWidth": 600,
+                "minHeight": 400
+            }
+        ],
+        "security": {
+            "csp": null
+        },
+        "macOSPrivateApi": true
+    },
+    "bundle": {
+        "active": true,
+        "targets": [
+            "app",
+            "dmg"
+        ],
+        "icon": [
+            "icons/icon.icns",
+            "icons/icon.ico",
+            "icons/icon.png"
+        ],
+        "iOS": {}
+    }
+}

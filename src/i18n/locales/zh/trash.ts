@@ -1,0 +1,18 @@
+import type trash from "../en/trash";
+
+export default {
+	title: "回收站",
+	count: {
+		one: "回收站中有 {count} 篇文档",
+		other: "回收站中有 {count} 篇文档",
+	},
+	emptyTrash: "清空回收站",
+	confirmEmpty: "永久删除回收站中的所有文档？",
+	empty: "清空",
+	emptyTitle: "回收站为空",
+	deletedNotesHere: "已删除的文档会显示在这里。",
+	deletedAt: "已删除 · {date}",
+	restore: "恢复",
+	deleteForever: "永久删除",
+	back: "返回",
+} satisfies typeof trash;

@@ -1,0 +1,50 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, interactive-widget=resizes-content" />
+    <title>Lutra</title>
+    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">
+    <link rel="manifest" href="/manifest.json">
+    <meta name="theme-color" content="#F0F2F3">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="default">
+    <link rel="apple-touch-icon" href="/icon192_maskable.png?v=4">
+    <meta property="og:title" content="Lutra">
+    <meta property="og:description" content="Note taking with real-time collaboration and cloud sync">
+    <meta property="og:image" content="/ogimage.png?v=4">
+    <script>
+        try {
+            var storedLanguage = localStorage.getItem("kern-lang");
+            var language = storedLanguage === "zh" || storedLanguage === "en"
+                ? storedLanguage
+                : (navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
+            document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
+        } catch (e) {}
+        if (localStorage.getItem("theme") === "dark") document.documentElement.classList.add("dark");
+        if ("serviceWorker" in navigator && !window.__TAURI_INTERNALS__) {
+            // Never let a service worker cache localhost: every rebuild changes
+            // asset hashes, and a stale shell then 404s every chunk. Production
+            // keeps the offline cache.
+            var devHost = ["localhost", "127.0.0.1", "[::1]"].indexOf(location.hostname) !== -1
+                || location.hostname.slice(-6) === ".local";
+            if (devHost) {
+                navigator.serviceWorker.getRegistrations().then(function (regs) {
+                    regs.forEach(function (reg) { reg.unregister(); });
+                });
+                if (window.caches) {
+                    caches.keys().then(function (keys) {
+                        keys.forEach(function (key) { caches.delete(key); });
+                    });
+                }
+            } else {
+                navigator.serviceWorker.register("/sw.js");
+            }
+        }
+    </script>
+</head>
+<body>
+    <div id="root"></div>
+    <script type="module" src="./src/client/main.tsx"></script>
+</body>
+</html>

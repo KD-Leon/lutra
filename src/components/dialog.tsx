@@ -1,0 +1,65 @@
+import type { ReactNode } from "react";
+import { Dialog as RadixDialog } from "radix-ui";
+import { AnimatePresence, motion } from "motion/react";
+import { backdrop, dialogPanel } from "@/lib/motion";
+
+/**
+ * App-styled modal dialog built on Radix Dialog (focus trap, scroll lock,
+ * Escape/outside-click dismissal, ARIA wiring) while preserving Kern's
+ * theme tokens and motion variants.
+ */
+export function Dialog({
+    open,
+    onClose,
+    panelClassName = "",
+    align = "center",
+    title,
+    children,
+}: {
+    open: boolean;
+    onClose: () => void;
+    panelClassName?: string;
+    align?: "center" | "top";
+    title?: string;
+    children: ReactNode;
+}) {
+    return (
+        <RadixDialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
+            <AnimatePresence>
+                {open && (
+                    <RadixDialog.Portal forceMount>
+                        <RadixDialog.Overlay asChild forceMount>
+                            <motion.div
+                                key="overlay"
+                                className="fixed inset-0 z-50 bg-black/30"
+                                variants={backdrop}
+                                initial="hidden"
+                                animate="show"
+                                exit="exit"
+                            />
+                        </RadixDialog.Overlay>
+                        <div
+                            className={`fixed inset-0 z-50 flex justify-center px-4 pointer-events-none ${
+                                align === "top" ? "items-start pt-[20vh]" : "items-center"
+                            }`}
+                        >
+                            <RadixDialog.Content asChild forceMount>
+                                <motion.div
+                                    key="panel"
+                                    className={`pointer-events-auto bg-[var(--color-card)] border border-[var(--color-border-warm)] rounded-[14px] shadow-[var(--shadow-floating)] outline-none ${panelClassName}`}
+                                    variants={dialogPanel}
+                                    initial="hidden"
+                                    animate="show"
+                                    exit="exit"
+                                >
+                                    <RadixDialog.Title className="sr-only">{title || ""}</RadixDialog.Title>
+                                    {children}
+                                </motion.div>
+                            </RadixDialog.Content>
+                        </div>
+                    </RadixDialog.Portal>
+                )}
+            </AnimatePresence>
+        </RadixDialog.Root>
+    );
+}
