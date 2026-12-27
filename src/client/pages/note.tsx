@@ -2,6 +2,7 @@ import { documentCacheName } from "@/lib/account-cache";
 import { lazy, Suspense, useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useSearchParams, Link } from "react-router";
 import { ArrowLeft, LayoutGrid, Share2, History, MoreVertical, Trash2, FolderInput, ChevronLeft, Menu, AlignJustify, Star, MessageSquare } from "lucide-react";
+import { Otter } from "@/components/otter";
 import { ShareDialog } from "@/components/share-dialog";
 import { CollaboratorAvatar, type Collaborator } from "@/components/collaborator-avatar";
 import { NoteHistory } from "@/components/note-history";
@@ -16,6 +17,9 @@ import { useT } from "@/i18n";
 import { useLayoutControls } from "@/context/layout-context";
 import { AnimatePresence, motion } from "motion/react";
 import { popover } from "@/lib/motion";
+import { useTouchDevice } from "@/lib/touch-device";
+import type { EditorAiContext } from "@/lib/ai-context";
+import { AI_ENABLED } from "@/lib/ai-enabled";
 
 const Editor = lazy(() => import("@/components/editor").then((m) => ({ default: m.Editor })));
 
@@ -145,6 +149,8 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
 
     const [showShare, setShowShare] = useState(false);
     const [showComments, setShowComments] = useState(false);
+    const [showAssistant, setShowAssistant] = useState(false);
+    const touchDevice = useTouchDevice();
     const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
     const [showHistory, setShowHistory] = useState(false);
     const [showMenu, setShowMenu] = useState(false);
@@ -156,6 +162,7 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
     // Save guard: blocks editor saves during restore
     // so the old editor's unmount flush can't overwrite restored content
     const saveGuardRef = useRef(false);
+    const aiContextRef = useRef<EditorAiContext | null>(null);
 
     const standalone = !!shareToken;
     const note = standalone ? undefined : notes.find((n) => n.id === id);
@@ -222,8 +229,33 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
         navigate("/", { viewTransition: true });
     }, [effectiveFolderId, selectFolder, navigate, from]);
 
+    const toggleComments = () => {
+        if (showComments) {
+            setShowComments(false);
+            return;
+        }
+        setShowAssistant(false);
+        setShowComments(true);
+    };
+
+    const toggleAssistant = () => {
+        if (showAssistant) {
+            setShowAssistant(false);
+            return;
+        }
+        setShowComments(false);
+        setShowAssistant(true);
+    };
+
     useHotkeys(standalone ? [] : [
-        { key: "escape", handler: handleBack, allowInInput: true },
+        {
+            key: "escape",
+            handler: () => {
+                if (showAssistant && !touchDevice) setShowAssistant(false);
+                else handleBack();
+            },
+            allowInInput: true,
+        },
     ]);
 
     const layout = useLayoutControls();
@@ -234,6 +266,7 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
     const noteTitle = note?.title || noteMeta?.title;
     const permission = noteMeta?.permission ?? (shared ? "view" : "owner");
     const canManage = !standalone && permission === "owner";
+    const canUseAssistant = AI_ENABLED && canManage && !touchDevice;
     const canEdit = permission === "edit" || permission === "owner";
     const isViewOnly = !canEdit || accessRevoked;
 
@@ -395,7 +428,7 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                     )}
 
                     <button
-                        onClick={() => setShowComments((v) => !v)}
+                        onClick={toggleComments}
                         aria-pressed={showComments}
                         className={`h-8 w-8 inline-flex items-center justify-center rounded-lg hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]/70 transition-colors ${showComments ? "text-[var(--color-ink)] bg-[var(--color-sidebar-active)]/70" : ""}`}
                         title={t("editor.comments.title")}
@@ -460,10 +493,40 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                 {/* Document */}
                 <div className="flex-1 flex flex-col">
                     <Suspense fallback={<div className="flex items-center justify-center min-h-[60vh] text-sm text-[var(--color-ink-muted)]">{t("editor.note.loadingEditor")}</div>}>
-                        <Editor key={`${id}-${editorKey}`} noteId={id} shareToken={shareToken} readOnly={isViewOnly} folderId={folderId} saveGuardRef={saveGuardRef} initialMeta={noteMeta} onContentReset={handleContentReset} onCollaboratorsChange={setCollaborators} onAccessRevoked={handleAccessRevoked} commentsOpen={showComments} />
+                        <Editor
+                            key={`${id}-${editorKey}`}
+                            noteId={id}
+                            shareToken={shareToken}
+                            readOnly={isViewOnly}
+                            folderId={folderId}
+                            saveGuardRef={saveGuardRef}
+                            initialMeta={noteMeta}
+                            onContentReset={handleContentReset}
+                            onCollaboratorsChange={setCollaborators}
+                            onAccessRevoked={handleAccessRevoked}
+                            commentsOpen={showComments}
+                            assistantOpen={showAssistant && canUseAssistant}
+                            noteTitle={noteTitle}
+                            onCloseAssistant={() => setShowAssistant(false)}
+                            aiContextRef={AI_ENABLED ? aiContextRef : undefined}
+                        />
                     </Suspense>
                 </div>
             </div>
+
+            {canUseAssistant && !showAssistant && (
+                <button
+                    type="button"
+                    onClick={toggleAssistant}
+                    aria-pressed={showAssistant}
+                    aria-label={t("ai.title")}
+                    data-ai-assistant-trigger
+                    className="kern-ai-floating-trigger"
+                >
+                    <span className="kern-ai-floating-label">{t("ai.title")}</span>
+                    <Otter />
+                </button>
+            )}
 
             <AnimatePresence>{showShare && <ShareDialog key={id} documentTitle={noteTitle} noteId={id} onClose={() => setShowShare(false)} collaborators={collaborators} />}</AnimatePresence>
             {showHistory && (

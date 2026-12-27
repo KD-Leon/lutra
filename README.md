@@ -66,6 +66,8 @@ Run **one Lutra server per data directory** behind an HTTPS reverse proxy with W
 
 [Deployment guide](docs/deployment.md) · [Bare Node.js](docs/deployment.md#3-bare-nodejs) · [Backups and restore](docs/deployment.md#4-backups) · [Upgrades](docs/deployment.md#5-upgrades)
 
+The AI assistant on a note page can connect to Codex or Claude Code installed on your computer. The bridge does not require Magpie; installation and security boundaries are covered in the [Local AI Bridge guide](docs/local-ai-bridge.md).
+
 <details>
 <summary><strong>Deploy with Docker Compose</strong></summary>
 

@@ -1,3 +1,4 @@
+import enAi from "./locales/en/ai";
 import enAuth from "./locales/en/auth";
 import enConnect from "./locales/en/connect";
 import enCommon from "./locales/en/common";
@@ -11,6 +12,7 @@ import enShare from "./locales/en/share";
 import enShortcuts from "./locales/en/shortcuts";
 import enSidebar from "./locales/en/sidebar";
 import enTrash from "./locales/en/trash";
+import zhAi from "./locales/zh/ai";
 import zhAuth from "./locales/zh/auth";
 import zhConnect from "./locales/zh/connect";
 import zhCommon from "./locales/zh/common";
@@ -27,6 +29,7 @@ import zhTrash from "./locales/zh/trash";
 
 const enMessages = {
 	common: enCommon,
+	ai: enAi,
 	connect: enConnect,
 	sidebar: enSidebar,
 	editor: enEditor,
@@ -43,6 +46,7 @@ const enMessages = {
 
 const zhMessages = {
 	common: zhCommon,
+	ai: zhAi,
 	connect: zhConnect,
 	sidebar: zhSidebar,
 	editor: zhEditor,

@@ -64,6 +64,8 @@ npm run dev
 
 [部署指南（英文）](docs/deployment.md) · [直接用 Node.js 部署](docs/deployment.md#3-bare-nodejs) · [备份与恢复](docs/deployment.md#4-backups) · [升级](docs/deployment.md#5-upgrades)
 
+笔记页的 AI 助手可以连接本机已安装的 Codex 或 Claude Code。Bridge 不依赖 Magpie，安装和安全边界见[本地 AI Bridge 指南](docs/local-ai-bridge.md)。
+
 <details>
 <summary><strong>使用 Docker Compose 部署</strong></summary>
 

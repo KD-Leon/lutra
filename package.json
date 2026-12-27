@@ -11,9 +11,13 @@
 		"dev:hot": "vite --host localhost --port 5174 --strictPort",
 		"build": "vite build && npm run build:server",
 		"build:server": "esbuild src/server/node.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/node.js",
-		"start": "node dist/server/node.js"
+		"start": "node dist/server/node.js",
+		"predev": "node scripts/publish-bridge.mjs",
+		"prebuild": "node scripts/publish-bridge.mjs"
 	},
 	"dependencies": {
+		"@assistant-ui/react": "^0.16.0",
+		"@assistant-ui/react-markdown": "^0.14.31",
 		"@aws-sdk/client-s3": "^3.1197.0",
 		"@better-auth/passkey": "^1.5.6",
 		"@blocknote/core": "^0.59.0",
@@ -41,6 +45,7 @@
 		"mdast-util-gfm": "^3.1.0",
 		"micromark-extension-gfm": "^3.0.0",
 		"motion": "^15.0.3",
+		"openai": "^7.82.1",
 		"prosemirror-state": "^1.4.4",
 		"prosemirror-view": "^1.45.0",
 		"radix-ui": "^1.9.1",

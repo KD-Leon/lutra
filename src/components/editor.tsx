@@ -1,7 +1,8 @@
 import { collaboratorImage } from "@/lib/lutra-account";
-import { memo, useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { lazy, memo, Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { useCreateBlockNote, RenderInPortalElement } from "@blocknote/react";
 import { CommentMarkers } from "./comment-markers";
+import { NoteReview } from "./note-review";
 import { CommentsSidebarPanel } from "./comments-sidebar";
 import { BlockNoteView } from "@blocknote/mantine";
 import { createUserStore, type BlockNoteEditor } from "@blocknote/core";
@@ -30,8 +31,11 @@ import type { Note } from "@/lib/adapter";
 import { hashStr } from "@/lib/note-style";
 import { useLanguage, useT } from "@/i18n";
 import { useIsDark } from "@/lib/dark-mode";
+import type { EditorAiContext } from "@/lib/ai-context";
+import { AI_ENABLED } from "@/lib/ai-enabled";
 
 type EditorInstance = BlockNoteEditor;
+const AiAssistant = lazy(() => import("@/components/ai-assistant").then((module) => ({ default: module.AiAssistant })));
 
 function useCollaborators(awareness: Awareness, localClientId: number, users: ReturnType<typeof createUserStore>) {
     const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
@@ -163,7 +167,7 @@ function hasMeaningfulContent(json: any): boolean {
     return found;
 }
 
-function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean }) {
+function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onCloseAssistant, aiContextRef }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
     const t = useT();
     const language = useLanguage();
     const dark = useIsDark();
@@ -276,7 +280,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         dictionary,
         isEditable: !readOnlyRef.current,
         uploadFile: (file: File) => uploadImageFile(file, noteId, shareToken),
-        extensions: [CommentsExtension({ threadStore: commentThreadStore, resolveUsers: userStore }), CommentMarkers()],
+        extensions: [CommentsExtension({ threadStore: commentThreadStore, resolveUsers: userStore }), CommentMarkers(), ...(AI_ENABLED ? [NoteReview()] : [])],
         collaboration: {
             fragment: ydoc.getXmlFragment("default"),
             provider: { awareness: provider.awareness },
@@ -289,6 +293,37 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     useEffect(() => {
         editor.isEditable = !readOnly;
     }, [editor, readOnly]);
+
+    const assistantAvailable = Boolean(user?.id && aiContextRef && onCloseAssistant);
+    const assistantMountedRef = useRef(false);
+    if (assistantOpen && assistantAvailable) assistantMountedRef.current = true;
+
+    useEffect(() => {
+        if (!aiContextRef) return;
+        const context: EditorAiContext = {
+            noteId,
+            readBlocks: () => {
+                const blocks = editor.document.map((block) => ({
+                    id: block.id,
+                    markdown: editor.blocksToMarkdownLossy([block]).trim(),
+                }));
+                // The blank line kept at the end of a note isn't a place to add after.
+                let end = blocks.length;
+                while (end > 0 && !blocks[end - 1]!.markdown) end -= 1;
+                return end > 0 ? blocks.slice(0, end) : blocks;
+            },
+            readSelectionText: () => {
+                const { doc, selection } = editor.prosemirrorState;
+                if (selection.empty) return "";
+                return doc.textBetween(selection.from, selection.to, "\n\n", "\n").trim();
+            },
+            review: editor.getExtension(NoteReview)!.handle,
+        };
+        aiContextRef.current = context;
+        return () => {
+            if (aiContextRef.current === context) aiContextRef.current = null;
+        };
+    }, [editor, aiContextRef]);
 
     const ensureSession = useCallback(async () => {
         if (shared || readOnlyRef.current) return null;
@@ -635,7 +670,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     return (
         <div
             style={placeholderVars}
-            className="relative mx-auto w-full max-w-[1120px]"
+            className={`relative mx-auto w-full ${assistantOpen ? "max-w-[1240px]" : "max-w-[1120px]"}`}
             data-font="sans"
         >
             <div className="flex flex-col md:flex-row items-start gap-4">
@@ -687,6 +722,28 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                         aria-label={t("editor.comments.title")}
                         className="w-full md:w-80 shrink-0 sticky bottom-2 z-10 md:bottom-auto md:top-16 rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] shadow-card overflow-x-hidden max-h-[38dvh] md:max-h-[calc(100vh-7rem)] overflow-y-auto"
                     />
+                )}
+
+                {assistantMountedRef.current && user?.id && aiContextRef && onCloseAssistant && (
+                    <div className={assistantOpen ? "contents" : "hidden"}>
+                        <Suspense
+                            fallback={
+                                <aside
+                                    aria-label={t("ai.title")}
+                                    className="kern-ai-panel kern-ai-panel--loading flex w-full shrink-0 items-center justify-center rounded-2xl border p-6 text-sm text-[var(--color-ink-muted)] md:sticky md:top-16 md:w-[360px] xl:w-[380px]"
+                                >
+                                    {t("common.loading")}
+                                </aside>
+                            }
+                        >
+                            <AiAssistant
+                                userId={user.id}
+                                noteTitle={noteTitle}
+                                editorContext={aiContextRef}
+                                onClose={onCloseAssistant!}
+                            />
+                        </Suspense>
+                    </div>
                 )}
             </div>
         </div>
