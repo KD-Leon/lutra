@@ -10,6 +10,8 @@ dist/
 /.next/
 /out/
 /.open-next
+/src-tauri/target
+/src-tauri/gen/schemas
 
 # Local backend data (SQLite databases + uploaded media)
 /data/

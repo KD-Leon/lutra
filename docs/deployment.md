@@ -225,7 +225,11 @@ For web builds, pass the API origin to Docker/Vite:
   hostname; the web client sends `credentials: "include"` and CORS allows only
   the configured frontend origin.
 - Security headers (CSP, `X-Content-Type-Options`, `X-Frame-Options`,
-  `Referrer-Policy`, HSTS on HTTPS) are set for every response.
+  `Referrer-Policy`, HSTS on HTTPS) are set for every response. `connect-src`
+  allows `'self'`, the configured API origin, `https:`, loopback HTTP
+  (`http://127.0.0.1:*`, `http://localhost:*`, for the local AI Bridge) and
+  `ws:`/`wss:` so user-configured OpenAI-compatible endpoints work from the
+  browser; plain HTTP to non-loopback hosts stays blocked.
 - CORS allows only the configured origins.
 - Account deletion removes SQLite files, media objects, and version snapshots.
 - Expired anonymous accounts are removed by the maintenance job (see

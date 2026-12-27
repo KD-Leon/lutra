@@ -2,12 +2,14 @@ import type { ChatCompletionTool, ChatCompletionMessageParam } from "openai/reso
 import { apiUrl } from "./cloud-config";
 import type { AiRequestContext } from "./ai-context";
 import type { NoteBlock, NoteChange } from "./note-edits";
+import { noteContentToMarkdown } from "./note-export";
 
 export type AgentStep = {
 	id: string;
 	name: string;
 	status: "running" | "complete" | "error";
 	summary: string;
+	detail?: string;
 };
 
 export type AgentProposal = {
@@ -180,7 +182,7 @@ export async function executeAgentTool(name: string, args: unknown, context: Age
 		if (!/^[A-Za-z0-9_-]{1,128}$/.test(id)) throw new Error("The note id is invalid.");
 		const note = objectValue(await fetchJson(`/api/notes/${encodeURIComponent(id)}`, context.signal));
 		if (!note) throw new Error("The note was not found.");
-		const content = stringValue(note.content);
+		const content = noteContentToMarkdown(stringValue(note.content));
 		return { result: { id, title: stringValue(note.title), content: content.slice(0, 50_000), truncated: content.length > 50_000 } };
 	}
 	const changes = parseChanges(input, context.requestContext.blocks ?? []);

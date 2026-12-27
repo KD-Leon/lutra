@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>鹈鹕骑自行车</title>
+<style>
+  *{box-sizing:border-box} body{margin:0;min-height:100vh;overflow:hidden;background:#bfe8ff;font-family:system-ui,-apple-system,"PingFang SC",sans-serif;color:#18324a}
+  .scene{position:relative;width:100vw;height:100vh;min-height:520px;overflow:hidden;background:linear-gradient(#9bdcff 0 62%,#8dcc69 62%)}
+  .sun{position:absolute;right:11%;top:9%;width:110px;height:110px;border-radius:50%;background:#ffd76a;box-shadow:0 0 0 18px #ffd76a33,0 0 60px #fff0a8}
+  .cloud{position:absolute;width:150px;height:35px;border-radius:40px;background:#fff9;filter:blur(.2px);animation:drift 24s linear infinite}
+  .cloud:before,.cloud:after{content:"";position:absolute;border-radius:50%;background:#fff}
+  .cloud:before{width:55px;height:55px;left:28px;bottom:8px}.cloud:after{width:72px;height:72px;left:68px;bottom:4px}
+  .c1{top:18%;left:-180px}.c2{top:31%;left:-260px;transform:scale(.68);animation-duration:32s;animation-delay:-12s}
+  @keyframes drift{to{left:110%}}
+  .road{position:absolute;left:0;right:0;bottom:0;height:38%;background:#d9e4d5;clip-path:polygon(0 27%,100% 0,100% 100%,0 100%)}
+  .road-line{position:absolute;left:-10%;bottom:18%;width:120%;height:7px;background:repeating-linear-gradient(90deg,#ffffff 0 90px,transparent 90px 170px);transform:rotate(-2deg);opacity:.8}
+  .hill{position:absolute;bottom:35%;width:75vw;height:25vh;background:#79bd68;border-radius:50% 50% 0 0;opacity:.85}.hill.left{left:-18vw}.hill.right{right:-20vw;background:#65ad67}
+  .bike{position:absolute;left:50%;top:54%;width:390px;height:270px;transform:translate(-50%,-50%);animation:ride 1.2s ease-in-out infinite alternate}
+  @keyframes ride{to{transform:translate(-50%,-53%)}}
+  .wheel{position:absolute;bottom:16px;width:132px;height:132px;border:7px solid #263b4d;border-radius:50%;background:radial-gradient(circle,#fff 0 5px,transparent 6px),conic-gradient(from 0deg,#526b7a 0 1deg,transparent 1deg 30deg);box-shadow:inset 0 0 0 4px #b9d1dc;animation:spin .65s linear infinite}
+  .wheel:after{content:"";position:absolute;inset:14px;border:2px solid #6f8794;border-radius:50%}.back{left:9px}.front{right:9px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .frame{position:absolute;left:72px;bottom:74px;width:245px;height:105px;border-left:7px solid #ee684c;border-bottom:7px solid #ee684c;transform:skew(-12deg)}
+  .frame:before{content:"";position:absolute;left:75px;top:-2px;width:7px;height:104px;background:#ee684c;transform:rotate(32deg);transform-origin:bottom}.frame:after{content:"";position:absolute;left:75px;top:0;width:170px;height:7px;background:#ee684c;transform:rotate(-29deg);transform-origin:left}
+  .handle{position:absolute;right:18px;bottom:125px;width:52px;height:8px;background:#263b4d;transform:rotate(-18deg);border-radius:5px}.handle:before{content:"";position:absolute;right:0;top:-17px;width:7px;height:25px;background:#263b4d;transform:rotate(25deg)}
+  .seat{position:absolute;left:82px;bottom:178px;width:52px;height:11px;border-radius:10px;background:#263b4d;transform:rotate(-4deg)}
+  .pedal{position:absolute;left:160px;bottom:109px;width:53px;height:53px;border:5px solid #263b4d;border-radius:50%;animation:pedal .65s linear infinite}.pedal:before,.pedal:after{content:"";position:absolute;left:20px;top:-4px;width:5px;height:53px;background:#263b4d;transform:rotate(45deg)}.pedal:after{transform:rotate(-45deg)}
+  @keyframes pedal{to{transform:rotate(360deg)}}
+  .pelican{position:absolute;left:92px;top:4px;width:190px;height:185px;animation:bob .65s ease-in-out infinite alternate}.pelican *{position:absolute}
+  @keyframes bob{to{transform:translateY(-4px)}}
+  .body{left:38px;top:48px;width:103px;height:105px;border-radius:55% 48% 50% 55%;background:#f5f2e9;border:4px solid #314453;transform:rotate(-8deg)}
+  .wing{left:50px;top:71px;width:77px;height:58px;border-radius:70% 30% 65% 35%;background:#d8e3df;border:4px solid #314453;transform:rotate(18deg);transform-origin:top left;animation:flap 1.3s ease-in-out infinite}.wing:after{content:"";left:14px;top:14px;width:52px;height:3px;background:#8da9aa;transform:rotate(-18deg);box-shadow:0 12px #8da9aa,0 24px #8da9aa}
+  @keyframes flap{50%{transform:rotate(28deg)}to{transform:rotate(12deg)}}
+  .head{left:61px;top:12px;width:75px;height:70px;border-radius:50%;background:#f7f5ec;border:4px solid #314453}.eye{left:44px;top:23px;width:9px;height:9px;background:#172b3b;border-radius:50%}.eye:after{content:"";position:absolute;left:2px;top:1px;width:3px;height:3px;background:white;border-radius:50%}
+  .beak{left:-50px;top:29px;width:78px;height:38px;background:#ef9c55;border:4px solid #314453;border-radius:75% 18% 35% 55%;transform:rotate(8deg);z-index:2}.beak:after{content:"";position:absolute;left:8px;top:19px;width:59px;height:3px;background:#b96d3c;transform:rotate(-4deg)}
+  .neck{left:67px;top:64px;width:48px;height:68px;background:#e9dfd0;border:4px solid #314453;border-radius:45%;transform:rotate(15deg);z-index:-1}
+  .leg{left:81px;top:137px;width:8px;height:46px;background:#ef9c55;border:3px solid #314453;transform:rotate(10deg)}.leg.two{left:117px;transform:rotate(-8deg)}
+  .foot{left:73px;top:177px;width:28px;height:8px;background:#ef9c55;border:3px solid #314453;border-radius:8px;transform:rotate(8deg)}.foot.two{left:110px;transform:rotate(-8deg)}
+  .title{position:absolute;left:50%;top:8%;transform:translateX(-50%);text-align:center}.title h1{margin:0;font-size:clamp(28px,5vw,58px);letter-spacing:.08em;color:#17364f;text-shadow:3px 3px #fff8}.title p{margin:10px 0 0;color:#315d72;font-size:15px}
+  .badge{position:absolute;bottom:28px;left:50%;transform:translateX(-50%);padding:10px 17px;border:2px solid #315d72;border-radius:999px;background:#ffffffaa;font-size:13px}
+</style></head>
+<body><main class="scene"><div class="sun"></div><div class="cloud c1"></div><div class="cloud c2"></div><div class="hill left"></div><div class="hill right"></div><div class="road"><div class="road-line"></div></div><div class="title"><h1>鹈鹕出发！</h1><p>今天也要骑得比风快一点</p></div><div class="bike"><div class="wheel back"></div><div class="wheel front"></div><div class="frame"></div><div class="seat"></div><div class="handle"></div><div class="pedal"></div><div class="pelican"><div class="neck"></div><div class="body"></div><div class="wing"></div><div class="head"></div><div class="eye"></div><div class="beak"></div><div class="leg"></div><div class="leg two"></div><div class="foot"></div><div class="foot two"></div></div></div><div class="badge">CSS 动画 · 无需 JavaScript</div></main></body></html>

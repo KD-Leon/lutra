@@ -25,6 +25,7 @@ import {
 import { MarkdownTextPrimitive } from "@assistant-ui/react-markdown";
 import {
 	AlertCircle,
+	Brain,
 	Check,
 	ChevronDown,
 	Copy,
@@ -91,6 +92,60 @@ function AssistantMarkdown() {
 	);
 }
 
+function StreamingTextPart() {
+	const running = useAuiState((state) => state.part.status?.type === "running");
+	return (
+		<div className={running ? "kern-ai-streaming" : undefined}>
+			<AssistantMarkdown />
+		</div>
+	);
+}
+
+function ThinkingBlock() {
+	const t = useT();
+	const part = useAuiState((state) => state.part);
+	const text = part.type === "reasoning" ? part.text : "";
+	const streaming = part.status?.type === "running";
+	const [manualOpen, setManualOpen] = useState<boolean | null>(null);
+	const open = manualOpen ?? streaming;
+	const startRef = useRef<number | null>(streaming ? Date.now() : null);
+	const [elapsed, setElapsed] = useState<number | null>(null);
+
+	useEffect(() => {
+		if (streaming) {
+			if (startRef.current === null) startRef.current = Date.now();
+			const timer = window.setInterval(() => {
+				if (startRef.current !== null) setElapsed((Date.now() - startRef.current) / 1000);
+			}, 1000);
+			setElapsed((Date.now() - startRef.current) / 1000);
+			return () => window.clearInterval(timer);
+		}
+		if (startRef.current !== null) setElapsed((Date.now() - startRef.current) / 1000);
+	}, [streaming]);
+
+	return (
+		<div className={`kern-ai-thinking ${streaming ? "kern-ai-thinking--running" : ""}`}>
+			<button
+				type="button"
+				className="kern-ai-thinking-toggle"
+				aria-expanded={open}
+				onClick={() => setManualOpen(!open)}
+			>
+				{streaming ? <Loader2 size={13} className="animate-spin" /> : <Brain size={13} />}
+				<span className="kern-ai-thinking-label">
+					{streaming ? t("ai.thinking.running") : elapsed !== null && elapsed >= 1 ? t("ai.thinking.doneIn", { seconds: Math.max(1, Math.round(elapsed)) }) : t("ai.thinking.done")}
+				</span>
+				<ChevronDown size={13} className={`kern-ai-thinking-chevron ${open ? "kern-ai-thinking-chevron--open" : ""}`} />
+			</button>
+			{open && (
+				<div className="kern-ai-thinking-body">
+					<div className="kern-ai-thinking-text">{text}</div>
+				</div>
+			)}
+		</div>
+	);
+}
+
 function UserText() {
 	return <MessagePartPrimitive.Text />;
 }
@@ -145,7 +200,7 @@ function AssistantMessage() {
 			</div>
 			<AgentSteps />
 			<div className="kern-ai-assistant-content min-w-0">
-				<MessagePrimitive.Parts components={{ Text: AssistantMarkdown }} />
+				<MessagePrimitive.Parts components={{ Text: StreamingTextPart, Reasoning: ThinkingBlock }} />
 				{proposal && !(stopped && proposal.status === "writing") && (
 					<NoteProposalCard proposal={proposal} review={review} reviewId={reviewId} />
 				)}
@@ -170,6 +225,7 @@ function AssistantMessage() {
 function AgentSteps() {
 	const t = useT();
 	const steps = useAuiState((state) => state.message.metadata.custom.agentSteps as AgentStep[] | undefined);
+	const messageRunning = useAuiState((state) => state.message.status?.type === "running");
 	if (!steps?.length) return null;
 	const labels: Record<string, string> = {
 		understand_request: t("ai.agent.tools.understand_request"),
@@ -181,20 +237,49 @@ function AgentSteps() {
 	};
 	return (
 		<ol className="kern-ai-agent-trace" aria-label={t("ai.agent.traceLabel")}>
-			{steps.map((step) => (
+			{steps.map((step) => {
+				const detail = step.detail ?? (step.name === "read_note" ? step.summary.startsWith("title:") ? step.summary.slice(6) : "" : "");
+				const summaryBadge = step.name === "search_notes" && step.summary.startsWith("count:")
+					? `${step.summary.slice(6)} ${t("ai.agent.notes")}`
+					: step.name === "propose_note_edits" && step.summary.startsWith("changes:")
+						? `${step.summary.slice(8)} ${t("ai.agent.changes")}`
+						: "";
+				const runningLabel = step.name === "search_notes"
+					? t("ai.agent.status.searching")
+					: step.name === "read_note"
+						? t("ai.agent.status.reading")
+						: step.name === "propose_note_edits"
+							? t("ai.agent.status.proposing")
+							: step.name === "compose_answer"
+								? t("ai.agent.status.writing")
+								: t("ai.agent.status.understanding");
+				return (
 				<li key={step.id} className={`kern-ai-agent-step kern-ai-agent-step--${step.status}`}>
 					<span className="kern-ai-agent-step-mark">
-						{step.status === "running" ? <Loader2 size={12} className="animate-spin" /> : step.status === "error" ? <AlertCircle size={12} /> : <Check size={12} />}
+						{step.status === "running" ? <span className="kern-ai-step-pulse" aria-hidden="true" /> : step.status === "error" ? <AlertCircle size={12} /> : <Check size={12} />}
 					</span>
 					<span className="kern-ai-agent-step-copy">
-						<strong>{labels[step.name] ?? step.name}</strong>
+						<strong className={step.status === "running" ? "kern-ai-shimmer" : undefined}>
+							{step.status === "running" ? runningLabel : labels[step.name] ?? step.name}
+						</strong>
 						<small>{step.status === "running" ? t("ai.agent.running") : step.status === "error" ? t("ai.agent.failed") : t("ai.agent.done")}</small>
 					</span>
-					{step.name === "search_notes" && step.summary.startsWith("count:") && <span className="kern-ai-agent-result">{step.summary.slice(6)} {t("ai.agent.notes")}</span>}
-					{step.name === "read_note" && step.summary.startsWith("title:") && <span className="kern-ai-agent-result truncate">{step.summary.slice(6)}</span>}
-					{step.name === "propose_note_edits" && step.summary.startsWith("changes:") && <span className="kern-ai-agent-result">{step.summary.slice(8)} {t("ai.agent.changes")}</span>}
+					{detail && step.status === "running" && <span className="kern-ai-agent-detail truncate">{detail}</span>}
+					{summaryBadge && <span className="kern-ai-agent-result">{summaryBadge}</span>}
+					{step.name === "read_note" && step.status === "complete" && detail && <span className="kern-ai-agent-result truncate">{detail}</span>}
 				</li>
-			))}
+			);})}
+			{messageRunning && steps.every((s) => s.status !== "running") && (
+				<li className="kern-ai-agent-step kern-ai-agent-step--running kern-ai-agent-step--pending">
+					<span className="kern-ai-agent-step-mark">
+						<span className="kern-ai-step-pulse" aria-hidden="true" />
+					</span>
+					<span className="kern-ai-agent-step-copy">
+						<strong className="kern-ai-shimmer">{t("ai.thinking.running")}</strong>
+						<small>{t("ai.agent.running")}</small>
+					</span>
+				</li>
+			)}
 		</ol>
 	);
 }
@@ -397,7 +482,6 @@ function EmptyThread({
 			</div>
 			<div className="text-center">
 				<h3 className="kern-ai-intro-title">{t("ai.empty.title")}</h3>
-				<p className="kern-ai-intro-text mx-auto max-w-[260px]">{t("ai.empty.description")}</p>
 			</div>
 			<div className="mt-5 grid gap-1.5">
 				{suggestions.map((suggestion) => {

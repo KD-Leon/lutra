@@ -119,7 +119,7 @@ function buildAppCsp(): string {
         "font-src 'self' data: https://fonts.gstatic.com",
         `img-src 'self' data: blob: https:${extra}`,
         `media-src 'self' blob:${extra}`,
-        `connect-src 'self'${extra} ws: wss:`,
+        `connect-src 'self'${extra} https: http://127.0.0.1:* http://localhost:* ws: wss:`,
         "worker-src 'self' blob:",
         "frame-ancestors 'none'",
         "base-uri 'self'",
@@ -726,6 +726,7 @@ export async function buildApp(services: Services) {
         const { id: noteId } = req.params as { id: string };
         const session = await services.auth.getSession(toWebRequest(req));
         if (!session || session.user.isAnonymous) return reply.code(403).type("text/plain; charset=utf-8").send("Sign in to publish notes");
+        services.auth.ensureProfile(session.user.id);
         const { published } = (req.body ?? {}) as { published: boolean };
         if (typeof published !== "boolean") return reply.code(400).type("text/plain; charset=utf-8").send("Invalid published flag");
         // The notes store syncs media publication flags atomically after the
@@ -975,6 +976,7 @@ ${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
         if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
         if (session.user.isAnonymous) return reply.code(403).type("text/plain; charset=utf-8").send("Sign in to set up a public page");
         const body = (req.body ?? {}) as any;
+        services.auth.ensureProfile(session.user.id);
         services.auth.updateProfile({
             userId: session.user.id,
             username: body.username,
@@ -989,7 +991,7 @@ ${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
     app.get("/api/profile", async (req, reply) => {
         const session = await services.auth.getSession(toWebRequest(req));
         if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
-        const data = services.auth.getProfile(session.user.id);
+        const data = session.user.isAnonymous ? services.auth.getProfile(session.user.id) : services.auth.ensureProfile(session.user.id);
         if (!data) {
             return reply.send({
                 userId: session.user.id, username: null, pageTitle: "My Notes",

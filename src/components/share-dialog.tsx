@@ -135,6 +135,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     const [profile, setProfile] = useState<Profile | null>(null);
     const [profileFailed, setProfileFailed] = useState(false);
     const [publishing, setPublishing] = useState(false);
+    const [unpublishConfirm, setUnpublishConfirm] = useState(false);
 
     // Export tab state
     const [exportBusy, setExportBusy] = useState<string | null>(null);
@@ -255,6 +256,8 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
         try {
             await flushNote(noteId);
             await adapter.publishNote(noteId, true);
+            const nextProfile = await adapter.getProfile().catch(() => null);
+            if (nextProfile) setProfile(nextProfile);
             if (isPublished) toast.success(t("share.publish.updated"));
             patchNote(noteId, { published: 1, published_title: note?.title, published_at: Math.floor(Date.now() / 1000) });
         } catch (e) {
@@ -273,6 +276,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
         try {
             await adapter.publishNote(noteId, false);
             patchNote(noteId, { published: 0, published_title: null });
+            setUnpublishConfirm(false);
             if (initialTab === "publish") onClose();
         } catch (e) {
             console.error("Unpublish failed:", e);
@@ -397,7 +401,6 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
         { id: "export", label: t("share.tabs.export") },
     ];
 
-    const cardClass = "rounded-[15px] bg-[var(--color-paper)]/55 p-[15px]";
     const rowClass = "w-full h-[42px] flex items-center gap-2.5 rounded-[10px] bg-[var(--color-paper)]/60 px-3.5 text-left text-[13px] text-[var(--color-ink)] transition-colors hover:bg-[var(--color-card)] disabled:opacity-50";
     const primary = "flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--color-ink)] px-4 text-sm font-medium text-[var(--color-paper)] transition-[opacity,scale] duration-150 hover:opacity-90 motion-safe:active:scale-[0.98] disabled:opacity-40";
     const iconButton = "inline-grid size-9 shrink-0 place-items-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]";
@@ -415,9 +418,10 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
 
     return (
         <SharePanel onClose={onClose} onDismissNotice={() => {
-            if (!confirm && !manual) return false;
+            if (!confirm && !manual && !unpublishConfirm) return false;
             setConfirm(undefined);
             setManual("");
+            setUnpublishConfirm(false);
             return true;
         }}>
             <div className="flex items-center gap-2 px-4 pt-3">
@@ -439,6 +443,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
                                 setTab({ tab: item.id, fromHeight: reduced ? undefined : body.current?.offsetHeight });
                                 setManual("");
                                 setConfirm(undefined);
+                                setUnpublishConfirm(false);
                                 setCopied(null);
                             }}
                             className="relative h-9 flex-1 rounded-lg text-sm text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)] aria-pressed:font-medium aria-pressed:text-[var(--color-ink)]">
@@ -577,86 +582,149 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
 
                     {tab === "publish" && (
                         <div className="px-4 pb-4">
-                            <section className={cardClass}>
-                                <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-ink)]">
-                                    <Globe size={15} strokeWidth={1.8} className="text-[var(--color-ink-muted)]" />
-                                    {t("share.publish.heading")}
-                                </div>
-                                <p className="mt-1 text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
-                                    {t("share.publish.description")}
-                                </p>
-
-                                <div className="mt-3 rounded-[12px] border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] shadow-[var(--shadow-hairline)] px-3.5 py-3.5">
-                                    <div className="break-words text-sm font-bold tracking-[-0.01em] text-[var(--color-ink)]">
-                                        {title}
-                                    </div>
-                                    {previewLines.length > 0 ? (
-                                        <div className="mt-2 space-y-1 break-words text-xs leading-[1.7] text-[var(--color-ink-muted)]">
-                                            {previewLines.map((line, i) => (
-                                                <div key={i} className={i === 0 ? "text-[var(--color-ink)]/75" : ""}>{line}</div>
-                                            ))}
-                                        </div>
-                                    ) : (
-                                        <div className="mt-3 h-10 rounded-[8px] bg-[var(--color-paper)]/70" />
-                                    )}
-                                </div>
-
-                                <button
-                                    onClick={handlePublish}
-                                    disabled={publishing}
-                                    className={primary + " mt-3 w-full"}
-                                >
-                                    {publishing && <Loader2 size={13} className="motion-safe:animate-spin" />}
-                                    {publishing ? t("share.publish.creating") : isPublished ? t("share.publish.update") : t("share.publish.createLink")}
-                                </button>
-                                {isPublished ? (
-                                    <div className="mt-3 space-y-2.5">
-                                        {profileFailed ? (
-                                            <p role="alert" className="text-xs">
-                                                {t("settings.publicSection.loadFailed")} <button className="underline" onClick={() => setProfileFailed(false)}>{t("common.retry")}</button>
+                            <section className="overflow-hidden rounded-2xl border border-[var(--color-border-warm)]/70 bg-[var(--color-paper)]/45">
+                                <div className="px-4 pb-4 pt-4 sm:px-5 sm:pt-5">
+                                    <div className="flex items-start gap-3">
+                                        <span className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-[10px] bg-[var(--color-card)] text-[var(--color-ink-muted)] shadow-[var(--shadow-hairline)]">
+                                            <Globe size={16} strokeWidth={1.7} />
+                                        </span>
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-2">
+                                                <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">
+                                                    {t("share.publish.heading")}
+                                                </h2>
+                                                {isPublished && (
+                                                    <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-400">
+                                                        {t("share.publish.liveOnWeb")}
+                                                    </span>
+                                                )}
+                                            </div>
+                                            <p className="mt-1 text-[11.5px] leading-[1.55] text-[var(--color-ink-muted)]">
+                                                {t("share.publish.description")}
                                             </p>
-                                        ) : !profile ? (
-                                            <p role="status" className="text-xs">{t("common.loading")}</p>
-                                        ) : publicUrl ? (
-                                            <div className="flex items-center gap-1.5 rounded-[9px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] px-3 h-9">
-                                                <span className="flex-1 text-[11.5px] text-[var(--color-ink)] truncate font-mono">
-                                                    {publicUrl.replace(/^https?:\/\//, "")}
-                                                </span>
-                                                <button
-                                                    onClick={copyPublicUrl}
-                                                    className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)] shrink-0"
-                                                    title={t("share.publish.copyLink")}
-                                                >
-                                                    {copied === "public" ? <Check size={13} className="text-[var(--color-ink)]" /> : <Copy size={13} />}
-                                                </button>
-                                                <a
-                                                    href={publicUrl}
-                                                    target="_blank"
-                                                    rel="noopener noreferrer"
-                                                    className="p-1 rounded hover:bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)] shrink-0"
-                                                    title={t("share.publish.open")}
-                                                >
-                                                    <ExternalLink size={13} />
-                                                </a>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div className="border-t border-[var(--color-border-warm)]/60 px-4 py-4 sm:px-5">
+                                    <div className="rounded-xl border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] px-4 py-3.5 shadow-[var(--shadow-hairline)]">
+                                        <div className="break-words text-[13.5px] font-semibold leading-snug tracking-[-0.01em] text-[var(--color-ink)]">
+                                            {title}
+                                        </div>
+                                        {previewLines.length > 0 ? (
+                                            <div className="mt-2 space-y-1 break-words text-[11.5px] leading-[1.65] text-[var(--color-ink-muted)]">
+                                                {previewLines.map((line, i) => (
+                                                    <div key={i} className={i === 0 ? "text-[var(--color-ink)]/75" : ""}>{line}</div>
+                                                ))}
                                             </div>
                                         ) : (
-                                            <p className="text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
-                                                {t("share.publish.usernameBefore")}{" "}
-                                                <a href="/settings/public" className="underline">{t("share.publish.publicPageSettings")}</a>{" "}
-                                                {t("share.publish.usernameAfter")}
-                                            </p>
+                                            <div className="mt-3 h-9 rounded-lg bg-[var(--color-paper)]/70" />
                                         )}
-                                        <button
-                                            onClick={handleUnpublish}
-                                            disabled={publishing}
-                                            className="text-[11.5px] text-[var(--color-danger)] hover:underline transition-colors disabled:opacity-50"
-                                        >
-                                            {t("share.publish.unpublish")}
-                                        </button>
                                     </div>
-                                ) : isAnonymous && (
-                                    <p className="mt-3 text-[11px] text-[var(--color-ink-muted)]">{t("share.publish.needAccount")}</p>
-                                )}
+                                </div>
+
+                                <div className="border-t border-[var(--color-border-warm)]/60 px-4 py-4 sm:px-5">
+                                    <button
+                                        onClick={handlePublish}
+                                        disabled={publishing || (!profile && !isAnonymous)}
+                                        className={primary + " w-full"}
+                                    >
+                                        {publishing && <Loader2 size={13} className="motion-safe:animate-spin" />}
+                                        {publishing
+                                            ? t("share.publish.creating")
+                                            : !profile && !isAnonymous
+                                                ? t("common.loading")
+                                                : isPublished
+                                                    ? t("share.publish.update")
+                                                    : t("share.publish.createLink")}
+                                    </button>
+                                    {isPublished ? (
+                                        <div className="mt-3">
+                                            {profileFailed ? (
+                                                <p role="alert" className="text-[11.5px] text-[var(--color-danger)]">
+                                                    {t("settings.publicSection.loadFailed")} <button className="underline underline-offset-2" onClick={() => setProfileFailed(false)}>{t("common.retry")}</button>
+                                                </p>
+                                            ) : !profile ? (
+                                                <p role="status" className="text-[11.5px] text-[var(--color-ink-muted)]">{t("common.loading")}</p>
+                                            ) : publicUrl ? (
+                                                <ShareReveal>
+                                                    <div className="flex min-h-10 items-center gap-2 rounded-xl border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] px-3 shadow-[var(--shadow-hairline)]">
+                                                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-[var(--color-ink-muted)]">
+                                                            {publicUrl.replace(/^https?:\/\//, "")}
+                                                        </span>
+                                                        <button
+                                                            onClick={copyPublicUrl}
+                                                            className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]"
+                                                            title={t("share.publish.copyLink")}
+                                                        >
+                                                            {copied === "public" ? <Check size={13} className="text-emerald-600 dark:text-emerald-400" /> : <Copy size={13} />}
+                                                        </button>
+                                                        <a
+                                                            href={publicUrl}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="grid size-7 shrink-0 place-items-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]"
+                                                            title={t("share.publish.open")}
+                                                        >
+                                                            <ExternalLink size={13} />
+                                                        </a>
+                                                    </div>
+                                                </ShareReveal>
+                                            ) : (
+                                                <ShareReveal>
+                                                    <p className="flex items-center gap-2 px-1 text-[11.5px] text-[var(--color-ink-muted)]">
+                                                        <span className="size-1.5 shrink-0 rounded-full bg-[var(--color-ink-muted)]/45 motion-safe:animate-pulse" />
+                                                        {t("share.publish.linkPreparing")}
+                                                    </p>
+                                                </ShareReveal>
+                                            )}
+                                            <AnimatePresence initial={false} mode="wait">
+                                                {!unpublishConfirm ? (
+                                                    <ShareReveal key="unpublish">
+                                                        <div className="mt-3 flex justify-end border-t border-[var(--color-border-warm)]/60 pt-3">
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setUnpublishConfirm(true)}
+                                                                disabled={publishing}
+                                                                className="text-[11.5px] text-[var(--color-ink-muted)] underline decoration-transparent underline-offset-2 transition-[color,text-decoration-color] hover:text-[var(--color-danger)] hover:decoration-current disabled:opacity-50"
+                                                            >
+                                                                {t("share.publish.unpublish")}
+                                                            </button>
+                                                        </div>
+                                                    </ShareReveal>
+                                                ) : (
+                                                    <ShareReveal key="confirm-unpublish">
+                                                        <div role="alert" className="mt-3 rounded-xl border border-[var(--color-danger)]/15 bg-[var(--color-danger)]/[0.045] px-3 py-3">
+                                                            <p className="text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">
+                                                                {t("share.publish.unpublishHint")}
+                                                            </p>
+                                                            <div className="mt-3 flex justify-end gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setUnpublishConfirm(false)}
+                                                                    disabled={publishing}
+                                                                    className="h-8 rounded-lg px-3 text-[11.5px] text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-card)] hover:text-[var(--color-ink)] disabled:opacity-50"
+                                                                >
+                                                                    {t("common.cancel")}
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => void handleUnpublish()}
+                                                                    disabled={publishing}
+                                                                    className="h-8 rounded-lg bg-[var(--color-danger)] px-3 text-[11.5px] font-medium text-white transition-opacity hover:opacity-85 disabled:opacity-50"
+                                                                >
+                                                                    {publishing ? t("common.saving") : t("share.publish.confirmUnpublish")}
+                                                                </button>
+                                                            </div>
+                                                        </div>
+                                                    </ShareReveal>
+                                                )}
+                                            </AnimatePresence>
+                                        </div>
+                                    ) : isAnonymous && (
+                                        <p className="mt-3 text-[11px] text-[var(--color-ink-muted)]">{t("share.publish.needAccount")}</p>
+                                    )}
+                                </div>
                             </section>
                         </div>
                     )}

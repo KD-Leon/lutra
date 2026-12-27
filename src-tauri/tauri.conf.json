@@ -1,0 +1,31 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kern Bridge",
+  "version": "0.1.0",
+  "identifier": "com.kern.bridge",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:5174",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist/client"
+  },
+  "app": {
+    "withGlobalTauri": false,
+    "windows": [{ "label": "main", "title": "Kern Bridge", "width": 420, "height": 280, "visible": false }]
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg"],
+    "resources": ["../bridge/lutra-bridge.mjs"],
+    "macOS": {
+      "dmg": {
+        "windowSize": { "width": 660, "height": 400 },
+        "appPosition": { "x": 180, "y": 170 },
+        "applicationFolderPosition": { "x": 480, "y": 170 }
+      }
+    }
+  },
+  "plugins": {
+    "deep-link": { "desktop": { "schemes": ["lutra"] } }
+  }
+}

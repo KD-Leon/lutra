@@ -70,11 +70,11 @@ const settings = {
 	publicSection: {
 		description: "Set up the public page that others can visit.",
 		pageDetails: "Page details",
-		usernameHint: "3–30 characters: lowercase letters, numbers, or hyphens.",
+		usernameHint: "Generated automatically. You can change it anytime using 3–30 lowercase letters, numbers, or hyphens.",
 		usernameInvalid: "Use 3–30 lowercase letters, numbers, or hyphens.",
 		usernameTaken: "That username is already taken.",
 		usernameUnavailable: "That username can't be used.",
-		noPublicLink: "Set a username to get a public page link.",
+		noPublicLink: "Your public page link will appear here.",
 		unsaved: "Unsaved changes",
 		allSaved: "All changes saved",
 		pageStyle: "Page style",

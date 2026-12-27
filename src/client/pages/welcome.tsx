@@ -1,3 +1,4 @@
+import { useEffect, useRef } from "react";
 import { createRoot } from "react-dom/client";
 import { ArrowRight, ArrowUp, ArrowUpRight, ArrowDown, Globe, PenLine } from "lucide-react";
 import { BrandMark } from "@/components/brand";
@@ -15,6 +16,70 @@ const previews = import.meta.glob<string>("../../../docs/editor-*.webp", {
 function StartWriting() {
     const t = useT();
     return <a className="river-action" href="/">{t("home.welcome.start")} <ArrowRight size={19} /></a>;
+}
+
+const aiProviders = [
+    { name: "OpenAI", icon: "https://cdn.jsdelivr.net/npm/simple-icons@latest/icons/openai.svg" },
+    { name: "Anthropic", icon: "https://cdn.simpleicons.org/anthropic" },
+    { name: "Google Gemini", icon: "https://cdn.simpleicons.org/googlegemini" },
+    { name: "Mistral AI", icon: "https://cdn.simpleicons.org/mistralai" },
+    { name: "GitHub Copilot", icon: "https://cdn.simpleicons.org/githubcopilot" },
+];
+
+function AIProvidersSection() {
+    const t = useT();
+    const sectionRef = useRef<HTMLElement | null>(null);
+
+    useEffect(() => {
+        const section = sectionRef.current;
+        if (!section) return;
+
+        section.classList.add("is-ready");
+        if (!("IntersectionObserver" in window)) {
+            section.classList.add("is-visible");
+            return;
+        }
+
+        const observer = new IntersectionObserver(([entry]) => {
+            if (!entry.isIntersecting) return;
+            section.classList.add("is-visible");
+            observer.disconnect();
+        }, { threshold: .24 });
+
+        observer.observe(section);
+        return () => observer.disconnect();
+    }, []);
+
+    return (
+        <section ref={sectionRef} id="ai" className="river-ai-section" aria-labelledby="ai-title">
+            <div className="river-ai-section-copy">
+                <span className="river-ai-kicker">AI / 05</span>
+                <h2 id="ai-title">{t("home.welcome.ai.title")}</h2>
+                <p>{t("home.welcome.ai.lead")}</p>
+                <ul>
+                    <li>{t("home.welcome.ai.p1")}</li>
+                    <li>{t("home.welcome.ai.p2")}</li>
+                    <li>{t("home.welcome.ai.p3")}</li>
+                </ul>
+            </div>
+            <div className="river-ai-panel" aria-label="AI providers">
+                <div className="river-ai-panel-heading">
+                    <span>{t("home.welcome.ai.providers")}</span>
+                    <span className="river-ai-status"><i /> {t("home.welcome.ai.ready")}</span>
+                </div>
+                <div className="river-ai-provider-grid">
+                    {aiProviders.map((provider) => (
+                        <div className="river-ai-provider" key={provider.name}>
+                            <span className="river-ai-provider-icon"><img src={provider.icon} alt="" /></span>
+                            <span className="river-ai-provider-name">{provider.name}</span>
+                            <ArrowUpRight className="river-ai-provider-arrow" size={16} aria-hidden="true" />
+                        </div>
+                    ))}
+                </div>
+                <div className="river-ai-panel-foot">{t("home.welcome.ai.panelFoot")}</div>
+            </div>
+        </section>
+    );
 }
 
 function Welcome() {
@@ -46,10 +111,11 @@ function Welcome() {
                     <p>{t("home.welcome.description")}</p>
                     <div>
                         <StartWriting />
-                        <a href="#editor"><ArrowDown size={18} />{t("home.welcome.explore")}</a>
+                        <a href="#ai"><ArrowDown size={18} />{t("home.welcome.explore")}</a>
                     </div>
                 </div>
             </section>
+            <AIProvidersSection />
             <section id="editor" className="river-section">
                 <PenLine size={28} />
                 <h2>{t("home.welcome.together")}</h2>

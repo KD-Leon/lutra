@@ -34,6 +34,7 @@ import type { Profile } from "@/lib/adapter";
 import { setDarkMode, useIsDark } from "@/lib/dark-mode";
 import { setLanguage, useLanguage, useT } from "@/i18n";
 import type { Language } from "@/i18n";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 
 type SectionKey = "account" | "appearance" | "public" | "ai";
 
@@ -49,7 +50,7 @@ const FONT_OPTIONS = [
     { value: "mono", fontFamily: "ui-monospace, Menlo, monospace", labelKey: "settings.fontMono" },
 ] as const;
 
-const USERNAME_PATTERN = /^[a-z0-9-]{3,30}$/;
+const USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
 const RULED_LINES_KEY = "kern-show-lines";
 
 function readSection(section: string | undefined): SectionKey {
@@ -561,6 +562,7 @@ function AppearanceSection() {
 
 function PublicPageSection() {
     const t = useT();
+    const reduced = useReducedMotion();
     const adapter = useAdapter();
     const navigate = useNavigate();
     const { user } = useAuth();
@@ -666,6 +668,12 @@ function PublicPageSection() {
         || profile.colorMode !== savedProfile.colorMode;
     const publicUrl = savedProfile.username ? adapter.getPublicPageUrl(savedProfile.username) : null;
 
+    const reveal = (delay: number) => ({
+        initial: reduced ? false : { opacity: 0, y: 10 },
+        animate: { opacity: 1, y: 0 },
+        transition: { duration: 0.38, delay, ease: [0.22, 1, 0.36, 1] as const },
+    });
+
     const updateDraft = (patch: Partial<Profile>) => {
         setProfile((current) => (current ? { ...current, ...patch } : current));
         setSaved(false);
@@ -700,10 +708,40 @@ function PublicPageSection() {
         }
     };
 
-    const inputClassName = "w-full rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-paper)] px-3.5 py-2.5 text-[13.5px] text-[var(--color-ink)] outline-none transition-colors placeholder:text-[var(--color-ink-muted)]/60 focus:border-[var(--color-accent)]";
+    const inputClassName = "w-full rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-paper)] px-3.5 py-2.5 text-[13.5px] text-[var(--color-ink)] outline-none transition-[border-color,box-shadow,background-color] duration-200 placeholder:text-[var(--color-ink-muted)]/60 focus:border-[var(--color-accent)] focus:bg-[var(--color-card)] focus:shadow-[0_0_0_4px_var(--color-sidebar-active)]";
 
     return (
         <div className="space-y-6">
+            <motion.div {...reveal(0)} className="relative overflow-hidden rounded-2xl border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] px-4 py-4 shadow-card sm:px-5 sm:py-5">
+                <div className="absolute inset-x-0 top-0 h-px bg-[var(--color-ink)]/10" />
+                <div className="flex items-start gap-3">
+                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--color-paper)] text-[var(--color-ink-muted)] shadow-hairline">
+                        <Globe size={17} strokeWidth={1.7} />
+                    </span>
+                    <div className="min-w-0 flex-1">
+                        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--color-ink-muted)]">{t("settings.nav.publicPage")}</p>
+                        <h2 className="mt-1 truncate text-[17px] font-semibold tracking-[-0.02em] text-[var(--color-ink)]">
+                            {profile.pageTitle || t("settings.publicSection.pageDetails")}
+                        </h2>
+                        <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--color-ink-muted)]">
+                            {profile.pageDescription || t("settings.publicSection.description")}
+                        </p>
+                    </div>
+                </div>
+                <div className="mt-4 flex min-w-0 items-center gap-2 border-t border-[var(--color-border-warm)]/60 pt-3">
+                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${publicUrl ? "bg-emerald-500" : "bg-[var(--color-ink-muted)]/40"}`} />
+                    {publicUrl ? (
+                        <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="group inline-flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--color-accent)] transition-opacity hover:opacity-70">
+                            <span className="truncate">{publicUrl}</span>
+                            <ExternalLink size={12} className="shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
+                        </a>
+                    ) : (
+                        <span className="text-[12px] text-[var(--color-ink-muted)]">{t("settings.publicSection.noPublicLink")}</span>
+                    )}
+                </div>
+            </motion.div>
+
+            <motion.div {...reveal(0.06)}>
             <Group label={t("settings.publicSection.pageDetails")}>
                 <Card className="divide-y divide-[var(--color-border-warm)]/60">
                     <div className="space-y-2 px-4 py-4 sm:px-5">
@@ -711,7 +749,7 @@ function PublicPageSection() {
                             {t("settings.username")}
                         </label>
                         <div
-                            className={`flex items-center overflow-hidden rounded-xl border bg-[var(--color-paper)] transition-colors focus-within:border-[var(--color-accent)] ${
+                            className={`flex items-center overflow-hidden rounded-xl border bg-[var(--color-paper)] transition-[border-color,box-shadow,background-color] duration-200 focus-within:border-[var(--color-accent)] focus-within:bg-[var(--color-card)] focus-within:shadow-[0_0_0_4px_var(--color-sidebar-active)] ${
                                 usernameInvalid ? "border-red-500/60" : "border-[var(--color-border-warm)]"
                             }`}
                         >
@@ -780,7 +818,9 @@ function PublicPageSection() {
                     </div>
                 </Card>
             </Group>
+            </motion.div>
 
+            <motion.div {...reveal(0.12)}>
             <Group label={t("settings.publicSection.pageStyle")}>
                 <Card className="divide-y divide-[var(--color-border-warm)]/60">
                     <Row
@@ -815,21 +855,26 @@ function PublicPageSection() {
                     />
                 </Card>
             </Group>
+            </motion.div>
 
-            <div className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-2xl border border-[var(--color-border-warm)]/70 bg-[var(--color-card)]/95 px-4 py-3 shadow-card backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <motion.div layout transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-2xl border border-[var(--color-border-warm)]/70 bg-[var(--color-card)]/95 px-4 py-3 shadow-card backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-5">
                 <div className="min-w-0 flex-1">
-                    {saveError ? (
-                        <p role="alert" className="text-[13px] text-red-500">{saveError}</p>
-                    ) : saved ? (
-                        <p className="flex items-center gap-1.5 text-[13px] text-[var(--color-ink)]">
-                            <Check size={14} />
-                            {t("settings.saved")}
-                        </p>
-                    ) : (
-                        <p className="text-[13px] text-[var(--color-ink-muted)]">
-                            {dirty ? t("settings.publicSection.unsaved") : t("settings.publicSection.allSaved")}
-                        </p>
-                    )}
+                    <AnimatePresence initial={false} mode="wait">
+                        {saveError ? (
+                            <motion.p key="save-error" role="alert" className="text-[13px] text-red-500" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
+                                {saveError}
+                            </motion.p>
+                        ) : saved ? (
+                            <motion.p key="saved" className="flex items-center gap-1.5 text-[13px] text-[var(--color-ink)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
+                                <Check size={14} />
+                                {t("settings.saved")}
+                            </motion.p>
+                        ) : (
+                            <motion.p key={dirty ? "dirty" : "clean"} className="text-[13px] text-[var(--color-ink-muted)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
+                                {dirty ? t("settings.publicSection.unsaved") : t("settings.publicSection.allSaved")}
+                            </motion.p>
+                        )}
+                    </AnimatePresence>
                 </div>
                 <div className="flex flex-wrap items-center gap-3">
                     {publicUrl && (
@@ -848,7 +893,7 @@ function PublicPageSection() {
                         {saved ? t("settings.saved") : saving ? t("settings.saving") : t("settings.save")}
                     </PrimaryButton>
                 </div>
-            </div>
+            </motion.div>
         </div>
     );
 }

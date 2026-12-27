@@ -70,10 +70,10 @@ const share = {
 		liveOnWeb: "Live on the web",
 		copyLink: "Copy link",
 		open: "Open",
-		usernameBefore: "Set a username in",
-		publicPageSettings: "Public Page Settings",
-		usernameAfter: "to get a public URL.",
+		linkPreparing: "Your public link is being prepared and will appear here shortly.",
 		unpublish: "Unpublish",
+		unpublishHint: "This removes the note from your public page. Your draft will be kept.",
+		confirmUnpublish: "Confirm unpublish",
 	},
 	export: {
 		working: "Exporting...",

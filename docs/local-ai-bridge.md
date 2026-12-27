@@ -43,3 +43,5 @@ node ~/.lutra-bridge/lutra-bridge.mjs remove
 ## 当前边界
 
 Bridge 是本机适配层。它不会替用户登录 Codex 或 Claude Code，也不会为用户提供模型服务。CLI 没有登录、模型不可用或网络不可达时，Lutra 会显示连接失败，详细原因写入 `~/.lutra-bridge/log.txt`。
+
+网页端以非流式请求（`stream: false`）调用 Bridge，Bridge 会把 CLI 的完整回答聚合成一个标准的 OpenAI `chat.completion` JSON 响应返回；只有调用方显式传 `stream: true` 时，Bridge 才返回 `text/event-stream`。从 HTTPS 页面连接本机 Bridge 时，浏览器会做私有网络预检，Bridge 的 `OPTIONS` 响应会返回 `Access-Control-Allow-Private-Network: true`。

@@ -9,6 +9,8 @@
 		"backup": "node scripts/backup.mjs",
 		"dev:server": "tsx watch src/server/node.ts",
 		"dev:hot": "vite --host localhost --port 5174 --strictPort",
+		"bridge:desktop:dev": "cargo tauri dev",
+		"bridge:desktop:build": "cargo tauri build",
 		"build": "vite build && npm run build:server",
 		"build:server": "esbuild src/server/node.ts --bundle --platform=node --format=esm --packages=external --outfile=dist/server/node.js",
 		"start": "node dist/server/node.js",

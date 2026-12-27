@@ -137,6 +137,18 @@ test('nothing is granted without the user choosing Allow on the Lutra page', asy
     assert.equal((await token(second)).json().error, 'invalid_grant');
 });
 
+test('the page CSP lets the AI assistant reach local Bridge and HTTPS model APIs', async t => {
+    const { send } = await fixture(t);
+    const csp = (await send('GET', '/')).headers['content-security-policy'];
+    assert.ok(csp, 'expected a Content-Security-Policy header');
+    const connectSrc = csp.split(';').map(part => part.trim()).find(part => part.startsWith('connect-src '));
+    assert.ok(connectSrc, 'expected a connect-src directive');
+    for (const allowed of ['https:', 'http://127.0.0.1:*', 'http://localhost:*']) {
+        assert.ok(connectSrc.split(/\s+/).includes(allowed), `connect-src is missing ${allowed}: ${connectSrc}`);
+    }
+    assert.ok(!connectSrc.split(/\s+/).includes('http:'), 'plain HTTP to remote hosts must stay blocked');
+});
+
 test('tokens are stored as hashes, renew in parallel and stop when disconnected', async t => {
     const { dir, services, guest, connect, token, mcp, send } = await fixture(t);
     const owner = await guest();

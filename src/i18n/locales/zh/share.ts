@@ -72,10 +72,10 @@ export default {
 		liveOnWeb: "已在网络上公开",
 		copyLink: "复制链接",
 		open: "打开",
-		usernameBefore: "在",
-		publicPageSettings: "公开页面设置",
-		usernameAfter: "中设置用户名以获取公开链接。",
+		linkPreparing: "公开链接正在准备中，稍后会显示在这里。",
 		unpublish: "取消公开",
+		unpublishHint: "取消公开后，这篇文档会从公开页面移除，草稿仍会保留。",
+		confirmUnpublish: "确认取消公开",
 	},
 	export: {
 		working: "正在导出…",

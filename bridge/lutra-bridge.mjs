@@ -28,7 +28,7 @@ const AGENTS = {
         name: "Codex",
         command: "codex",
         start: (model) => ({
-            args: ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--web-search", "disabled", "--no-subagents", ...CODEX_TOOLS_OFF.flatMap((feature) => ["--disable", feature]), ...(model !== DEFAULT_MODEL ? ["--model", model] : []), "-"],
+            args: ["exec", "--json", "--ephemeral", "--skip-git-repo-check", "--sandbox", "read-only", "--web-search", "disabled", "--no-subagents", "-c", "mcp_servers={}", ...CODEX_TOOLS_OFF.flatMap((feature) => ["--disable", feature]), ...(model !== DEFAULT_MODEL ? ["--model", model] : []), "-"],
             env: {},
         }),
         read: readCodexEvent,
@@ -46,14 +46,24 @@ const AGENTS = {
 
 export function readCodexEvent(event) {
     if (event.type === "item.completed" && event.item?.type === "agent_message") return { text: event.item.text };
+    if (event.type === "item.completed" && event.item?.type === "reasoning" && event.item?.text) return { reasoning: event.item.text };
+    if (event.type === "item.delta" && event.item?.type === "agent_message" && event.delta) return { text: event.delta };
+    if (event.type === "item.delta" && event.item?.type === "reasoning" && event.delta) return { reasoning: event.delta };
     if (event.type === "turn.failed") return { error: event.error?.message || "Codex failed" };
     if (event.type === "error") return { error: event.message || "Codex failed" };
     return {};
 }
 
 export function readClaudeEvent(event) {
+    if (event.type === "stream_event" && event.event?.delta?.type === "thinking_delta") return { reasoning: event.event.delta.thinking };
     if (event.type === "stream_event" && event.event?.delta?.type === "text_delta") return { text: event.event.delta.text };
     if (event.type === "result" && event.is_error) return { error: event.result || "Claude Code failed" };
+    if (event.type === "assistant" && event.message?.content) {
+        const blocks = event.message.content.filter((block) => block?.type === "text" || block?.type === "thinking");
+        return {
+            __blocks: blocks.map((block) => ({ text: block.type === "text" ? block.text : undefined, reasoning: block.type === "thinking" ? block.thinking : undefined })),
+        };
+    }
     return {};
 }
 
@@ -120,7 +130,7 @@ async function readBody(req) {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-function answer(res, agent, model, prompt) {
+export function answer(res, agent, model, prompt, stream = false) {
     return new Promise((resolve) => {
         const { args, env } = agent.start(model);
         const child = spawn(agent.command, args, { cwd: WORK, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
@@ -128,16 +138,39 @@ function answer(res, agent, model, prompt) {
         let stderr = "";
         let pending = "";
         let answered = false;
+        let output = "";
+        let reasoningOutput = "";
+        let sawStreamDelta = false;
+        const fallbackBlocks = [];
         const chunk = (delta, finishReason = null) => {
             if (!res.headersSent) res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-store" });
             res.write(`data: ${JSON.stringify({ id: "lutra", object: "chat.completion.chunk", created: 0, model, choices: [{ index: 0, delta, finish_reason: finishReason }] })}\n\n`);
         };
+        const pushPiece = (delta) => {
+            if (delta.reasoning) {
+                reasoningOutput += delta.reasoning;
+                if (stream) chunk({ reasoning_content: delta.reasoning });
+            }
+            if (delta.text) {
+                output += delta.text;
+                if (stream) chunk({ content: delta.text });
+            }
+        };
         const readLine = (line) => {
             let event;
             try { event = JSON.parse(line); } catch { return; }
-            const { text, error } = agent.read(event);
+            const parsed = agent.read(event);
+            const { error } = parsed;
             if (error) failure = error;
-            if (text) { answered = true; chunk({ content: text }); }
+            if (parsed.__blocks) {
+                fallbackBlocks.push(...parsed.__blocks);
+                return;
+            }
+            if (parsed.text || parsed.reasoning) {
+                sawStreamDelta = true;
+                answered = true;
+                pushPiece(parsed);
+            }
         };
         res.on("close", () => child.kill());
         child.stdin.on("error", () => {});
@@ -151,6 +184,12 @@ function answer(res, agent, model, prompt) {
         child.on("error", (error) => { failure = error.message; });
         child.on("close", (code) => {
             readLine(pending);
+            if (!sawStreamDelta && fallbackBlocks.length > 0) {
+                for (const block of fallbackBlocks) {
+                    if (block.text || block.reasoning) answered = true;
+                    pushPiece(block);
+                }
+            }
             resolve();
             if (res.destroyed) return;
             if (code !== 0 || failure || !answered) {
@@ -159,8 +198,23 @@ function answer(res, agent, model, prompt) {
                 else sendJson(res, 502, { error: { message: failure || `${agent.name} gave no answer` } });
                 return;
             }
-            chunk({}, "stop");
-            res.end("data: [DONE]\n\n");
+            if (stream) {
+                chunk({}, "stop");
+                res.end("data: [DONE]\n\n");
+            } else {
+                res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+                res.end(JSON.stringify({
+                    id: "lutra",
+                    object: "chat.completion",
+                    created: Math.floor(Date.now() / 1000),
+                    model,
+                    choices: [{
+                        index: 0,
+                        message: { role: "assistant", content: output, ...(reasoningOutput ? { reasoning_content: reasoningOutput } : {}) },
+                        finish_reason: "stop",
+                    }],
+                }));
+            }
         });
     });
 }
@@ -175,6 +229,7 @@ export function createBridge({ sites, agents, start = answer }) {
         if (req.method === "OPTIONS") {
             res.setHeader("Access-Control-Allow-Methods", "GET, POST");
             res.setHeader("Access-Control-Allow-Headers", req.headers["access-control-request-headers"] ?? "");
+            res.setHeader("Access-Control-Allow-Private-Network", "true");
             res.writeHead(204);
             return res.end();
         }
@@ -191,7 +246,7 @@ export function createBridge({ sites, agents, start = answer }) {
             if (!agent || !listed?.models.some((entry) => entry.id === model) || !Array.isArray(body.messages)) return sendJson(res, 404, { error: { message: "This agent or model is not available." } });
             if (runs >= MAX_RUNS) return sendJson(res, 429, { error: { message: "Too many answers at once." } });
             runs += 1;
-            try { await start(res, agent, model, writePrompt(body.messages)); } finally { runs -= 1; }
+            try { await start(res, agent, model, writePrompt(body.messages), body.stream === true); } finally { runs -= 1; }
         } catch (error) {
             console.error(error.message);
             if (!res.headersSent) sendJson(res, 500, { error: { message: "The bridge could not answer." } });

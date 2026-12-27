@@ -63,6 +63,11 @@ export default {
 	status: {
 		generating: "正在生成",
 	},
+	thinking: {
+		running: "正在思考",
+		done: "已完成思考",
+		doneIn: "已思考 {seconds} 秒",
+	},
 	agent: {
 		traceLabel: "Agent 执行轨迹",
 		running: "执行中",
@@ -70,6 +75,13 @@ export default {
 		failed: "失败",
 		notes: "篇笔记",
 		changes: "处修改",
+		status: {
+			understanding: "正在理解需求",
+			searching: "正在搜索笔记",
+			reading: "正在读取笔记",
+			proposing: "正在准备修改建议",
+			writing: "正在组织回答",
+		},
 		tools: { understand_request: "理解请求", search_notes: "搜索笔记", read_note: "读取笔记", get_current_note: "读取当前笔记", propose_note_edits: "生成修改提案", compose_answer: "整理回答" },
 	},
 	errors: {

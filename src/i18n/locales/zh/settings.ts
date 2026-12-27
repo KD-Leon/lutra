@@ -72,11 +72,11 @@ export default {
 	publicSection: {
 		description: "设置其他人可以访问的公开页面。",
 		pageDetails: "页面信息",
-		usernameHint: "3–30 位小写字母、数字或连字符。",
+		usernameHint: "已自动生成，可随时修改。支持 3–30 位小写字母、数字或连字符。",
 		usernameInvalid: "请使用 3–30 位小写字母、数字或连字符。",
 		usernameTaken: "该用户名已被占用。",
 		usernameUnavailable: "该用户名不可用。",
-		noPublicLink: "设置用户名后会生成公开页面链接。",
+		noPublicLink: "公开页面链接会显示在这里。",
 		unsaved: "有未保存的更改",
 		allSaved: "所有更改已保存",
 		pageStyle: "页面样式",

@@ -12,6 +12,23 @@ import { authBaseUrl, betterAuthSecret, passkeyRpId, publicOrigin, trustedOrigin
 
 export type SharePermission = "view" | "edit" | "collab";
 
+const PUBLIC_USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
+const PUBLIC_USERNAME_MAX_LENGTH = 30;
+const PUBLIC_USERNAME_RESERVED = new Set([
+    "www", "api", "auth", "app", "admin", "mail", "smtp", "ftp", "ns1", "ns2", "cdn", "static",
+]);
+
+function publicUsernameSlug(value: string | null | undefined): string {
+    return (value || "")
+        .normalize("NFKD")
+        .toLowerCase()
+        .replace(/[\u0300-\u036f]/g, "")
+        .replace(/[^a-z0-9]+/g, "-")
+        .replace(/^-+|-+$/g, "")
+        .slice(0, PUBLIC_USERNAME_MAX_LENGTH)
+        .replace(/-+$/g, "");
+}
+
 export interface AuthServiceOptions {
     onAnonymousLink?: (anonymousUserId: string, targetUserId: string) => void | Promise<void>;
 }
@@ -428,6 +445,50 @@ export class AuthService {
 
     // --- Profile ---
 
+    /**
+     * Give every signed-in account a stable public-page address. The name is
+     * only used as a starting point, so users can still choose a different
+     * address later from Public page settings.
+     */
+    ensureProfile(userId: string): any | null {
+        const existing = this.getProfile(userId);
+        if (existing?.username) return existing;
+
+        const row = this.handle_.sql.exec(`SELECT name FROM "user" WHERE id = ?`, userId).toArray()[0] as { name?: string } | undefined;
+        if (!row) return existing;
+
+        return this.handle_.db.transaction(() => {
+            const current = this.getProfile(userId);
+            if (current?.username) return current;
+
+            const fromName = publicUsernameSlug(row.name);
+            const compactId = userId.toLowerCase().replace(/[^a-z0-9]/g, "");
+            const fallback = `user-${compactId.slice(0, 24) || "page"}`;
+            const seed = fromName.length >= 3 && PUBLIC_USERNAME_PATTERN.test(fromName) && !PUBLIC_USERNAME_RESERVED.has(fromName)
+                ? fromName
+                : fallback;
+
+            let username = seed;
+            let suffix = 2;
+            while (PUBLIC_USERNAME_RESERVED.has(username) || this.handle_.sql.exec(
+                `SELECT 1 FROM "profile" WHERE username = ? AND user_id != ?`, username, userId
+            ).toArray().length > 0) {
+                const suffixText = `-${suffix++}`;
+                username = `${seed.slice(0, PUBLIC_USERNAME_MAX_LENGTH - suffixText.length)}${suffixText}`;
+            }
+
+            this.handle_.sql.exec(
+                `INSERT INTO "profile" (user_id, username, updated_at)
+                 VALUES (?, ?, unixepoch())
+                 ON CONFLICT(user_id) DO UPDATE SET
+                    username = COALESCE(profile.username, excluded.username),
+                    updated_at = unixepoch()`,
+                userId, username,
+            );
+            return this.getProfile(userId);
+        })();
+    }
+
     updateProfile(input: {
         userId: string;
         username?: string | null;
@@ -441,9 +502,8 @@ export class AuthService {
         const cleanColorMode = ["light", "dark", "system"].includes(colorMode || "") ? colorMode! : "light";
         let cleanUsername: string | null = null;
         if (username) {
-            const RESERVED = ["www", "api", "auth", "app", "admin", "mail", "smtp", "ftp", "ns1", "ns2", "cdn", "static"];
             const clean = username.trim().toLowerCase();
-            if (!/^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/.test(clean) || RESERVED.includes(clean)) {
+            if (!PUBLIC_USERNAME_PATTERN.test(clean) || PUBLIC_USERNAME_RESERVED.has(clean)) {
                 throw new HttpError(400, "Invalid username");
             }
             cleanUsername = clean;

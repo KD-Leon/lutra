@@ -61,6 +61,11 @@ const ai = {
 	status: {
 		generating: "Generating",
 	},
+	thinking: {
+		running: "Thinking",
+		done: "Thought process",
+		doneIn: "Thought for {seconds}s",
+	},
 	agent: {
 		traceLabel: "Agent execution trace",
 		running: "Running",
@@ -68,6 +73,13 @@ const ai = {
 		failed: "Failed",
 		notes: "notes",
 		changes: "changes",
+		status: {
+			understanding: "Understanding request",
+			searching: "Searching notes",
+			reading: "Reading note",
+			proposing: "Preparing note changes",
+			writing: "Writing answer",
+		},
 		tools: { understand_request: "Understand request", search_notes: "Search notes", read_note: "Read note", get_current_note: "Read current note", propose_note_edits: "Prepare note changes", compose_answer: "Compose answer" },
 	},
 	errors: {
