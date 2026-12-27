@@ -13,6 +13,8 @@ import { UserNotesService } from '../src/server/notes-service.ts';
 import { SocketHub } from '../src/server/realtime.ts';
 import { LocalDiskStorage } from '../src/server/storage.ts';
 import { renderContentHtml } from '../src/lib/content-html.ts';
+import { buildMarkdown, noteContentToMarkdown } from '../src/lib/note-export.ts';
+import { renderPublicPage, renderPublicNote } from '../src/server/public-page.ts';
 
 function fixture(t) {
     const dir = mkdtempSync(join(tmpdir(), 'lutra-'));
@@ -26,7 +28,7 @@ function fixture(t) {
         assert.equal(result.status, 200, `${method} ${path}`);
         return result.json();
     };
-    function connect(permission = 'owner') {
+    function connect(permission = 'owner', noteId = 'n') {
         const doc = new Y.Doc();
         const socket = new EventEmitter();
         socket.close = () => socket.emit('close');
@@ -34,7 +36,7 @@ function fixture(t) {
             const decoder = decoding.createDecoder(data);
             if (decoding.readVarUint(decoder) === 0) sync.readSyncMessage(decoder, encoding.createEncoder(), doc, socket);
         };
-        store.attachWebSocket(socket, 'n', permission, permission);
+        store.attachWebSocket(socket, noteId, permission, permission);
         function send(write, payload) {
             const encoder = encoding.createEncoder();
             encoding.writeVarUint(encoder, 0);
@@ -80,7 +82,7 @@ test('an image without any text persists on first sync and can be published', as
     owner.close();
     await request('/notes/n/published', { published: true }, 'PATCH');
     const { content } = await request('/public-notes/n');
-    assert.match(renderContentHtml(content, { skipFirst: true }), /<img src="\/api\/media\/aaa\/file"/);
+    assert.match(renderContentHtml(content), /<img src="\/api\/media\/aaa\/file"/);
 });
 
 test('a delayed editor autosave cannot overwrite the last WebSocket update after close', async t => {
@@ -231,4 +233,123 @@ test('upgrading legacy published notes captures the old public copy only once', 
     } finally {
         reopened.shutdown();
     }
+});
+
+function headingBody(heading, paragraph) {
+    return JSON.stringify({
+        type: 'doc',
+        content: [{
+            type: 'blockGroup',
+            content: [
+                { type: 'blockContainer', content: [{ type: 'heading', attrs: { level: 1 }, content: [{ type: 'text', text: heading }] }] },
+                { type: 'blockContainer', content: [{ type: 'paragraph', content: [{ type: 'text', text: paragraph }] }] },
+            ],
+        }],
+    });
+}
+
+test('editing the independent title updates saved rows and never comes from body blocks', async t => {
+    const { request, connect } = fixture(t);
+    await request('/notes', { id: 'n', title: 'Initial title', content: body('First body line') });
+    const owner = connect();
+    const session = await request('/notes/n/sessions', {});
+    assert.equal(owner.doc.getText('title').toString(), 'Initial title');
+
+    owner.doc.getText('title').delete(0, 'Initial title'.length);
+    owner.doc.getText('title').insert(0, 'Renamed in title box');
+    await new Promise(resolve => setTimeout(resolve, 650));
+    owner.close();
+
+    const saved = await request('/notes/n');
+    assert.equal(saved.title, 'Renamed in title box');
+    assert.match(saved.content, /First body line/);
+    assert.equal((await request('/notes/list'))[0].title, 'Renamed in title box');
+
+    await request('/notes/n/sessions/' + session.sessionId + '/finalize', {});
+    const history = await request('/notes/n/history');
+    assert.equal(history[0].title, 'Renamed in title box');
+});
+
+test('a legacy leading H1 moves into the title field once, while paragraphs stay in the body', async t => {
+    const { request, connect } = fixture(t);
+    await request('/notes', { id: 'n', title: '我挖到了！', content: headingBody('我挖到了！', '正文第一段') });
+    const owner = connect();
+    assert.equal(owner.doc.getText('title').toString(), '我挖到了！');
+    assert.doesNotMatch(owner.doc.getXmlFragment('default').toString(), /我挖到了！/);
+    assert.match(owner.doc.getXmlFragment('default').toString(), /正文第一段/);
+    owner.close();
+
+    const saved = await request('/notes/n');
+    assert.equal(saved.title, '我挖到了！');
+    assert.doesNotMatch(saved.content, /我挖到了！/);
+
+    await new Promise(resolve => setTimeout(resolve, 650));
+});
+
+test('paragraph-first notes keep their first line in the body and render it on public pages and exports', async t => {
+    const { request, connect, store } = fixture(t);
+    await request('/notes', { id: 'n', title: '表格笔记', content: body('第一行就是正文') });
+    const owner = connect();
+    assert.equal(owner.doc.getXmlFragment('default').toString().includes('第一行就是正文'), true);
+    assert.equal(owner.doc.getText('title').toString(), '表格笔记');
+    owner.close();
+
+    const saved = await request('/notes/n');
+    assert.match(saved.content, /第一行就是正文/);
+    assert.equal(saved.title, '表格笔记');
+
+    await request('/notes/n/published', { published: true }, 'PATCH');
+    const pub = await request('/public-notes/n');
+    assert.equal(pub.title, '表格笔记');
+    assert.match(renderContentHtml(pub.content), /第一行就是正文/);
+    const html = renderPublicNote({ user_id: 'owner' }, pub, 'https://example.com/u/me');
+    assert.match(html, /第一行就是正文/);
+    assert.match(buildMarkdown(pub.title, pub.content), /^# 表格笔记\n\n第一行就是正文\n$/);
+    assert.equal(store.getNoteMeta('n').title, '表格笔记');
+});
+
+test('restoring a version restores its independent title into open Yjs docs', async t => {
+    const { request, connect } = fixture(t);
+    await request('/notes', { id: 'n', title: 'Version zero', content: body('Body one') });
+    const { sessionId } = await request('/notes/n/sessions', {});
+    const first = connect();
+    first.doc.getText('title').delete(0, first.doc.getText('title').length);
+    first.doc.getText('title').insert(0, 'Version one');
+    await request(`/notes/n/sessions/${sessionId}/finalize`, {});
+    first.close();
+    await new Promise(resolve => setTimeout(resolve, 650));
+    const version = (await request('/notes/n/history'))[0];
+    assert.ok(version);
+    assert.equal(version.title, 'Version one');
+
+    const second = connect();
+    second.doc.getText('title').delete(0, second.doc.getText('title').length);
+    second.doc.getText('title').insert(0, 'Version two');
+    await new Promise(resolve => setTimeout(resolve, 650));
+    second.close();
+    assert.equal((await request('/notes/n')).title, 'Version two');
+    await request('/notes/n/history/restore', { version_id: version.id });
+    const restored = await request('/notes/n');
+    assert.equal(restored.title, 'Version one');
+    assert.match(restored.content, /Body one/);
+    assert.doesNotMatch(restored.content, /Body two/);
+    assert.equal(connect().doc.getText('title').toString(), 'Version one');
+    assert.equal((await request('/notes/list'))[0].title, 'Version one');
+});
+
+test('a legacy paragraph on line one always stays in the body', async t => {
+    const { request, connect } = fixture(t);
+    const docWith = first => JSON.stringify({ type: 'doc', content: [
+        { type: 'paragraph', content: [{ type: 'text', text: first }] },
+        { type: 'paragraph', content: [{ type: 'text', text: '第二段正文' }] },
+    ] });
+    await request('/notes', { id: 'match', title: '我挖到了！', content: docWith('我挖到了！') });
+    await request('/notes', { id: 'other', title: '标题不一样', content: docWith('正文首行不同') });
+    const a = connect('owner', 'match');
+    const b = connect('owner', 'other');
+    assert.equal(a.doc.getText('title').toString(), '我挖到了！');
+    assert.match(a.doc.getXmlFragment('default').toString(), /我挖到了！/);
+    assert.match(a.doc.getXmlFragment('default').toString(), /第二段正文/);
+    assert.equal(b.doc.getText('title').toString(), '标题不一样');
+    assert.match(b.doc.getXmlFragment('default').toString(), /正文首行不同/);
 });

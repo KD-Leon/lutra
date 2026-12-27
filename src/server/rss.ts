@@ -16,7 +16,7 @@ export function renderRSS(profile: any, notes: any[], baseUrl: string, language:
 
     const items = notes.map((note: any) => {
         const noteTitle = escapeXml(publicDisplayTitle(publicNoteTitle(note), language));
-        const html = renderContentHtml(note.content, { skipFirst: true, transformImageSrc: (src) => resolvePublicImageSrc(src, profile.user_id || "", mediaBaseUrl) });
+        const html = renderContentHtml(note.content, { transformImageSrc: (src) => resolvePublicImageSrc(src, profile.user_id || "", mediaBaseUrl) });
         const pubDate = note.published_at ? toRfc822(note.published_at) : "";
         return `    <item>
       <title>${noteTitle}</title>

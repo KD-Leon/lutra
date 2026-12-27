@@ -206,7 +206,7 @@ BlockNote 会在上传期间显示它自带的加载占位块，上传 resolve �
 
 - **文本拼接工具**（复用原有递归 `blockText` 思路）：递归拼接 `node.text`，链接等 inline 容器递归其 `node.content`。
 - **块遍历规则**：递归遍历节点；遇到 `type === "blockGroup"` 或 `type === "blockContainer"` 时**不把它自身当作一个文本块**，继续向下递归其 `content`；遇到其他有内容的块节点时取其 `blockText` 作为一行文本，同时继续处理嵌套子块（如嵌套列表项中的子列表）。为免重复提取嵌套块文本，建议定义辅助函数 `collectBlockTexts(node, out)`：遇到包装容器仅向下收集子块；遇到实体块时，仅收集**该实体块自身的行内文本**（即递归它的非块级 inline 子节点，不跨进嵌套块容器），然后再对它的子块递归调用 `collectBlockTexts`。
-- **标题与预览语义保持与旧版完全一致**：第一个非空块文本为 `title`（空则 `""`，由 `deriveTitle` 回退为 `Untitled`），接下来最多 5 个非空块用 `"  ·  "` 拼成 `preview`（截断 160 字符）。
+- **标题与预览语义（2026-12-27 起更新：标题已与正文解耦）**：`title` 存放在独立的 `notes.title` 列（非编辑器模式下由独立标题输入框编辑，并通过 Yjs 文档中的 `Y.Text("title")` 实时同步与持久化），不再从正文第一行推导；正文块完全属于正文，新建空白笔记只包含一个正文段落。列表 `preview` 取正文前 6 个非空块用 `"  ·  "` 连接并截断到 160 字符（`deriveBodyPreview`）。旧笔记首次进入 Yjs 协同时，若首块一级标题（H1）的文字与 `title` 一致（或 `title` 为默认 `Untitled` 而 H1 有文字），服务端/编辑器会一次性把该 H1 迁入标题字段并从正文移除（`meta.titleMigrated` 标记保证只迁移一次）；普通正文段落永不移动或删除。公开页、RSS、OG 卡片与导出文件均使用 `notes.title` 作为标题、完整正文作为内容，不再 `skipFirst`。
 - **搜索文本**（`deriveSearchText`）：继续递归收集所有 `node.text`（只需确保跳过空白无意义节点），用空格连接、`200_000` 字符截断逻辑不变。
 - **`isEmptyDoc`**：当且仅当 `collectBlockTexts` 结果全为空（没有任何非空文本块）时返回 `true`。**这一点必须准确**：服务端 `persistDocNow` 依赖它防止空白协同快照覆盖掉数据库里已有的非空 `content`（见 `user-notes.ts` 第 275–278 行守卫）。
 
@@ -349,7 +349,7 @@ const editor = useCreateBlockNote({
 | --- | --- | --- |
 | `editor.on("update")` 触发 `debouncedSave` | 用 `editor.onChange(() => ...)` 订阅（或用 `@blocknote/react` 的 `useEditorChange`） | 必须在 `useEffect` cleanup 中取消订阅（`onChange` 返回取消订阅函数） |
 | `editor.getJSON()` → 字符串 | `JSON.stringify(editor.prosemirrorState.doc.toJSON())` | 严格保证存 PM JSON（第 4 节决策） |
-| `deriveTitle(json)` 计算标题 | 继续使用 `deriveTitle(jsonString)` | `note-preview.ts` 改好后直接可用 |
+| `deriveTitle(json)` 计算标题 | 已废弃：使用独立标题字段（`notes.title` + Yjs `Y.Text("title")`） | 标题不再从正文第一行推导 |
 | `text = editor.getText().trim()` 判空 | 使用新的 `isEmptyDoc(jsonString)` 或提取文本判空 | 避免含块属性的空文档被当成非空保存 |
 | `provider.whenSynced` 之后才允许首次写入保存（防止旧空文档盖服务端） | 保留：等待 `provider.persistence?.whenSynced` 与 `provider.whenSynced` 完成（非联网分享/离线模式按现有超时逻辑兜底） | 现有 `Promise.race` + 超时兜底逻辑保留 |
 | `provider.reset` / close 4000 → `onContentReset` → 外层 `key={editorKey}` 重挂载 | 完全沿用：`note.tsx` 的 `editorKey` 状态与 `handleContentReset` 不变；新 `Editor` 在重挂载 effect cleanup 中销毁旧 `ydoc` / `provider` | 注意 `provider.destroy()` 要放到 `persistence.whenSynced` 后（沿用原 495 行顺序）防丢最后编辑 |
@@ -460,8 +460,8 @@ import "@blocknote/react/style.css";
 
 必测用例：
 
-1. 空文档（`doc` 下空 `paragraph`）→ `title === ""`、`preview === ""`、`isEmptyDoc === true`。
-2. 含 `blockGroup` / `blockContainer` 嵌套的文档：标题取第一个非空块（跳过顶部空段落），预览取第 2–6 块且用 `"  ·  "` 连接，长预览截断 160 字符。
+1. 空文档（`doc` 下空 `paragraph`）→ `preview === ""`、`isEmptyDoc === true`；`title` 来自独立标题列（空白时列值为 `Untitled`，输入框显示为空）。
+2. 含 `blockGroup` / `blockContainer` 嵌套的文档：预览取正文前 6 个非空块且用 `"  ·  "` 连接，长预览截断 160 字符。
 3. 粗体/斜体/链接文字在 `blockText` 中正确拼接，链接文字不丢失。
 4. 嵌套列表项（父项带 `blockGroup` 子项）提取时不重复拼接、不串行。
 5. `blockNoteToHtml`（公开页转换函数）：脚本 URL（`javascript:alert(1)`）被 `safeUrl` 拒绝；HTML 标签字符被转义；列表/代码块/任务项/图片/表格输出合法标签。

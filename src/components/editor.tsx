@@ -12,7 +12,8 @@ import "@/styles/blocknote-overrides.css";
 import { withCollaboration, YjsThreadStore } from "@blocknote/core/yjs";
 import { zh as zhDictionary, en as enDictionary } from "@blocknote/core/locales";
 import { useDebouncedCallback } from "use-debounce";
-import { deriveTitle } from "@/lib/note-preview";
+import { normalizeNoteTitle } from "@/lib/note-preview";
+import { columnTitleToText, isDocTitleMigrated, markDocTitleMigrated, readDocTitle, textToColumnTitle, writeDocTitle } from "@/lib/note-title-doc";
 import { uploadImageFile } from "@/lib/upload-media";
 import { SaveIndicator } from "./sync-status";
 import { CollaboratorAvatar, type Collaborator } from "./collaborator-avatar";
@@ -141,6 +142,7 @@ const CURSOR_COLORS = [
 
 const SESSION_IDLE_MS = 2 * 60 * 1000;
 const TYPING_IDLE_MS = 1500;
+const MAX_NOTE_TITLE = 500;
 
 function wait(ms: number) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -167,12 +169,11 @@ function hasMeaningfulContent(json: any): boolean {
     return found;
 }
 
-function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onCloseAssistant, aiContextRef }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
+function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onTitleChange, onCloseAssistant, aiContextRef }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onTitleChange?: (title: string) => void; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
     const t = useT();
     const language = useLanguage();
     const dark = useIsDark();
-    const { saveNote } = useNotesActions();
-    const adapter = useAdapter();
+    const { saveNote } = useNotesActions();    const adapter = useAdapter();
     const { user } = useAuth();
     const shared = !!shareToken || initialMeta?.permission === "view" || initialMeta?.permission === "edit";
     const [ready, setReady] = useState(false);
@@ -191,6 +192,11 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const readOnlyRef = useRef(readOnly);
     readOnlyRef.current = readOnly;
     const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+    const [titleText, setTitleText] = useState(() => columnTitleToText(noteTitle ?? initialMeta?.title));
+    const initialTitlePropRef = useRef(noteTitle ?? initialMeta?.title);
+    const titleTextRef = useRef(titleText);
+    const titleInputRef = useRef<HTMLTextAreaElement>(null);
+    const lastSavedTitleRef = useRef(titleText);
     const [focusTick, setFocusTick] = useState(0);
     const autoFocusRef = useRef(false);
     const canvasRef = useRef<HTMLDivElement>(null);
@@ -269,7 +275,6 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             placeholders: {
                 ...base.placeholders,
                 default: t("editor.startWriting"),
-                heading: t("common.untitled"),
             },
         };
     }, [language, t]);
@@ -289,6 +294,13 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             renderCursor: renderCollabCursor,
         } as any,
     }) as any, [noteId, ydoc, language]) as EditorInstance;
+
+    useEffect(() => {
+        const el = titleInputRef.current;
+        if (!el) return;
+        el.style.height = "auto";
+        el.style.height = `${el.scrollHeight}px`;
+    }, [titleText, ready]);
 
     useEffect(() => {
         editor.isEditable = !readOnly;
@@ -367,15 +379,40 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         }, SESSION_IDLE_MS);
     }, [finalizeSession]);
 
+    const applyLocalTitle = useCallback((next: string, scheduleSave = true) => {
+        const clean = next.replace(/\r?\n/g, " ").slice(0, MAX_NOTE_TITLE);
+        titleTextRef.current = clean;
+        setTitleText(clean);
+        onTitleChange?.(textToColumnTitle(clean));
+        if (readOnlyRef.current || saveGuardRef?.current) return;
+        writeDocTitle(ydoc, clean);
+        if (scheduleSave) debouncedSave();
+    }, [onTitleChange, saveGuardRef, ydoc]);
+
+    useEffect(() => {
+        const titleType = ydoc.getText("title");
+        const onRemoteTitle = () => {
+            if (!contentLoadedRef.current) return;
+            const next = titleType.toString();
+            if (next === titleTextRef.current) return;
+            titleTextRef.current = next;
+            setTitleText(next);
+            lastSavedTitleRef.current = next;
+            onTitleChange?.(textToColumnTitle(next));
+        };
+        titleType.observe(onRemoteTitle);
+        return () => titleType.unobserve(onRemoteTitle);
+    }, [ydoc, onTitleChange]);
+
     // Save cached latest PM JSON to the store. Reading from latestContentRef
     // avoids touching ProseMirror state during transactions or unmount.
     const saveNow = useCallback(() => {
         if (!user || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return Promise.resolve();
         const content = latestContentRef.current;
         if (!content) return Promise.resolve();
-        if (!contentLoadedRef.current && !deriveTitle(content).trim()) return Promise.resolve();
-        if (content === lastSavedRef.current) return Promise.resolve();
-        const title = deriveTitle(content);
+        const title = textToColumnTitle(titleTextRef.current);
+        if (!contentLoadedRef.current && !normalizeNoteTitle(titleTextRef.current) && !content.trim()) return Promise.resolve();
+        if (content === lastSavedRef.current && title === lastSavedTitleRef.current) return Promise.resolve();
 
         const run = (async () => {
             await ensureSession();
@@ -384,6 +421,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                 try {
                     await saveNote(noteId, title, content, folderIdRef.current);
                     lastSavedRef.current = content;
+                    lastSavedTitleRef.current = title;
                     clearTimeout(savedTimerRef.current);
                     setSaveState("saved");
                     savedTimerRef.current = setTimeout(() => setSaveState("idle"), 3000);
@@ -482,14 +520,15 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         if (shared) return;
         const onBeforeUnload = () => {
             if (saveGuardRef?.current || contentLoadedRef.current === false) return;
-            if (latestContentRef.current && latestContentRef.current !== lastSavedRef.current) {
-                const content = latestContentRef.current;
-                try { navigator.sendBeacon(apiUrl("/api/notes"), new Blob([JSON.stringify({ id: noteId, title: deriveTitle(content), content, fromEditor: true })], { type: "application/json" })); } catch {}
+            const content = latestContentRef.current;
+            const title = textToColumnTitle(titleTextRef.current);
+            if (content && (content !== lastSavedRef.current || title !== lastSavedTitleRef.current)) {
+                try { navigator.sendBeacon(apiUrl("/api/notes"), new Blob([JSON.stringify({ id: noteId, title, content, fromEditor: true })], { type: "application/json" })); } catch {}
             }
         };
         window.addEventListener("beforeunload", onBeforeUnload);
         return () => window.removeEventListener("beforeunload", onBeforeUnload);
-    }, [noteId, shared]);
+    }, [noteId, shared, saveGuardRef]);
 
     useEffect(() => {
         const interval = setInterval(() => {
@@ -498,8 +537,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         return () => clearInterval(interval);
     }, [saveNow]);
 
-    // Ensure an empty note starts with a title heading + body paragraph so the
-    // page has a visible title row and a writable content row right away.
+    // Empty notes start with a single body paragraph so there is always a row to write in.
     const ensureStarterDoc = useCallback((): boolean => {
         const ed = editorRef.current;
         if (!ed || shared || readOnlyRef.current) return false;
@@ -507,13 +545,8 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             const currentJson = ed.prosemirrorState?.doc.toJSON();
             if (currentJson && hasMeaningfulContent(currentJson)) return false;
             const existing = ed.document;
-            if (existing.length >= 2 && existing[0]?.type === "heading" && existing[1]?.type === "paragraph") return false;
-            ed.replaceBlocks(existing, [
-                { type: "heading", props: { level: 1 }, content: [] },
-                { type: "paragraph", content: [] },
-            ] as any);
-            autoFocusRef.current = true;
-            setFocusTick((t) => t + 1);
+            if (existing.length === 1 && existing[0]?.type === "paragraph") return false;
+            ed.replaceBlocks(existing, [{ type: "paragraph", content: [] }] as any);
             return true;
         } catch (e) {
             console.warn("[kern] Failed to seed starter blocks:", e);
@@ -521,32 +554,22 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         }
     }, [shared]);
 
-    // Focus the title (first block) for a freshly created/empty note once the
-    // BlockNote view is mounted.
+    // Focus the title input on a fresh empty note once the editor is ready.
     useEffect(() => {
         if (!ready || readOnlyRef.current || shareToken || !autoFocusRef.current) return;
+        autoFocusRef.current = false;
         const timer = setTimeout(() => {
-            if (!autoFocusRef.current) return;
-            autoFocusRef.current = false;
-            const blocks = editor.document;
-            if (!blocks.length) return;
-            try {
-                editor.focus();
-                editor.setTextCursorPosition(blocks[0].id, "start");
-            } catch (e) {
-                console.warn("[kern] Failed to focus title:", e);
-            }
+            try { titleInputRef.current?.focus(); } catch {}
         }, 40);
         return () => clearTimeout(timer);
-    }, [ready, focusTick, editor, shareToken]);
+    }, [ready, focusTick, shareToken]);
 
-    // Clicking anywhere in the blank editor canvas should focus a sensible block:
-    // the title row if clicked on it, otherwise the body paragraph.
+    // Clicking blank space in the editor canvas focuses the nearest body block.
     const handleCanvasMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
         if (readOnlyRef.current) return;
         const target = e.target as HTMLElement | null;
         if (!target || !e.currentTarget.contains(target)) return;
-        if (target.closest(".ProseMirror")) return;
+        if (target.closest(".ProseMirror") || target === titleInputRef.current) return;
         if (target.closest("a, button, input, textarea, [contenteditable='true'], [role='button']")) return;
         const ed = editorRef.current;
         if (!ed) return;
@@ -555,13 +578,9 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         e.preventDefault();
         let targetId = blocks[blocks.length - 1].id;
         try {
-            const currentJson = ed.prosemirrorState?.doc.toJSON();
-            const meaningful = currentJson ? hasMeaningfulContent(currentJson) : false;
-            if (!meaningful && blocks.length > 1) {
-                const titleEl = canvasRef.current?.querySelector<HTMLElement>(".bn-block-outer");
-                const titleRect = titleEl?.getBoundingClientRect();
-                targetId = titleRect && e.clientY <= titleRect.bottom ? blocks[0].id : blocks[1].id;
-            }
+            const canvasRect = canvasRef.current?.getBoundingClientRect();
+            const firstRect = canvasRef.current?.querySelector<HTMLElement>(".bn-block-outer")?.getBoundingClientRect();
+            if (firstRect && canvasRect && e.clientY < firstRect.top) targetId = blocks[0].id;
         } catch {}
         try {
             ed.focus();
@@ -571,7 +590,40 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         }
     }, []);
 
-    // Load content into the Yjs doc (preserves the original anti-duplication strategy).
+    // Lift a legacy note's leading H1 into the independent title field once.
+    const migrateLegacyTitle = useCallback(() => {
+        if (isDocTitleMigrated(ydoc)) return;
+        if (readOnlyRef.current) return;
+        const fallbackText = columnTitleToText(initialTitlePropRef.current);
+        const ed = editorRef.current;
+        const blocks = ed?.document ?? [];
+        const first = blocks[0];
+        let nextTitle = fallbackText;
+        let removeFirst = false;
+        if (first?.type === "heading" && Number(first.props?.level ?? 1) === 1) {
+            const headingText = (ed ? ed.blocksToMarkdownLossy([first]) : "").replace(/^#+\s*/, "").replace(/\s+/g, " ").trim();
+            const storedIsUntitled = !fallbackText;
+            const shouldLift = !headingText || (storedIsUntitled ? Boolean(headingText) : normalizeNoteTitle(fallbackText) === headingText);
+            if (shouldLift) {
+                if (storedIsUntitled) nextTitle = headingText;
+                removeFirst = true;
+            }
+        }
+        ydoc.transact(() => {
+            writeDocTitle(ydoc, nextTitle, false);
+            markDocTitleMigrated(ydoc);
+        });
+        if (removeFirst && ed && first) {
+            try {
+                ed.removeBlocks([first.id]);
+            } catch {}
+        }
+        titleTextRef.current = nextTitle;
+        setTitleText(nextTitle);
+        lastSavedTitleRef.current = textToColumnTitle(nextTitle);
+        onTitleChange?.(textToColumnTitle(nextTitle));
+    }, [onTitleChange, readOnlyRef, ydoc]);
+
     useEffect(() => {
         let cancelled = false;
         contentLoadedRef.current = false;
@@ -583,6 +635,19 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                 if (cancelled) return;
                 setReady(true);
                 contentLoadedRef.current = true;
+                const next = readDocTitle(ydoc);
+                if (!next && !isDocTitleMigrated(ydoc)) {
+                    const fallbackText = columnTitleToText(initialTitlePropRef.current);
+                    if (fallbackText) {
+                        titleTextRef.current = fallbackText;
+                        setTitleText(fallbackText);
+                        onTitleChange?.(fallbackText);
+                        return;
+                    }
+                }
+                titleTextRef.current = next;
+                setTitleText(next);
+                onTitleChange?.(textToColumnTitle(next));
             });
             return () => {
                 cancelled = true;
@@ -600,12 +665,28 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         // the same content on two clients would merge two copies of every block.
         Promise.all([persistenceReady, provider.whenSynced]).then(() => {
             if (cancelled) return;
-            if (!ydoc.getXmlFragment("default").length) ensureStarterDoc();
+            if (!ydoc.getXmlFragment("default").length) {
+                autoFocusRef.current = true;
+                setFocusTick((t) => t + 1);
+                ensureStarterDoc();
+            }
+            migrateLegacyTitle();
+            const next = readDocTitle(ydoc);
+            titleTextRef.current = next;
+            setTitleText(next);
+            lastSavedTitleRef.current = textToColumnTitle(next);
+            onTitleChange?.(textToColumnTitle(next));
             contentLoadedRef.current = true;
+            const ed = editorRef.current;
+            if (ed) {
+                const content = safeDocString(ed);
+                latestContentRef.current = content;
+                lastSavedRef.current = content;
+            }
         });
 
         return () => { cancelled = true; };
-    }, [noteId, ydoc, provider, shared, ensureStarterDoc]);
+    }, [noteId, ydoc, provider, shared, ensureStarterDoc, migrateLegacyTitle, onTitleChange]);
 
     useEffect(() => {
         if (user) provider.connect();
@@ -661,15 +742,10 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         );
     }
 
-    const placeholderVars = {
-        "--kern-body-placeholder": JSON.stringify(t("editor.startWriting")),
-    } as React.CSSProperties;
-
     const showCommentsSidebar = commentsOpen;
 
     return (
         <div
-            style={placeholderVars}
             className={`relative mx-auto w-full ${assistantOpen ? "max-w-[1240px]" : "max-w-[1120px]"}`}
             data-font="sans"
         >
@@ -692,7 +768,49 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                         </div>
                     )}
 
-                    <div className={`kern-bn-page ${showLines ? "editor-ruled-bg" : ""}`}>
+                    <div className="kern-bn-page">
+                        <div className="kern-note-title-row">
+                            <textarea
+                                ref={titleInputRef}
+                                value={titleText}
+                                rows={1}
+                                readOnly={readOnly}
+                                aria-label={t("editor.titleLabel")}
+                                placeholder={t("editor.titlePlaceholder")}
+                                onChange={(e) => applyLocalTitle(e.target.value)}
+                                onBlur={() => {
+                                    const clean = normalizeNoteTitle(titleTextRef.current);
+                                    if (clean !== titleTextRef.current) applyLocalTitle(clean);
+                                    saveNow().catch((e) => console.error("Save failed:", e));
+                                }}
+                                onKeyDown={(e) => {
+                                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                        e.preventDefault();
+                                        const firstBlock = editor.document[0];
+                                        if (firstBlock) {
+                                            try {
+                                                editor.focus();
+                                                editor.setTextCursorPosition(firstBlock.id, "start");
+                                            } catch {}
+                                        }
+                                    } else if (e.key === "ArrowDown" && !e.nativeEvent.isComposing) {
+                                        const firstBlock = editor.document[0];
+                                        if (firstBlock && e.currentTarget.selectionStart === titleText.length) {
+                                            e.preventDefault();
+                                            try {
+                                                editor.focus();
+                                                editor.setTextCursorPosition(firstBlock.id, "start");
+                                            } catch {}
+                                        }
+                                    } else if (e.key === "Escape") {
+                                        e.preventDefault();
+                                        e.currentTarget.blur();
+                                    }
+                                }}
+                                className="kern-note-title-input"
+                            />
+                        </div>
+                        <div className={`kern-bn-body ${showLines ? "editor-ruled-bg" : ""}`}>
                         <BlockNoteView
                             editor={editor}
                             theme={dark ? "dark" : "light"}
@@ -707,6 +825,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                                 </RenderInPortalElement>
                             )}
                         </BlockNoteView>
+                        </div>
                     </div>
 
                     {!readOnly && !shareToken && (

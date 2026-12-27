@@ -6,11 +6,13 @@ import * as encoding from "lib0/encoding";
 import * as decoding from "lib0/decoding";
 import type { RawData, WebSocket as NodeWebSocket } from "ws";
 import { applyPatch } from "../lib/diff";
-import { DEFAULT_NOTE_TITLE, deriveTitleAndPreview, deriveNoteFields, isEmptyDoc, isDefaultNoteTitle } from "../lib/note-preview";
+import { DEFAULT_NOTE_TITLE, deriveNoteFields, isEmptyDoc, normalizeNoteTitle, withoutDuplicateTitleHeading } from "../lib/note-preview";
 import { openSqlite, type SqliteHandle, type SqliteSql } from "./sqlite";
 import type { ObjectStorage } from "./storage";
 import { SocketHub } from "./realtime";
-import { seedDocument, threadSnapshot } from "./note-document";
+import { markDocTitleInitialized, readDocTitle, seedDocument, setDocTitle, stateSnapshot, syncDocTitleFromMeta } from "./note-document";
+
+const MAX_NOTE_TITLE = 500;
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
@@ -174,6 +176,7 @@ export class UserNotesService {
             this.sql.exec(`UPDATE notes SET published_content = content, published_title = title,
                 published_folder = (SELECT name FROM folders WHERE id = notes.folder_id), publication_id = hex(randomblob(16))
                 WHERE published = 1 AND deleted_at IS NULL AND publication_id IS NULL`);
+            this.sql.exec("UPDATE notes SET published_title = title WHERE published = 1 AND deleted_at IS NULL AND published_title IS NULL");
 
             this.sql.exec(`
                 CREATE TABLE IF NOT EXISTS edit_sessions (
@@ -276,17 +279,26 @@ export class UserNotesService {
         if (doc) return doc;
 
         doc = new Y.Doc();
-        const rows = this.sql.exec("SELECT yjs_state, content FROM notes WHERE id = ?", noteId).toArray();
+        const rows = this.sql.exec("SELECT title, yjs_state, content FROM notes WHERE id = ?", noteId).toArray();
         if (rows[0]?.yjs_state) {
             Y.applyUpdate(doc, new Uint8Array(rows[0].yjs_state as ArrayBuffer));
         }
         const content = rows[0]?.content;
+        let seeded = false;
         if (content && (!doc.getXmlFragment("default").length ||
-            (!isEmptyDoc(content) && isEmptyDoc(this.documentContent(doc))))) {
+            (!isEmptyDoc(content) && isEmptyDoc(this.documentContent(doc) || "")))) {
             if (seedDocument(doc, content)) {
-                this.sql.exec("UPDATE notes SET yjs_state = ?, yjs_initialized_at = unixepoch() WHERE id = ?",
-                    Y.encodeStateAsUpdate(doc), noteId);
+                seeded = true;
             }
+        }
+
+        const synced = syncDocTitleFromMeta(doc, rows[0]?.title as string | undefined);
+        if (seeded || synced.changed) {
+            const nextContent = this.documentContent(doc) ?? content ?? "";
+            this.sql.exec("UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = ?, yjs_initialized_at = unixepoch() WHERE id = ?",
+                normalizeNoteTitle(synced.title) || DEFAULT_NOTE_TITLE,
+                deriveNoteFields(nextContent).preview, deriveNoteFields(nextContent).searchText,
+                nextContent, Y.encodeStateAsUpdate(doc), noteId);
         }
 
         doc.getXmlFragment("default").observeDeep((_, transaction) => {
@@ -317,15 +329,12 @@ export class UserNotesService {
     private persistDocNow(noteId: string, doc: Y.Doc) {
         const state = Y.encodeStateAsUpdate(doc);
         const content = this.documentContent(doc);
-        if (content && !isEmptyDoc(content)) {
+        const title = normalizeNoteTitle(readDocTitle(doc)) || DEFAULT_NOTE_TITLE;
+        const prevTitle = this.sql.exec("SELECT title FROM notes WHERE id = ?", noteId).toArray()[0]?.title as string | undefined;
+        if (content && (!isEmptyDoc(content) || !prevTitle)) {
             // Real content: UPSERT so a brand-new note persists even when the HTTP
             // autosave never created the row (or failed, e.g. a transient 503).
-            // The row is otherwise only INSERTed by POST /api/notes, so the Yjs
-            // sync path used to silently no-op (UPDATE ... WHERE id = ? matching
-            // zero rows) for notes created straight from the list page. Making it
-            // self-sufficient closes that data-loss window.
             const fields = deriveNoteFields(content);
-            const title = fields.title || DEFAULT_NOTE_TITLE;
             this.sql.exec(
                 `INSERT INTO notes (id, title, preview, search_text, content, yjs_state, yjs_initialized_at, updated_at)
                  VALUES (?, ?, ?, ?, ?, ?, unixepoch(), unixepoch())
@@ -345,15 +354,19 @@ export class UserNotesService {
             this.sql.exec(
                 `UPDATE notes SET title = ?, preview = '', search_text = '', content = ?, yjs_state = ?,
                  updated_at = unixepoch() WHERE id = ? AND deleted_at IS NULL AND yjs_initialized_at IS NOT NULL`,
-                DEFAULT_NOTE_TITLE, content, state, noteId
+                title, content, state, noteId
             );
         } else {
             this.sql.exec(
-                "UPDATE notes SET yjs_state = ?, yjs_initialized_at = COALESCE(yjs_initialized_at, unixepoch()), updated_at = unixepoch() WHERE id = ? AND deleted_at IS NULL",
-                state, noteId
+                "UPDATE notes SET title = ?, yjs_state = ?, yjs_initialized_at = COALESCE(yjs_initialized_at, unixepoch()), updated_at = unixepoch() WHERE id = ? AND deleted_at IS NULL",
+                title, state, noteId
             );
         }
         this.pendingBodyDeletions.delete(doc);
+        if (prevTitle !== title) {
+            const row = this.getNote(noteId);
+            if (row) this.broadcastNoteUpdate(row);
+        }
     }
 
     private scheduleDocPersist(noteId: string, doc: Y.Doc, delayMs: number, attempt = 0) {
@@ -382,18 +395,37 @@ export class UserNotesService {
         return `versions/${this.userId}/${noteId}/${versionId}.json`;
     }
 
+    private contentHash(content: string, threads: Uint8Array | null, title = ""): string {
+        const hash = createHash("sha256").update(title).update("\0").update(content);
+        if (threads) {
+            const snapshot = new Y.Doc();
+            Y.applyUpdate(snapshot, threads);
+            const map = snapshot.getMap("threads").toJSON();
+            if (Object.keys(map).length) hash.update("\0").update(JSON.stringify(map));
+        }
+        return hash.digest("hex");
+    }
+
+    private docTitleForNote(noteId: string): string {
+        const live = this.docs.get(noteId);
+        if (live) return readDocTitle(live);
+        const row = this.getNote(noteId);
+        return row?.title || DEFAULT_NOTE_TITLE;
+    }
+
     private currentThreads(noteId: string) {
         const live = this.docs.get(noteId);
-        if (live) return threadSnapshot(live);
-        const state = this.sql.exec("SELECT yjs_state FROM notes WHERE id = ?", noteId).toArray()[0]?.yjs_state;
-        if (!state) return null;
+        if (live) return stateSnapshot(live);
+        const row = this.sql.exec("SELECT title, yjs_state FROM notes WHERE id = ?", noteId).toArray()[0] as { title?: string; yjs_state?: ArrayBuffer } | undefined;
+        if (!row?.yjs_state) return null;
         const doc = new Y.Doc();
-        Y.applyUpdate(doc, state);
-        return threadSnapshot(doc);
+        Y.applyUpdate(doc, new Uint8Array(row.yjs_state));
+        if (readDocTitle(doc) !== (row.title ?? DEFAULT_NOTE_TITLE)) setDocTitle(doc, row.title ?? DEFAULT_NOTE_TITLE);
+        return stateSnapshot(doc);
     }
 
     private async createVersion(noteId: string, title: string, content: string, createdBy = "system", kind = "manual", summary: string | null = null, threads = this.currentThreads(noteId)): Promise<string | null> {
-        const hash = this.contentHash(content, threads);
+        const hash = this.contentHash(content, threads, title);
         const head = this.sql.exec(
             `SELECT id, kind, storage, data, content_hash, created_at, archived FROM note_versions
              WHERE note_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, noteId
@@ -478,16 +510,6 @@ export class UserNotesService {
         }
     }
 
-    private contentHash(content: string, threads: Uint8Array | null): string {
-        const hash = createHash("sha256").update(content);
-        if (threads) {
-            const snapshot = new Y.Doc();
-            Y.applyUpdate(snapshot, threads);
-            hash.update("\0").update(JSON.stringify(snapshot.getMap("threads").toJSON()));
-        }
-        return hash.digest("hex");
-    }
-
     private beginEditSession(noteId: string): { sessionId: string } {
         const note = this.getNote(noteId);
         const sessionId = crypto.randomUUID();
@@ -501,7 +523,7 @@ export class UserNotesService {
         );
         this.sql.exec(
             "INSERT INTO edit_sessions (id, note_id, base_content) VALUES (?, ?, ?)",
-            sessionId, noteId, this.contentHash(note?.content || "", this.currentThreads(noteId))
+            sessionId, noteId, this.contentHash(note?.content || "", this.currentThreads(noteId), note?.title || "")
         );
         return { sessionId };
     }
@@ -515,14 +537,15 @@ export class UserNotesService {
 
         const note = this.getNote(noteId);
         const currentContent = (note?.content as string) || "";
-        if (!note || this.contentHash(currentContent, this.currentThreads(noteId)) === (session.base_content || "")) {
+        const currentTitle = (note?.title as string) || DEFAULT_NOTE_TITLE;
+        if (!note || this.contentHash(currentContent, this.currentThreads(noteId), currentTitle) === (session.base_content || "")) {
             this.sql.exec("DELETE FROM edit_sessions WHERE id = ?", sessionId);
             return {};
         }
 
         const versionId = await this.createVersion(
             noteId,
-            deriveTitleAndPreview(currentContent).title || (note.title as string) || DEFAULT_NOTE_TITLE,
+            currentTitle,
             currentContent,
             "session",
             "session",
@@ -739,23 +762,39 @@ export class UserNotesService {
                 this.flushPendingSave(id);
                 const existing = this.getNote(id);
                 if (existing?.deleted_at) return new Response("Not found", { status: 404 });
+                const hasTitle = typeof body.title === "string";
+                const nextTitle = hasTitle ? (normalizeNoteTitle(body.title).slice(0, MAX_NOTE_TITLE) || DEFAULT_NOTE_TITLE) : (existing?.title || DEFAULT_NOTE_TITLE);
                 if (existing) {
+                    const liveDoc = this.docs.get(id);
                     const hasActiveYjs = this.hub.byNote(this.userId, id).length > 0;
-                    // An unload beacon can arrive after the last socket persisted newer edits.
-                    if (hasActiveYjs || body.content === undefined || existing.content === body.content ||
+                    // Once a note belongs to Yjs (live doc or already initialized
+                    // from the editor), Yjs is the single writer for its title too.
+                    // Non-editor HTTP callers (MCP, API) still write title directly.
+                    const yjsOwnsTitle = Boolean(liveDoc || hasActiveYjs || body.fromEditor === true || this.getNoteMeta(id)?.yjs_initialized_at != null);
+                    if (liveDoc || hasActiveYjs || body.content === undefined || existing.content === body.content ||
                         (body.fromEditor === true && this.getNoteMeta(id)?.yjs_initialized_at != null)) {
-                        this.sql.exec(
-                            `UPDATE notes SET folder_id = ?, sync_mode = ?, updated_at = unixepoch() WHERE id = ?`,
-                            body.folder_id !== undefined ? body.folder_id : existing.folder_id,
-                            body.sync_mode !== undefined ? body.sync_mode : existing.sync_mode,
-                            id
-                        );
+                        if (hasTitle && !yjsOwnsTitle) {
+                            this.sql.exec(
+                                `UPDATE notes SET title = ?, folder_id = ?, sync_mode = ?, updated_at = unixepoch() WHERE id = ?`,
+                                nextTitle,
+                                body.folder_id !== undefined ? body.folder_id : existing.folder_id,
+                                body.sync_mode !== undefined ? body.sync_mode : existing.sync_mode,
+                                id
+                            );
+                        } else {
+                            this.sql.exec(
+                                `UPDATE notes SET folder_id = ?, sync_mode = ?, updated_at = unixepoch() WHERE id = ?`,
+                                body.folder_id !== undefined ? body.folder_id : existing.folder_id,
+                                body.sync_mode !== undefined ? body.sync_mode : existing.sync_mode,
+                                id
+                            );
+                        }
                     } else {
-                        const content = body.content || "";
+                        const content = withoutDuplicateTitleHeading(body.content || "", nextTitle);
                         const fields = deriveNoteFields(content);
                         this.sql.exec(
                             `UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = ?, folder_id = ?, sync_mode = ?, updated_at = unixepoch() WHERE id = ?`,
-                            body.title || DEFAULT_NOTE_TITLE, fields.preview, fields.searchText, content, this.currentThreads(id),
+                            yjsOwnsTitle ? existing.title : nextTitle, fields.preview, fields.searchText, content, null,
                             body.folder_id !== undefined ? body.folder_id : existing.folder_id,
                             body.sync_mode !== undefined ? body.sync_mode : existing.sync_mode,
                             id
@@ -763,11 +802,11 @@ export class UserNotesService {
                         this.resetNoteSync(id);
                     }
                 } else {
-                    const content = body.content || "";
+                    const content = withoutDuplicateTitleHeading(body.content || "", nextTitle);
                     const fields = deriveNoteFields(content);
                     this.sql.exec(
                         `INSERT INTO notes (id, title, preview, search_text, content, folder_id, sync_mode, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())`,
-                        id, body.title || DEFAULT_NOTE_TITLE, fields.preview, fields.searchText, content, body.folder_id ?? null, body.sync_mode || "cloud"
+                        id, nextTitle, fields.preview, fields.searchText, content, body.folder_id ?? null, body.sync_mode || "cloud"
                     );
                 }
                 const note = this.getNote(id);
@@ -864,8 +903,8 @@ export class UserNotesService {
                             published_title = ?, published_content = ?, publication_id = ?,
                             published_folder = CASE WHEN ? THEN (SELECT name FROM folders WHERE id = notes.folder_id) END,
                             updated_at = unixepoch() WHERE id = ?`,
-                        published, published, published ? deriveTitleAndPreview(content).title || note.title : null,
-                        published ? content : null, published ? crypto.randomUUID() : null, published, id
+                        published, published, published ? (normalizeNoteTitle(note.title as string) || DEFAULT_NOTE_TITLE) : null,
+                        published ? withoutDuplicateTitleHeading(content, (note.title as string) || "") : null, published ? crypto.randomUUID() : null, published, id
                     );
                     this.syncPublishedMediaFlags();
                 })();
@@ -960,14 +999,20 @@ export class UserNotesService {
                     }
 
                     // Apply the restored content
-                    const restoredTitle = row.title || DEFAULT_NOTE_TITLE;
-                    const restored = deriveNoteFields(restoredContent);
+                    const restoredTitle = normalizeNoteTitle(row.title) || DEFAULT_NOTE_TITLE;
+                    const cleanContent = withoutDuplicateTitleHeading(restoredContent, restoredTitle);
+                    const restored = deriveNoteFields(cleanContent);
+                    const restoreDoc = new Y.Doc();
+                    if (row.threads) Y.applyUpdate(restoreDoc, new Uint8Array(row.threads));
+                    seedDocument(restoreDoc, cleanContent);
+                    setDocTitle(restoreDoc, restoredTitle);
+                    markDocTitleInitialized(restoreDoc);
                     this.sql.exec(
                         "UPDATE notes SET title = ?, preview = ?, search_text = ?, content = ?, yjs_state = ?, updated_at = unixepoch() WHERE id = ?",
-                        restoredTitle, restored.preview, restored.searchText, restoredContent, row.threads, noteId
+                        restoredTitle, restored.preview, restored.searchText, cleanContent, Y.encodeStateAsUpdate(restoreDoc), noteId
                     );
 
-                    await this.createVersion(noteId, restoredTitle, restoredContent, "restore", "restore", "Restored version");
+                    await this.createVersion(noteId, restoredTitle, cleanContent, "restore", "restore", "Restored version");
                 } finally {
                     this.endNoteMutation(noteId);
                 }
@@ -984,15 +1029,15 @@ export class UserNotesService {
                  FROM notes WHERE published = 1 AND deleted_at IS NULL AND publication_id IS NOT NULL ${id ? "AND id = ?" : ""}
                  ORDER BY published_at DESC`, ...(id ? [id] : [])
             ).toArray();
-            if (id) return rows[0] ? Response.json(rows[0]) : new Response("Not found", { status: 404 });
-            // Derive the title from content when the stored column is stale —
-            // the public page and RSS should never show "Untitled" for a note
-            // that has real text.
+            if (id) {
+                if (!rows[0]) return new Response("Not found", { status: 404 });
+                const row = rows[0] as any;
+                return Response.json({ ...row, title: normalizeNoteTitle(row.title) || DEFAULT_NOTE_TITLE, content: withoutDuplicateTitleHeading(row.content, row.title || "") });
+            }
             return Response.json(rows.map((row: any) => ({
                 ...row,
-                title: !isDefaultNoteTitle(row.title)
-                    ? row.title
-                    : deriveTitleAndPreview(row.content).title || row.title || DEFAULT_NOTE_TITLE,
+                title: normalizeNoteTitle(row.title) || DEFAULT_NOTE_TITLE,
+                content: withoutDuplicateTitleHeading(row.content, row.title || ""),
             })));
         }
 

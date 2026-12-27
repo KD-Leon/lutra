@@ -171,6 +171,8 @@ export function NotesProvider({ children }: { children: ReactNode }) {
                     const next = [...prev];
                     next[index] = merged;
                     return sortNotesByUpdated(next);
+                    next[index] = merged;
+                    return sortNotesByUpdated(next);
                 });
             } else if (evt.type === "media-added" || evt.type === "media-deleted") {
                 try { window.dispatchEvent(new CustomEvent("kern:media-event", { detail: evt })); } catch {}
@@ -283,16 +285,17 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         });
 
         const result = await adapter.saveNote(id, title, content, folderId);
-        // Reconcile with the server's authoritative row (server timestamps,
-        // derived title) and drop the local override so future revalidations
-        // can bring in cross-device changes.
+        // Reconcile with the server's authoritative row (server timestamps)
+        // and drop the local override so future revalidations can bring in
+        // cross-device changes. Keep our title: the server may not store an
+        // HTTP title while a live Yjs doc owns it, and the next Yjs persist
+        // (or already-persisted state) writes the real title to the column.
         const saved = (result as any)?.note;
         if (saved?.id === id) {
             const current = localEditsRef.current.get(id);
-            // Only clear if the user hasn't typed again since this save started.
             if (current && current.content === content && current.title === title) {
                 localEditsRef.current.delete(id);
-                setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...saved } : n)));
+                setNotes((prev) => prev.map((n) => (n.id === id ? { ...n, ...saved, title } : n)));
             }
         }
     }, [adapter]);

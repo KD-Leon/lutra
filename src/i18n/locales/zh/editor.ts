@@ -29,6 +29,8 @@ export default {
 	wordCountTitle: "{words} 词 · {characters} 字符 · {pages} 页",
 	wordCountCompact: "{words} 词 · {characters} 字符 · {pages} 页",
 	startWriting: "开始写作…",
+	titlePlaceholder: "笔记标题",
+	titleLabel: "笔记标题",
 	placeholderHeading: "标题 {level}",
 	placeholderCommand: "输入 “/” 使用命令…",
 	dateTime: "{date} — {time}",

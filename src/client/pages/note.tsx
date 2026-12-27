@@ -14,6 +14,7 @@ import { useAuth } from "@/context/auth-context";
 import { useHotkeys } from "@/lib/hotkeys";
 import { StorageBadge, OfflineBanner } from "@/components/sync-status";
 import { useT } from "@/i18n";
+import { isDefaultNoteTitle } from "@/lib/note-preview";
 import { useLayoutControls } from "@/context/layout-context";
 import { AnimatePresence, motion } from "motion/react";
 import { popover } from "@/lib/motion";
@@ -157,6 +158,7 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
     const [editorKey, setEditorKey] = useState(0);
     const [noteState, setNoteState] = useState<"checking" | "ready" | "not-found" | "failed">("checking");
     const [noteMeta, setNoteMeta] = useState<Partial<Note> | null>(null);
+    const [liveTitle, setLiveTitle] = useState<string | undefined>(undefined);
     const [accessRevoked, setAccessRevoked] = useState(false);
 
     // Save guard: blocks editor saves during restore
@@ -184,6 +186,7 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                 return;
             }
             setNoteMeta(meta);
+            setLiveTitle(meta?.title);
             setEditorKey(k => k + 1);
             return;
         }
@@ -191,6 +194,11 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
             const req = indexedDB.deleteDatabase(documentCacheName(user?.id ?? "", id));
             req.onsuccess = req.onerror = req.onblocked = () => resolve();
         });
+        const meta = await adapter.getNoteMeta(id).catch(() => null);
+        if (meta) {
+            setNoteMeta(meta);
+            setLiveTitle(meta.title);
+        }
         setEditorKey((k) => k + 1);
     }, [id, adapter, shared, shareToken, noteMeta?.permission, user?.id]);
 
@@ -263,7 +271,8 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
     if (!id) return <div className="p-8 text-sm text-[var(--color-ink-muted)]">{t("editor.note.notFound")}</div>;
 
     const folderName = standalone ? undefined : folders.find((f) => f.id === effectiveFolderId)?.name;
-    const noteTitle = note?.title || noteMeta?.title;
+    const storedTitle = note?.title || noteMeta?.title;
+    const noteTitle = liveTitle !== undefined ? liveTitle : storedTitle;
     const permission = noteMeta?.permission ?? (shared ? "view" : "owner");
     const canManage = !standalone && permission === "owner";
     const canUseAssistant = AI_ENABLED && canManage && !touchDevice;
@@ -348,8 +357,8 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                                     <span className="text-[var(--color-ink-muted)]/45">/</span>
                                 </>
                             )}
-                            <span className={`truncate max-w-[320px] ${noteTitle ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)]"}`}>
-                                {noteTitle || t("common.untitled")}
+                            <span className={`truncate max-w-[320px] ${!isDefaultNoteTitle(noteTitle) ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)]"}`}>
+                                {isDefaultNoteTitle(noteTitle) ? t("common.untitled") : noteTitle!.trim()}
                             </span>
                         </div>
                     </div>
@@ -507,6 +516,7 @@ export function NoteWorkspace({ id, shared, shareToken, folderId }: { id?: strin
                             commentsOpen={showComments}
                             assistantOpen={showAssistant && canUseAssistant}
                             noteTitle={noteTitle}
+                            onTitleChange={setLiveTitle}
                             onCloseAssistant={() => setShowAssistant(false)}
                             aiContextRef={AI_ENABLED ? aiContextRef : undefined}
                         />

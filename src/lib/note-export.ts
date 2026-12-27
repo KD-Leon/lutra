@@ -210,15 +210,13 @@ export function noteContentToMarkdown(content: string | object | null | undefine
     return renderSequenceMd(topLevelItems(doc), 0).trim();
 }
 
-/** Convert stored BlockNote JSON to Markdown including the note title when missing. */
+/** Convert a note to Markdown with its independent title as a leading H1. */
 export function buildMarkdown(title: string, content: string): string {
     const md = noteContentToMarkdown(content);
-    if (!md) return title ? `# ${title}\n` : "";
-    const firstLine = md.split("\n")[0] || "";
-    if (title && firstLine.replace(/^#+\s*/, "").trim() !== title.trim()) {
-        return `# ${title}\n\n${md}\n`;
-    }
-    return `${md}\n`;
+    const trimmedTitle = title.trim();
+    const heading = trimmedTitle ? `# ${trimmedTitle}\n` : "";
+    if (!md) return heading;
+    return heading ? `${heading}\n${md}\n` : `${md}\n`;
 }
 
 /** Plain text of the note body (browser DOM based). */
@@ -270,8 +268,8 @@ const EXPORT_CSS = `
 
 export function buildExportHtml(content: string, title: string): string {
     const body = renderContentHtml(content, { transformImageSrc: absUrl });
-    if (body.trim()) return body;
-    return title ? `<h1>${escapeHtml(title)}</h1>` : "";
+    const heading = title.trim() ? `<h1>${escapeHtml(title)}</h1>` : "";
+    return `${heading}${body}`;
 }
 
 export function sanitizeFilename(name: string): string {

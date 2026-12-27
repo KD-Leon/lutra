@@ -1,14 +1,43 @@
-// Shared, dependency-free derivation of a note's display name + preview from
-// its TipTap JSON. Used both server-side (DO list endpoint, debounced save) and
-// client-side (editor title extraction) so they never disagree.
+// Shared, dependency-free derivation of a note's body preview and search text
+// from its TipTap JSON. Titles live in their own `notes.title` column and never
+// derive from body blocks.
 
-type TipTapNode = { type?: string; text?: string; attrs?: { url?: string; src?: string }; content?: TipTapNode[] };
+type TipTapNode = { type?: string; attrs?: { level?: number | string; url?: string; src?: string }; text?: string; content?: TipTapNode[] };
 
 export const DEFAULT_NOTE_TITLE = "Untitled";
 
 export function isDefaultNoteTitle(title: string | null | undefined): boolean {
 	const trimmed = title?.trim();
 	return !trimmed || trimmed === DEFAULT_NOTE_TITLE;
+}
+
+export function normalizeNoteTitle(title: string | null | undefined): string {
+	return (title ?? "").replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Remove a leading H1 only when it is the legacy title heading duplicating
+ * `title`. Body paragraphs are never removed.
+ */
+export function withoutDuplicateTitleHeading(content: string, title: string): string {
+    const trimmedTitle = normalizeNoteTitle(title);
+    if (!trimmedTitle || trimmedTitle === DEFAULT_NOTE_TITLE) return content;
+    try {
+        const doc = JSON.parse(content);
+        const group = doc?.type === "doc" && Array.isArray(doc.content) && doc.content[0]?.type === "blockGroup" ? doc.content[0] : null;
+        const containers: any[] | undefined = group ? group.content : (Array.isArray(doc?.content) ? doc.content : undefined);
+        if (!Array.isArray(containers) || !containers.length) return content;
+        const firstContainer = containers[0];
+        const firstBlock = firstContainer?.type === "blockContainer" ? firstContainer.content?.[0] : firstContainer;
+        if (firstBlock?.type !== "heading") return content;
+        if (firstContainer?.type === "blockContainer" && firstContainer.content?.length !== 1) return content;
+        if (blockOwnText(firstBlock) !== trimmedTitle) return content;
+        const rest = containers.slice(1);
+        if (!rest.length) return content;
+        return JSON.stringify({ ...doc, content: group ? [{ ...group, content: rest }, ...doc.content.slice(1)] : rest });
+    } catch {
+        return content;
+    }
 }
 
 function inlineText(node: TipTapNode): string {
@@ -58,15 +87,28 @@ function blockOwnText(block: TipTapNode): string {
     return inlineText(block).replace(/\s+/g, " ").trim();
 }
 
+export function getFirstHeadingText(content: string | object | null | undefined): { text: string; isFirstBlock: boolean } | null {
+    if (!content) return null;
+    let doc: TipTapNode | null = null;
+    try {
+        doc = typeof content === "string" ? JSON.parse(content) : (content as TipTapNode);
+    } catch {
+        return null;
+    }
+    const entities = getEntityBlocks(doc);
+    const first = entities[0];
+    if (!first || first.type !== "heading") return { text: "", isFirstBlock: false };
+    const text = blockOwnText(first);
+    return { text, isFirstBlock: true };
+}
+
 /**
- * Returns the note's title (first non-empty block of text) and a short preview
- * (the next few non-empty blocks, joined). Both are plain strings, safe to ship
- * in a list payload. `title` is "" only when the note has genuinely no text.
- * Accepts BlockNote's ProseMirror JSON (or a Block[] snapshot / legacy PM JSON).
+ * Short body snippet for list rows and excerpts: the first few non-empty body
+ * blocks joined together, truncated to 160 chars.
  */
-export function deriveTitleAndPreview(
+export function deriveBodyPreview(
     content: string | object | null | undefined,
-): { title: string; preview: string } {
+): string {
     let doc: TipTapNode | null = null;
     try {
         doc = typeof content === "string"
@@ -81,17 +123,9 @@ export function deriveTitleAndPreview(
     for (const b of entities) {
         const t = blockOwnText(b);
         if (t) lines.push(t);
-        if (lines.length >= 6) break; // enough for a title + a snippet
+        if (lines.length >= 6) break;
     }
-
-    const title = lines[0] ?? "";
-    const preview = lines.slice(1).join("  ·  ").slice(0, 160);
-    return { title, preview };
-}
-
-/** Title with the "Untitled" fallback applied — for places that need a name. */
-export function deriveTitle(content: string | object | null | undefined): string {
-    return deriveTitleAndPreview(content).title || DEFAULT_NOTE_TITLE;
+    return lines.join("  ·  ").slice(0, 160);
 }
 
 /** All non-empty entity block texts in order (used by OG images, version diffs). */
@@ -127,9 +161,8 @@ export function isEmptyDoc(content: string | object | null | undefined): boolean
 const SEARCH_TEXT_MAX = 200_000;
 
 /**
- * Flattens a note's body into plain text for the full-text index. Unlike
- * {@link deriveTitleAndPreview} this keeps *every* block — search must find a
- * word on page 40, not just the snippet shown in a list row.
+ * Flattens a note's body into plain text for the full-text index, keeping every
+ * block rather than just the snippet shown in a list row.
  */
 export function deriveSearchText(content: string | object | null | undefined): string {
     let doc: TipTapNode | null = null;
@@ -162,10 +195,8 @@ export function deriveSearchText(content: string | object | null | undefined): s
  * can never drift apart.
  */
 export function deriveNoteFields(content: string | object | null | undefined): {
-    title: string;
     preview: string;
     searchText: string;
 } {
-    const { title, preview } = deriveTitleAndPreview(content);
-    return { title, preview, searchText: deriveSearchText(content) };
+    return { preview: deriveBodyPreview(content), searchText: deriveSearchText(content) };
 }

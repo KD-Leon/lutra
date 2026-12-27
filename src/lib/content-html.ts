@@ -203,19 +203,12 @@ function renderInnerEntity(inner: PMNode, transformImage?: (src: string) => stri
 
 export function renderContentHtml(
     content: string,
-    options?: { skipFirst?: boolean; transformImageSrc?: (src: string) => string }
+    options?: { transformImageSrc?: (src: string) => string }
 ): string {
     try {
         const doc = typeof content === "string" ? JSON.parse(content) : content;
         if (!doc) return "";
-        const items = topLevelItems(doc);
-        if (options?.skipFirst && items.length) {
-            const { inner, nested } = unwrapBlock(items[0]);
-            if (inner?.type === "heading" || inner?.type === "paragraph") {
-                return renderNestedGroups(nested, options.transformImageSrc) + renderSequence(items.slice(1), options.transformImageSrc);
-            }
-        }
-        return renderSequence(items, options?.transformImageSrc);
+        return renderSequence(topLevelItems(doc), options?.transformImageSrc);
     } catch {
         return escapeHtml(content || "");
     }

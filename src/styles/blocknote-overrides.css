@@ -34,6 +34,45 @@
     padding: 24px 20px 96px;
 }
 
+.kern-note-title-row {
+    margin-bottom: 14px;
+}
+
+.kern-note-title-input {
+    display: block;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    border: none;
+    background: transparent;
+    resize: none;
+    overflow: hidden;
+    outline: none;
+    font-family: var(--font-sans);
+    font-size: 1.75rem;
+    font-weight: 650;
+    line-height: 1.3;
+    letter-spacing: -0.02em;
+    color: var(--color-ink);
+    caret-color: var(--color-ink);
+}
+
+.kern-note-title-input::placeholder {
+    color: color-mix(in srgb, var(--color-ink-muted) 45%, transparent);
+}
+
+.kern-note-title-input[readonly] {
+    cursor: default;
+}
+
+.kern-note-title-input:focus-visible {
+    outline: none;
+}
+
+.kern-bn-body.editor-ruled-bg .kern-blocknote .bn-block-outer {
+    margin-top: 0 !important;
+}
+
 @media (min-width: 640px) {
     .kern-bn-page {
         padding: 24px 48px 120px;
@@ -178,16 +217,6 @@
     border-color: var(--color-border-warm) !important;
 }
 
-/* Keep the starter document's body hint while the cursor is still in its title. */
-.kern-blocknote:not(.kern-readonly) .bn-editor > .bn-block-group >
-.bn-block-outer:first-child:has(> .bn-block > [data-content-type="heading"]) + .bn-block-outer:last-child >
-.bn-block:not(.bn-has-placeholder) > [data-content-type="paragraph"]:not(.bn-has-placeholder) .bn-inline-content:is(:empty, :has(> br:only-child))::before {
-    content: var(--kern-body-placeholder);
-    color: var(--bn-editor-placeholder-color);
-    pointer-events: none;
-    user-select: none;
-}
-
 .kern-blocknote .bn-block-content.bn-has-placeholder::after {
     font-style: normal;
 }
@@ -197,7 +226,7 @@
     content: none;
 }
 
-/* Clear visual separation between the title row and the content block. */
+/* Clear visual separation between heading blocks and following blocks. */
 .kern-blocknote .bn-block-outer:first-child .bn-block-content[data-content-type="heading"] {
     padding-bottom: 0.15em;
 }

@@ -102,17 +102,17 @@ function blocks(nodes: RootContent[]): Node[] {
     });
 }
 
-/** Build a stored note from a title and Markdown. The title becomes the first heading, as in the editor. */
+/** Build stored body content from Markdown; the title lives in the separate title field. */
 export function markdownToNoteContent(title: string, markdown: string): string {
     const tree = fromMarkdown(markdown, { extensions: [gfm()], mdastExtensions: [gfmFromMarkdown()] });
     const [first] = tree.children;
-    const repeatsTitle = first?.type === "heading" && first.depth === 1 && plain(first).trim() === title;
+    const repeatsTitle = first?.type === "heading" && first.depth === 1 && plain(first).trim() === title.trim();
     const body = blocks(repeatsTitle ? tree.children.slice(1) : tree.children);
     return JSON.stringify({
         type: "doc",
         content: [{
             type: "blockGroup",
-            content: [container("heading", text(title), { level: 1 }), ...(body.length ? body : [container("paragraph", [])])],
+            content: body.length ? body : [container("paragraph", [])],
         }],
     });
 }

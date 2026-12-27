@@ -191,7 +191,7 @@ test('Markdown from an AI becomes a valid note and reads back as Markdown', () =
     schema.nodeFromJSON(JSON.parse(content)).check();
     assert.ok(!content.includes('javascript:') && !content.includes('"image"'));
     const text = noteContentToMarkdown(content);
-    assert.equal(text.match(/Title/g).length, 1);
+    assert.equal(text.match(/Title/g), null);
     for (const part of ['## Plan', '[docs](https://example.com/a_b) at 1.5 - done, `x*y`', '- [x] done', '> quoted', '"\\\\."', '| 1 | 2 |', '[pic](https://example.com/p.png)']) {
         assert.ok(text.includes(part), `${part}\n---\n${text}`);
     }

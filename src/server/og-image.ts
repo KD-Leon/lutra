@@ -3,7 +3,7 @@ import { Resvg, initWasm } from "@resvg/resvg-wasm";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { translate, type Language } from "../i18n/translate";
-import { DEFAULT_NOTE_TITLE, deriveTitle, getEntityBlockTexts, isDefaultNoteTitle } from "../lib/note-preview";
+import { getEntityBlockTexts, isDefaultNoteTitle } from "../lib/note-preview";
 const require = createRequire(import.meta.url);
 let wasmInit: Promise<void> | null = null;
 
@@ -32,16 +32,11 @@ async function fetchOk(url: string): Promise<Response> {
 const WIDTH = 1200;
 const HEIGHT = 630;
 
-/** Extract title from first non-empty block in note JSON */
-function extractTitle(content: string): string {
-    return deriveTitle(content);
-}
-
-/** Extract content lines (skipping the first title block) for preview */
+/** Extract body lines for preview */
 function extractContentLines(content: string, maxLines = 6): string[] {
     try {
         return getEntityBlockTexts(content)
-            .slice(1, maxLines + 1)
+            .slice(0, maxLines)
             .map((line) => (line.length > 80 ? line.slice(0, 80) + "…" : line));
     } catch {
         return [];
@@ -103,8 +98,7 @@ export async function generateOgImage(
     await ensureWasm();
     const font = await getFont(language);
 
-    const rawTitle = isDefaultNoteTitle(noteTitle) ? extractTitle(content) : noteTitle;
-    const title = isDefaultNoteTitle(rawTitle) ? translate(language, "common.untitled") : rawTitle;
+    const title = isDefaultNoteTitle(noteTitle) ? translate(language, "common.untitled") : noteTitle;
     const lines = extractContentLines(content);
     const logoDataUri = await getLogoDataUri(logoUrl);
     const fontFamily = language === "zh" ? "Noto Sans SC" : "DM Sans";

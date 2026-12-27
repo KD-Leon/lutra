@@ -27,6 +27,8 @@ const editor = {
 	wordCountTitle: "{words} words · {characters} characters · {pages} pages",
 	wordCountCompact: "{words} words · {characters} chars · {pages}p",
 	startWriting: "Start writing…",
+	titlePlaceholder: "Note title",
+	titleLabel: "Note title",
 	placeholderHeading: "Heading {level}",
 	placeholderCommand: "Press '/' for commands...",
 	dateTime: "{date} — {time}",

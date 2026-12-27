@@ -11,7 +11,7 @@ import { useAdapter } from "@/context/adapter-context";
 import { useNotes } from "@/context/notes-context";
 import { useAuth } from "@/context/auth-context";
 import { flushNote } from "@/lib/note-flush";
-import { isEmptyDoc } from "@/lib/note-preview";
+import { isDefaultNoteTitle, isEmptyDoc } from "@/lib/note-preview";
 import {
     buildMarkdown, noteContentToPlainText, buildExportHtml,
     exportNoteImage, exportNotePdf, printNote, exportNoteWord, downloadText, sanitizeFilename,
@@ -286,20 +286,22 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
 
     // --- Export actions ---
 
-    const loadContent = async (): Promise<{ title: string; content: string } | null> => {
+    const loadContent = async (): Promise<{ title: string; content: string; hasTitle: boolean } | null> => {
         await flushNote(noteId).catch(() => {});
         let full = note;
         try {
             const fetched = await adapter.getNote(noteId);
             if (fetched) full = { ...note, ...fetched };
         } catch {}
-        const title = (full?.title && full.title !== "Untitled" ? full.title : full?.title) || t("common.untitled");
+        const fullTitle = full?.title || (documentTitle && documentTitle !== "Untitled" ? documentTitle : "");
+        const hasTitle = !isDefaultNoteTitle(fullTitle);
+        const title = hasTitle ? fullTitle.trim() : t("common.untitled");
         const content = full?.content || "";
-        if (!content || isEmptyDoc(content)) {
+        if ((!content || isEmptyDoc(content)) && !hasTitle) {
             toast.error(t("share.export.empty"));
             return null;
         }
-        return { title, content };
+        return { title, content, hasTitle };
     };
 
     const runExport = async (key: string, fn: () => Promise<void>) => {
@@ -380,7 +382,10 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
         const data = await loadContent();
         if (!data) return;
         if (key === "markdown") await copyText(buildMarkdown(data.title, data.content));
-        else if (key === "plain") await copyText(noteContentToPlainText(data.content));
+        else if (key === "plain") {
+            const body = noteContentToPlainText(data.content);
+            await copyText([data.hasTitle ? data.title : "", body].filter(Boolean).join("\n\n"));
+        }
         else await copyText(buildExportHtml(data.content, data.title));
         flashCopied(key);
         toast.success(t("share.export.copied"));

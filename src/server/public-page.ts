@@ -1,14 +1,11 @@
 // Server-side HTML rendering for public pages — no React, no JS needed for readers
 
-import { DEFAULT_NOTE_TITLE, deriveTitleAndPreview, getEntityBlockTexts, isDefaultNoteTitle } from "../lib/note-preview";
+import { DEFAULT_NOTE_TITLE, isDefaultNoteTitle } from "../lib/note-preview";
 import { renderContentHtml, resolvePublicImageSrc } from "../lib/content-html";
 import { languageLocales, translate, type Language } from "../i18n/translate";
 
-// Last line of defense against publishing a stale "Untitled": prefer the stored
-// title, but if it's missing/default, derive it from the note content itself.
-export function publicNoteTitle(note: { title?: string; content?: string }): string {
-    if (!isDefaultNoteTitle(note.title)) return note.title!;
-    return deriveTitleAndPreview(note.content).title || note.title || DEFAULT_NOTE_TITLE;
+export function publicNoteTitle(note: { title?: string }): string {
+    return note.title || DEFAULT_NOTE_TITLE;
 }
 
 export function publicDisplayTitle(title: string, language: Language): string {
@@ -47,15 +44,21 @@ function publicImageSrc(src: string, userId: string, mediaBaseUrl = ""): string 
     return resolvePublicImageSrc(src, userId, mediaBaseUrl);
 }
 
-// Convert note content (BlockNote ProseMirror JSON) to HTML for the public page.
-function tiptapToHtml(content: string, skipFirst = false, userId = "", mediaBaseUrl = ""): string {
-    return renderContentHtml(content, { skipFirst, transformImageSrc: (src) => publicImageSrc(src, userId, mediaBaseUrl) });
+function tiptapToHtml(content: string, userId = "", mediaBaseUrl = ""): string {
+    return renderContentHtml(content, { transformImageSrc: (src) => publicImageSrc(src, userId, mediaBaseUrl) });
 }
 
-function extractExcerpt(content: string, skipFirst = false, maxLen = 160): string {
+function extractExcerpt(content: string, maxLen = 160): string {
     try {
-        const lines = getEntityBlockTexts(content).slice(skipFirst ? 1 : 0);
-        const text = lines.join(" ").replace(/\s+/g, " ").trim();
+        const doc = JSON.parse(content || "null");
+        if (!doc) return "";
+        const texts: string[] = [];
+        const walk = (node: any) => {
+            if (node?.type === "text" && node.text) texts.push(node.text);
+            for (const child of node?.content ?? []) walk(child);
+        };
+        walk(doc);
+        const text = texts.join(" ").replace(/\s+/g, " ").trim();
         return escapeHtml(text.length > maxLen ? text.slice(0, maxLen) + "…" : text);
     } catch {
         return "";
@@ -134,7 +137,7 @@ export function renderPublicPage(profile: any, notes: any[], baseUrl: string, la
     const entries = notes.map((note: any) => {
         const date = note.published_at ? formatDate(note.published_at, language) : "";
         const noteTitle = escapeHtml(publicDisplayTitle(publicNoteTitle(note), language));
-        const html = tiptapToHtml(note.content, true, userId, mediaBaseUrl);
+        const html = tiptapToHtml(note.content, userId, mediaBaseUrl);
         const folderName = note.folder_name ? escapeHtml(note.folder_name) : "";
         return `
             <article>
@@ -175,11 +178,11 @@ export function renderPublicNote(profile: any, note: any, baseUrl: string, langu
     const pageTitle = escapeHtml(profile.page_title || translate(language, "public.myNotes"));
     const noteTitle = escapeHtml(publicDisplayTitle(publicNoteTitle(note), language));
     const date = note.published_at ? formatDate(note.published_at, language) : "";
-    const html = tiptapToHtml(note.content, true, profile.user_id || "", mediaBaseUrl);
+    const html = tiptapToHtml(note.content, profile.user_id || "", mediaBaseUrl);
     const font = profile.font || "serif";
     const colorMode = profile.color_mode || "light";
 
-    const excerpt = extractExcerpt(note.content, true);
+    const excerpt = extractExcerpt(note.content);
 
     return `<!DOCTYPE html>
 <html lang="${languageLocales[language]}">
