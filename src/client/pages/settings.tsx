@@ -1,9 +1,12 @@
+import { AiToolsSection } from "@/components/ai-tools-section";
+import { Card, Group, Row, SecondaryButton } from "@/components/settings-ui";
 import { LutraDialog } from "@/components/lutra-credentials";
 import { lutraAvatar, lutraNumber } from "@/lib/lutra-account";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useNavigate, useParams } from "react-router";
 import {
     ArrowLeft,
+    Bot,
     Check,
     ExternalLink,
     Globe,
@@ -32,7 +35,7 @@ import { setDarkMode, useIsDark } from "@/lib/dark-mode";
 import { setLanguage, useLanguage, useT } from "@/i18n";
 import type { Language } from "@/i18n";
 
-type SectionKey = "account" | "appearance" | "public";
+type SectionKey = "account" | "appearance" | "public" | "ai";
 
 type PasskeyRecord = {
     id: string;
@@ -50,7 +53,7 @@ const USERNAME_PATTERN = /^[a-z0-9-]{3,30}$/;
 const RULED_LINES_KEY = "kern-show-lines";
 
 function readSection(section: string | undefined): SectionKey {
-    if (section === "appearance" || section === "public") return section;
+    if (section === "appearance" || section === "public" || section === "ai") return section;
     return "account";
 }
 
@@ -84,6 +87,7 @@ export function SettingsPage() {
         { key: "account", label: t("settings.nav.account"), icon: UserRound },
         { key: "appearance", label: t("settings.nav.appearance"), icon: Palette },
         { key: "public", label: t("settings.nav.publicPage"), icon: Globe },
+        { key: "ai", label: t("settings.nav.ai"), icon: Bot },
     ];
 
     return (
@@ -141,6 +145,8 @@ export function SettingsPage() {
                         <AccountSection />
                     ) : section === "appearance" ? (
                         <AppearanceSection />
+                    ) : section === "ai" ? (
+                        <AiToolsSection />
                     ) : (
                         <PublicPageSection />
                     )}
@@ -847,64 +853,6 @@ function PublicPageSection() {
     );
 }
 
-function Group({ label, children }: { label: string; children: ReactNode }) {
-    return (
-        <section className="space-y-2">
-            <h2 className="px-2 text-[12px] font-medium text-[var(--color-ink-muted)]">{label}</h2>
-            {children}
-        </section>
-    );
-}
-
-function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
-    return (
-        <div
-            className={`overflow-hidden rounded-2xl border border-[var(--color-border-warm)]/60 bg-[var(--color-card)] shadow-hairline ${className}`}
-        >
-            {children}
-        </div>
-    );
-}
-
-function Row({
-    icon,
-    iconClassName = "",
-    title,
-    description,
-    trailing,
-    className = "",
-}: {
-    icon?: ReactNode;
-    iconClassName?: string;
-    title?: ReactNode;
-    description?: ReactNode;
-    trailing?: ReactNode;
-    className?: string;
-}) {
-    return (
-        <div className={`flex items-center gap-3 px-4 py-3.5 sm:px-5 ${className}`}>
-            <div className="flex min-w-0 flex-1 items-center gap-3">
-                {icon && (
-                    <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--color-paper)] text-[var(--color-ink-muted)] ${iconClassName}`}
-                    >
-                        {icon}
-                    </span>
-                )}
-                <div className="min-w-0 flex-1">
-                    {title && (
-                        <div className="text-[13.5px] font-medium leading-snug text-[var(--color-ink)]">{title}</div>
-                    )}
-                    {description && (
-                        <div className="mt-0.5 text-[12px] leading-relaxed text-[var(--color-ink-muted)]">{description}</div>
-                    )}
-                </div>
-            </div>
-            {trailing && <div className="shrink-0">{trailing}</div>}
-        </div>
-    );
-}
-
 function SegmentedControl({
     label,
     value,
@@ -979,27 +927,6 @@ function PrimaryButton({
             onClick={onClick}
             disabled={disabled}
             className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--color-ink)] px-4 py-2 text-[13px] font-medium text-[var(--color-paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-            {children}
-        </button>
-    );
-}
-
-function SecondaryButton({
-    children,
-    onClick,
-    disabled,
-}: {
-    children: ReactNode;
-    onClick: () => void;
-    disabled?: boolean;
-}) {
-    return (
-        <button
-            type="button"
-            onClick={onClick}
-            disabled={disabled}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-sidebar-active)] disabled:cursor-not-allowed disabled:opacity-50"
         >
             {children}
         </button>

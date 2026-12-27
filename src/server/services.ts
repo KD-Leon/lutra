@@ -188,10 +188,16 @@ export class Services {
 
     startMaintenance(): void {
         if (this.maintenanceTimer) return;
-        void this.cleanupExpiredAnonymousUsers().catch((e) => console.error("[maintenance] anonymous cleanup failed:", e));
-        this.maintenanceTimer = setInterval(() => {
+        const run = () => {
             void this.cleanupExpiredAnonymousUsers().catch((e) => console.error("[maintenance] anonymous cleanup failed:", e));
-        }, MAINTENANCE_INTERVAL_MS);
+            try {
+                this.auth.connections.cleanup();
+            } catch (e) {
+                console.error("[maintenance] AI connection cleanup failed:", e);
+            }
+        };
+        run();
+        this.maintenanceTimer = setInterval(run, MAINTENANCE_INTERVAL_MS);
         this.maintenanceTimer.unref?.();
     }
 

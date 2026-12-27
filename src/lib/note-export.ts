@@ -35,7 +35,11 @@ function plainText(node: PMNode | null): string {
 }
 
 function escapeMd(text: string): string {
-    return text.replace(/([\\`*_{}\[\]()#+\-.!>])/g, "\\$1");
+    // Characters that only matter at the start of a line stay readable elsewhere,
+    // so links and dates in running text survive as they were typed.
+    return text.replace(/[\\`*\[\]]|(?<![A-Za-z0-9])_|_(?![A-Za-z0-9])/g, "\\$&")
+        .replace(/^(\s*)([#>+-])/gm, "$1\\$2")
+        .replace(/^(\s*\d+)([.)])(?=\s|$)/gm, "$1\\$2");
 }
 
 function inlineMd(nodes: PMNode[] | undefined): string {

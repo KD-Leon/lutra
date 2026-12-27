@@ -29,6 +29,7 @@ export default {
 		account: "账户",
 		appearance: "外观",
 		publicPage: "公开页面",
+		ai: "AI 工具",
 	},
 	groups: {
 		profile: "个人资料",

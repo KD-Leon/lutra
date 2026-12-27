@@ -1,4 +1,5 @@
 import { LutraAccounts } from "./lutra-account";
+import { AiConnections } from "./ai-connections";
 import { randomInt } from "node:crypto";
 import { betterAuth } from "better-auth";
 import { anonymous } from "better-auth/plugins";
@@ -35,6 +36,7 @@ export interface ShareRow {
 export class AuthService {
     private readonly handle_: SqliteHandle;
     readonly lutra: LutraAccounts;
+    readonly connections: AiConnections;
     private authInstance: { handler: (request: Request) => Promise<Response> } | null = null;
     private readonly onAnonymousLink?: AuthServiceOptions["onAnonymousLink"];
 
@@ -134,6 +136,7 @@ export class AuthService {
         migrateSafe(`ALTER TABLE "profile" ADD COLUMN "color_mode" TEXT NOT NULL DEFAULT 'light'`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "source_token" TEXT`);
         migrateSafe(`ALTER TABLE "account" ADD COLUMN "recovery_hash" TEXT`);
+        this.connections = new AiConnections(this.handle_);
     }
 
     private v(key: string): string | undefined {
@@ -517,6 +520,7 @@ export class AuthService {
         sql.exec(`DELETE FROM "session" WHERE user_id = ?`, userId);
         sql.exec(`DELETE FROM "account" WHERE user_id = ?`, userId);
         sql.exec(`DELETE FROM "passkey" WHERE user_id = ?`, userId);
+        this.connections.disconnectAll(userId);
         sql.exec(`DELETE FROM "share" WHERE owner_id = ? OR shared_with_id = ?`, userId, userId);
         if (userName?.email) {
             // Email-only invites would otherwise keep granting access if another
@@ -527,7 +531,7 @@ export class AuthService {
         sql.exec(`DELETE FROM "user" WHERE id = ?`, userId);
     }
 
-    /** Anonymous accounts whose last session expired before the cutoff. */
+    /** Anonymous accounts whose last session expired before the cutoff and that no AI tool is connected to. */
     purgeableAnonymousUsers(cutoffSeconds: number, nowSeconds: number): string[] {
         return this.handle_.sql.exec(
             `SELECT u.id FROM "user" u
@@ -535,8 +539,11 @@ export class AuthService {
                AND u.updated_at < ?
                AND NOT EXISTS (
                    SELECT 1 FROM "session" s WHERE s.user_id = u.id AND s.expires_at > ?
+               )
+               AND NOT EXISTS (
+                   SELECT 1 FROM ai_connection c WHERE c.user_id = u.id AND c.expires_at > ?
                )`,
-            cutoffSeconds, nowSeconds
+            cutoffSeconds, nowSeconds, nowSeconds
         ).toArray().map((row: any) => row.id as string);
     }
 

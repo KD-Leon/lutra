@@ -10,6 +10,7 @@ import { WebSocketServer } from "ws";
 import { Services } from "./services";
 import { HttpError } from "./http-error";
 import { UserNotesService } from "./notes-service";
+import { mcpRoutes } from "./mcp-routes";
 import { RateLimiter } from "./rate-limit";
 import { detectLanguage, languageLocales, translate, type Language, type TranslationKey, type TranslationParams } from "../i18n/translate";
 import { renderPublicPage, renderPublicNote, publicNoteTitle, publicDisplayTitle } from "./public-page";
@@ -93,7 +94,7 @@ function escapeJsonForHtml(value: string): string {
 function sanitizeUrlForLog(raw: string): string {
     try {
         const url = new URL(raw, "http://local");
-        for (const key of ["token", "share", "st", "sourceToken"]) {
+        for (const key of ["token", "share", "st", "sourceToken", "state"]) {
             if (url.searchParams.has(key)) url.searchParams.set(key, "redacted");
         }
         const parts = url.pathname.split("/");
@@ -550,6 +551,7 @@ export async function buildApp(services: Services) {
             if (pathname === "/api/auth/lutra/recover") {
                 const userId = await accounts.recover(input);
                 services.hub.revokeUser(userId);
+                services.auth.connections.disconnectAll(userId);
                 return reply.send({ ok: true });
             }
             const session = await services.auth.getSession(toWebRequest(req));
@@ -573,6 +575,13 @@ export async function buildApp(services: Services) {
         const webReq = toWebRequest(req);
         const res = await services.auth.handle(webReq);
         return sendWebResponse(reply, res);
+    });
+
+    // --- Local AI tools (MCP) ---
+
+    await app.register(mcpRoutes, {
+        services, limiter, allowedOrigins,
+        getSession: (req: FastifyRequest) => services.auth.getSession(toWebRequest(req)),
     });
 
     // --- Notes API ---

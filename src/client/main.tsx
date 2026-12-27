@@ -19,6 +19,7 @@ const TrashPage = lazy(() => import("./pages/trash").then((m) => ({ default: m.T
 const LibraryPage = lazy(() => import("./pages/library").then((m) => ({ default: m.LibraryPage })));
 const SharedResolvePage = lazy(() => import("./pages/shared-resolve").then((m) => ({ default: m.SharedResolvePage })));
 const SettingsPage = lazy(() => import("./pages/settings").then((m) => ({ default: m.SettingsPage })));
+const ConnectPage = lazy(() => import("./pages/connect").then((m) => ({ default: m.ConnectPage })));
 
 function PageFallback() {
     return <div className="min-h-screen bg-[var(--color-paper)]" aria-busy="true" />;
@@ -39,6 +40,7 @@ function AppRoutes() {
                     <Route path="/note/:id" element={<NotePage />} />
                 </Route>
                 <Route path="/shared/:token" element={<SharedResolvePage />} />
+                <Route path="/connect" element={<ConnectPage />} />
                 <Route path="/settings" element={<SettingsPage />} />
                 <Route path="/settings/:section" element={<SettingsPage />} />
             </Routes>

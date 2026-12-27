@@ -17,7 +17,7 @@ export default {
 		contentTitle: "你的内容",
 		contentBody: "你创建的文档、文件夹和图片会被存储，以便在你的设备之间同步。",
 		usageTitle: "内容的使用方式",
-		usageBody: "你的文档和图片仅用于提供同步服务。我们不会出售你的数据，也不使用第三方广告或跟踪 SDK。",
+		usageBody: "你的文档和图片仅用于提供同步服务。我们不会出售你的数据，也不使用第三方广告或跟踪 SDK。如果你把自己的 AI 工具连接到 Lutra，它读取的笔记内容会发送给该工具所用的 AI 服务，并适用对方的隐私政策。你可以随时在设置中断开连接。",
 		storageTitle: "存储位置",
 		storageBody: "数据存储在部署 Lutra 后端的服务器上，传输过程通过 HTTPS 加密。",
 		deletionTitle: "删除账户",

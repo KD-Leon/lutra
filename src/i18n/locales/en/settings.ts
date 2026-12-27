@@ -27,6 +27,7 @@ const settings = {
 		account: "Account",
 		appearance: "Appearance",
 		publicPage: "Public page",
+		ai: "AI tools",
 	},
 	groups: {
 		profile: "Profile",

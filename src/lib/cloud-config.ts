@@ -1,5 +1,6 @@
-const configuredApi = (import.meta.env.VITE_API_URL || "").trim().replace(/\/+$/, "");
-const configuredWeb = (import.meta.env.VITE_WEB_URL || "").trim().replace(/\/+$/, "");
+const viteEnv = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env ?? {};
+const configuredApi = (viteEnv.VITE_API_URL || "").trim().replace(/\/+$/, "");
+const configuredWeb = (viteEnv.VITE_WEB_URL || "").trim().replace(/\/+$/, "");
 
 // Origin of the API server for the web build. Empty in development so the
 // Vite proxy (and production single-origin builds) stay same-origin.

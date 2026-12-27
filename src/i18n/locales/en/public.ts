@@ -15,7 +15,7 @@ const publicCopy = {
 		contentTitle: "Your content",
 		contentBody: "the notes, folders, and images you create are stored so they sync across your devices.",
 		usageTitle: "How your content is used",
-		usageBody: "Your notes and images are stored to provide the syncing service. We do not sell your data, and we do not use third-party advertising or tracking SDKs.",
+		usageBody: "Your notes and images are stored to provide the syncing service. We do not sell your data, and we do not use third-party advertising or tracking SDKs. If you connect your own AI tool to Lutra, the notes it reads are sent to the AI service that tool uses, under that service's privacy policy. You can disconnect it in settings at any time.",
 		storageTitle: "Where it is stored",
 		storageBody: "Data is stored on the server where Lutra is deployed. Traffic is encrypted in transit over HTTPS.",
 		deletionTitle: "Deleting your account",
