@@ -1,4 +1,5 @@
 import { AiToolsSection } from "@/components/ai-tools-section";
+import { AI_ENABLED } from "@/lib/ai-enabled";
 import { Card, Group, Row, SecondaryButton } from "@/components/settings-ui";
 import { LutraDialog } from "@/components/lutra-credentials";
 import { lutraAvatar, lutraNumber } from "@/lib/lutra-account";
@@ -54,7 +55,8 @@ const USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
 const RULED_LINES_KEY = "kern-show-lines";
 
 function readSection(section: string | undefined): SectionKey {
-    if (section === "appearance" || section === "public" || section === "ai") return section;
+    if (section === "ai" && AI_ENABLED) return "ai";
+    if (section === "appearance" || section === "public") return section;
     return "account";
 }
 
@@ -88,7 +90,7 @@ export function SettingsPage() {
         { key: "account", label: t("settings.nav.account"), icon: UserRound },
         { key: "appearance", label: t("settings.nav.appearance"), icon: Palette },
         { key: "public", label: t("settings.nav.publicPage"), icon: Globe },
-        { key: "ai", label: t("settings.nav.ai"), icon: Bot },
+        ...(AI_ENABLED ? [{ key: "ai" as const, label: t("settings.nav.ai"), icon: Bot }] : []),
     ];
 
     return (
@@ -146,7 +148,7 @@ export function SettingsPage() {
                         <AccountSection />
                     ) : section === "appearance" ? (
                         <AppearanceSection />
-                    ) : section === "ai" ? (
+                    ) : section === "ai" && AI_ENABLED ? (
                         <AiToolsSection />
                     ) : (
                         <PublicPageSection />

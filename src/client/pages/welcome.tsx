@@ -4,6 +4,7 @@ import { ArrowRight, ArrowUp, ArrowUpRight, ArrowDown, Globe, PenLine } from "lu
 import { BrandMark } from "@/components/brand";
 import { setLanguage, useLanguage, useT } from "@/i18n";
 import { useIsDark } from "@/lib/dark-mode";
+import { AI_ENABLED } from "@/lib/ai-enabled";
 import river from "./river.webp";
 import "@/styles/globals.css";
 import "@/styles/welcome.css";
@@ -111,11 +112,11 @@ function Welcome() {
                     <p>{t("home.welcome.description")}</p>
                     <div>
                         <StartWriting />
-                        <a href="#ai"><ArrowDown size={18} />{t("home.welcome.explore")}</a>
+                        {AI_ENABLED && <a href="#ai"><ArrowDown size={18} />{t("home.welcome.explore")}</a>}
                     </div>
                 </div>
             </section>
-            <AIProvidersSection />
+            {AI_ENABLED && <AIProvidersSection />}
             <section id="editor" className="river-section">
                 <PenLine size={28} />
                 <h2>{t("home.welcome.together")}</h2>
