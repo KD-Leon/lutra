@@ -131,4 +131,4 @@ We also thank the maintainers and contributors of [BlockNote](https://github.com
 
 ## License
 
-[MIT](LICENSE)
+[AGPL-3.0 with an additional non-commercial term](LICENSE). Modifying, distributing, or making this software (or any derivative work) available over a network requires releasing your changes under the same license with complete source code; commercial use is not permitted.
