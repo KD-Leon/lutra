@@ -3,6 +3,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/github-home-illustration.webp" width="100%" alt="Lutra illustration of a quiet river and an otter writing beside the water.">
+</p>
+
+<p align="center">
   <strong>一款可以自己部署的协作笔记应用</strong><br>
   随手记录灵感，邀请朋友一起写作，把文章发布到自己的主页。
 </p>
@@ -16,8 +20,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/editor-zh-dark.webp">
-  <img src="docs/editor-zh-light.webp" width="100%" alt="Lutra 网页编辑器中的《河流醒来之前》。左侧是田野笔记文件夹，正文包含河景插图和下次观察的待办清单。">
+  <img src="docs/editor-zh-light.webp" width="100%" alt="春日漫游壁纸下的《春日漫游》手记，配有石桥、白鹭与小船的水乡插画。">
 </picture>
+
+| 书架 | 协作批注 |
+| :--- | :--- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/bookshelf-zh-dark.webp"><img src="docs/bookshelf-zh-light.webp" width="100%" alt="书架上排列着十本不同封面的笔记。"></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/comments-zh-dark.webp"><img src="docs/comments-zh-light.webp" width="100%" alt="小满在《春日漫游》中标注了两处文字，林川在侧栏回复。"></picture> |
 
 ## 快速开始
 
@@ -32,7 +40,7 @@ npm run dev
 
 访问 [Lutra 介绍页](http://localhost:5174/welcome) 可以预览协作编辑器。点击「开始写作」进入工作区。
 
-打开 [localhost:5174](http://localhost:5174)，在文档列表按 <kbd>N</kbd> 新建笔记。输入「河流醒来之前」，按 <kbd>Enter</kbd> 换行，再输入 `/` 插入图片或清单。Lutra 会把第一个有文字的内容块当作标题，写作时自动保存。
+打开 [localhost:5174](http://localhost:5174)，在文档列表按 <kbd>N</kbd> 新建笔记。在标题栏输入「春日漫游」，按 <kbd>Enter</kbd> 进入正文，再输入 `/` 插入图片或清单。写作时会自动保存。
 
 > [!IMPORTANT]
 > 网页版会自动分配临时账号。点击侧边栏的「保存账号和密码」，生成并妥善保存账号、密码和一次性恢复码，再点「已保存，启用账号」。启用前，过期的临时账户和笔记可能被清理。启用后，无需邮箱即可换设备登录。在「设置 → 账户」可改密码或添加通行密钥。登录已有账户会合并当前临时笔记。
@@ -113,7 +121,11 @@ curl -fsS http://127.0.0.1:8787/api/health
 
 ## 致谢
 
-Lutra 最初基于 [Notty](https://github.com/Dhravya/notty) 开发。感谢原作者 [Dhravya](https://github.com/Dhravya) 以 MIT 协议开源 Notty，为 Lutra 奠定了基础。
+感谢 [Craft](https://www.craft.do/) 为 Lutra 的界面设计带来灵感。
+
+感谢 [Dhravya](https://github.com/Dhravya) 以 MIT 协议开源 [Notty](https://github.com/Dhravya/notty)，Lutra 最初就是在这个项目的基础上开发的。
+
+也感谢 [BlockNote](https://github.com/TypeCellOS/BlockNote)、[Yjs](https://github.com/yjs/yjs)、[Fastify](https://github.com/fastify/fastify)、[Better Auth](https://github.com/better-auth/better-auth) 等开源项目的维护者和贡献者。
 
 ## 许可协议
 

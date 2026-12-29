@@ -3,6 +3,10 @@
 </p>
 
 <p align="center">
+  <img src="docs/github-home-illustration.webp" width="100%" alt="Lutra illustration of a quiet river and an otter writing beside the water.">
+</p>
+
+<p align="center">
   <strong>A self-hosted notebook for writing together.</strong><br>
   Capture ideas, write with friends and publish to your own page.
 </p>
@@ -16,8 +20,12 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/editor-en-dark.webp">
-  <img src="docs/editor-en-light.webp" width="100%" alt="Lutra’s web editor showing Before the river wakes, an illustrated field note with a checklist and a folder of related notes.">
+  <img src="docs/editor-en-light.webp" width="100%" alt="Spring Walk in the editor, with the Spring Walk wallpaper and an illustration of a stone bridge, an egret and a boat.">
 </picture>
+
+| Bookshelf | Comments and replies |
+| :--- | :--- |
+| <picture><source media="(prefers-color-scheme: dark)" srcset="docs/bookshelf-en-dark.webp"><img src="docs/bookshelf-en-light.webp" width="100%" alt="Ten illustrated notebook covers on the bookshelf."></picture> | <picture><source media="(prefers-color-scheme: dark)" srcset="docs/comments-en-dark.webp"><img src="docs/comments-en-light.webp" width="100%" alt="May highlights two passages in Spring Walk and Eli replies in the sidebar."></picture> |
 
 ## Quick start
 
@@ -32,7 +40,7 @@ npm run dev
 
 Visit the [Lutra introduction](http://localhost:5174/welcome) to preview the collaborative editor. Choose **Start writing** to enter the workspace.
 
-Open [localhost:5174](http://localhost:5174) and press <kbd>N</kbd> in the note list. Type **Before the river wakes**, press <kbd>Enter</kbd>, then type `/` to add an image or a checklist. Lutra uses the first text block as the title and saves as you write.
+Open [localhost:5174](http://localhost:5174) and press <kbd>N</kbd> in the note list. Type **Spring Walk** in the title field, press <kbd>Enter</kbd> to move to the body, then type `/` to add an image or a checklist. Lutra saves as you write.
 
 > [!IMPORTANT]
 > The web app assigns a temporary account. Choose **Save login details** in the sidebar, keep your ID, password and single-use recovery code somewhere safe, then confirm activation. Expired temporary accounts and notes may be removed. Once activated, you can sign in on another device without email. Change the password or add a passkey in **Settings → Account**. Signing into an existing account merges your temporary notes into it.
@@ -115,7 +123,11 @@ Desktop and mobile browsers share one React app. It uses [BlockNote](src/compone
 
 ## Acknowledgements
 
-Lutra was originally based on [Notty](https://github.com/Dhravya/notty), an MIT-licensed notes app by [Dhravya](https://github.com/Dhravya). Thank you, Dhravya, for giving us a foundation to build on.
+Thank you to [Craft](https://www.craft.do/) for inspiring Lutra’s interface.
+
+Thank you to [Dhravya](https://github.com/Dhravya) for releasing [Notty](https://github.com/Dhravya/notty) under the MIT license. Lutra began as a project built on Notty.
+
+We also thank the maintainers and contributors of [BlockNote](https://github.com/TypeCellOS/BlockNote), [Yjs](https://github.com/yjs/yjs), [Fastify](https://github.com/fastify/fastify), [Better Auth](https://github.com/better-auth/better-auth), and the other open-source projects Lutra relies on.
 
 ## License
 

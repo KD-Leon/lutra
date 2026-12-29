@@ -47,7 +47,7 @@ const home = {
 		},
 		together: "Let the link do the inviting",
 		share: "Send an edit link. Your collaborator can open it, highlight a sentence, and reply immediately—no registration or login. Every thread stays anchored to the text and jumps back to it in one click. You can tighten access to view-only or specific collaborators anytime.",
-		preview: "The Lutra editor showing Before the river wakes with a river illustration and an observation checklist",
+		preview: "Spring Walk in the Lutra editor, illustrated with a stone bridge, an egret and a boat",
 		hostTitle: "Run it on your own machine",
 		hostLead: "No external database or object storage required to get started: a single Fastify process with a separate SQLite file per user. Put it on your own computer, NAS or cloud host and keep the data boundary where you want it.",
 		hostP1: "Built-in username, password and recovery codes—no email server or OAuth app needed",
