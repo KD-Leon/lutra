@@ -6,9 +6,24 @@ type HotkeyDef = {
     key: string; // e.g. "n", "mod+k", "escape", "mod+shift+p"
     handler: Handler;
     allowInInput?: boolean;
+    /** A shortcut of the page itself, paused while a dialog or menu is open. */
+    page?: boolean;
+    when?: (e: KeyboardEvent) => boolean;
 };
 
+const OVERLAYS = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"], [role="menu"][data-state="open"], [role="listbox"][data-state="open"]';
+
+export function isControlFocused(): boolean {
+    const el = document.activeElement;
+    return !!el && el !== document.body && !!el.closest('button, a[href], summary, [role="button"], [role="link"], [role="tab"], [role="checkbox"], [role="switch"], [role="radio"], [role="menuitem"], [role="option"]');
+}
+
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
+
+/** True while an input method is composing, when Enter and Escape belong to it. Safari reports the confirming Enter only as key code 229. */
+export function isImeComposing(e: { nativeEvent: { isComposing: boolean; keyCode: number } }): boolean {
+    return e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+}
 
 function isInputFocused(): boolean {
     const el = document.activeElement;
@@ -50,9 +65,12 @@ export function useHotkeys(hotkeys: HotkeyDef[]) {
             // preventDefault (e.g. Radix Escape-to-close) — don't also trigger
             // page-level shortcuts like Escape-to-go-back.
             if (e.defaultPrevented) return;
+            if (document.querySelector("[data-settings-dialog]")) return;
             for (const hk of ref.current) {
                 if (matchesKey(e, hk.key)) {
                     if (!hk.allowInInput && isInputFocused()) continue;
+                    if (hk.page && document.querySelector(OVERLAYS)) continue;
+                    if (hk.when && !hk.when(e)) continue;
                     e.preventDefault();
                     e.stopPropagation();
                     hk.handler(e);

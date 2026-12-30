@@ -104,7 +104,7 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
             }
             if (req.method !== "POST") return reply.code(405).header("Allow", "POST").send({ error: "method_not_allowed" });
             if (limited(reply, `mcp:${connection.id}`, 120)) return reply;
-            const response = await handleMcpMessage(req.body, () => services.store(connection.userId), origin);
+            const response = await handleMcpMessage(req.body, () => services.store(connection.userId), origin, connection.canEdit);
             reply.header("Cache-Control", "no-store");
             return response ? reply.send(response) : reply.code(202).send();
         },
@@ -140,10 +140,10 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
     app.post("/api/ai/authorize", async (req, reply) => {
         const user = await pageUser(req, reply);
         if (!user) return reply;
-        const { approve } = (req.body ?? {}) as { approve?: unknown };
+        const { approve, canEdit } = (req.body ?? {}) as { approve?: unknown; canEdit?: unknown };
         const request = connections.checkRequest(req.query as Record<string, unknown>);
         const redirect = new URL(request.redirectUri);
-        if (approve === true) redirect.searchParams.set("code", connections.createCode(request, user.id));
+        if (approve === true) redirect.searchParams.set("code", connections.createCode(request, user.id, canEdit === true));
         else redirect.searchParams.set("error", "access_denied");
         if (request.state !== undefined) redirect.searchParams.set("state", request.state);
         redirect.searchParams.set("iss", origin);
@@ -153,6 +153,20 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
     app.get("/api/ai/connections", async (req, reply) => {
         const user = await pageUser(req, reply);
         return user ? connections.list(user.id) : reply;
+    });
+
+    app.get("/api/ai/endpoint", async (req, reply) => {
+        const user = await pageUser(req, reply);
+        return user ? { url: resource.resource } : reply;
+    });
+
+    app.patch("/api/ai/connections/:id", async (req, reply) => {
+        const user = await pageUser(req, reply);
+        if (!user) return reply;
+        const { id } = req.params as { id: string };
+        const { canEdit } = (req.body ?? {}) as { canEdit?: unknown };
+        if (typeof canEdit !== "boolean") return reply.code(400).send({ error: "invalid_request" });
+        return connections.setCanEdit(user.id, id, canEdit) ? { ok: true, canEdit } : reply.code(404).send({ error: "not_found" });
     });
 
     app.delete("/api/ai/connections/:id", async (req, reply) => {

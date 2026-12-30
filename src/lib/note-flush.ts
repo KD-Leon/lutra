@@ -2,21 +2,52 @@
 // server having the latest content (publish, share) force a save first instead
 // of racing the debounced autosave.
 
-const flushers = new Map<string, () => Promise<void>>();
+const flushers = new Map<string, { flush: () => Promise<void>; snapshot?: () => string }>();
 
-export function registerNoteFlusher(noteId: string, flush: () => Promise<void>) {
-    flushers.set(noteId, flush);
+export function registerNoteFlusher(noteId: string, flush: () => Promise<void>, snapshot?: () => string) {
+    const entry = { flush, snapshot };
+    flushers.set(noteId, entry);
     return () => {
-        if (flushers.get(noteId) === flush) flushers.delete(noteId);
+        if (flushers.get(noteId) === entry) flushers.delete(noteId);
     };
+}
+
+export function readOpenNoteContent(noteId: string) {
+    return flushers.get(noteId)?.snapshot?.();
 }
 
 /** Flush the open editor for a note, if any. Resolves even if no editor is open. */
 export async function flushNote(noteId: string): Promise<void> {
-    const flush = flushers.get(noteId);
-    if (flush) await flush();
+    await flushers.get(noteId)?.flush();
 }
 
 export async function flushOpenNotes() {
-    await Promise.all(Array.from(flushers.values(), flush => flush()));
+    await Promise.all(Array.from(flushers.values(), entry => entry.flush()));
+}
+
+export function createNoteSaveQueue() {
+    type Write = () => Promise<void>;
+    let active: Promise<void> | undefined;
+    let next: Write | undefined;
+    async function drain(current: Write) {
+        try {
+            for (;;) {
+                try {
+                    await current();
+                } catch (error) {
+                    if (!next) throw error;
+                }
+                if (!next) return;
+                current = next;
+                next = undefined;
+            }
+        } finally {
+            active = undefined;
+        }
+    }
+    return (write: Write) => {
+        if (active) next = write;
+        else active = drain(write);
+        return active;
+    };
 }

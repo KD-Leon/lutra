@@ -2,11 +2,28 @@ import type publicCopy from "../en/public";
 
 export default {
 	myNotes: "我的笔记",
-	rssFeed: "RSS 订阅",
 	noPublishedNotes: "还没有公开的文档。",
 	sharedNote: "共享文档",
 	sharedViaApp: "通过 Lutra 分享",
 	redirecting: "正在跳转…",
+	activity: {
+		title: "写作记录",
+		words: "字数",
+		notes: "篇数",
+		days: "写作天数",
+		day: "{date}：{words} 字",
+		summary: "过去一年有 {days} 天发布了文档",
+		scope: "按公开发布的日期统计已发布文档",
+		less: "少",
+		more: "多",
+	},
+	pager: { label: "分页", previous: "上一页", next: "下一页" },
+	unavailable: {
+		title: "链接已失效",
+		body: "作者可能已经取消发布，或者链接地址有误。",
+		author: "查看作者主页",
+		home: "前往 Lutra",
+	},
 	privacy: {
 		title: "隐私政策",
 		updated: "Lutra · 最后更新于 2026 年",

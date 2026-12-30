@@ -1,9 +1,23 @@
 const errors = {
 	onlyImages: "Only image files can be inserted here.",
 	imageTooLarge: "Image is too large (max {max}MB).",
+	unsupportedImage: "This image could not be read. Try a JPG, PNG, or WebP.",
 	uploadingImage: "Uploading image…",
 	imageUploaded: "Image uploaded",
 	uploadFailed: "Failed to upload image",
+	storageFull: "Image storage is full. Free up space under Settings → Data.",
+	uploadLimited: "Too many uploads. Try again in a few minutes.",
+	uploadDenied: "You don't have permission to upload images here.",
+	uploadOffline: "Image upload failed. Check your connection and try again.",
+	page: {
+		crashTitle: "Something went wrong",
+		crashDescription: "This page couldn't be shown. Reload to try again.",
+		outdatedTitle: "Lutra has been updated",
+		outdatedDescription: "Reload the page to get the latest version.",
+		reload: "Reload",
+		notFoundTitle: "Page not found",
+		notFoundDescription: "The address may be mistyped, or the page has moved.",
+	},
 	notFound: "Not found",
 	invalidShareLink: "Invalid or expired share link",
 	adapter: {

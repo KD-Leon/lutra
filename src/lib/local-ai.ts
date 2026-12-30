@@ -2,6 +2,11 @@
 // through public/lutra-bridge.mjs. It answers only the sites it was told about.
 export const BRIDGE_ADDRESS = "http://127.0.0.1:3520/v1";
 
+/** Opens the Kern Bridge app, which asks the user before it allows this site. */
+export function bridgeAppLink(origin: string): string {
+	return `lutra://connect?site=${encodeURIComponent(origin)}`;
+}
+
 /** `provider` is null when magpie picks one for each request. */
 export type LocalModel = { id: string; label: string; provider: string | null };
 export type LocalAgent = { id: string; name: string; models: LocalModel[] };

@@ -1,6 +1,6 @@
-import { publicDisplayTitle, publicNoteTitle } from "./public-page";
+import { publicDisplayTitle, publicNoteTitle, publicPageHeading } from "./public-page";
 import { renderContentHtml, resolvePublicImageSrc } from "../lib/content-html";
-import { languageLocales, translate, type Language } from "../i18n/translate";
+import { languageLocales, type Language } from "../i18n/translate";
 
 function escapeXml(str: string): string {
     return str.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&apos;");
@@ -11,12 +11,13 @@ function toRfc822(timestamp: number): string {
 }
 
 export function renderRSS(profile: any, notes: any[], baseUrl: string, language: Language = "en", mediaBaseUrl = ""): string {
-    const title = escapeXml(profile.page_title || translate(language, "public.myNotes"));
+    const title = escapeXml(publicPageHeading(profile, language));
     const description = escapeXml(profile.page_description || "");
 
     const items = notes.map((note: any) => {
         const noteTitle = escapeXml(publicDisplayTitle(publicNoteTitle(note), language));
-        const html = renderContentHtml(note.content, { transformImageSrc: (src) => resolvePublicImageSrc(src, profile.user_id || "", mediaBaseUrl) });
+        const html = renderContentHtml(note.content, { transformImageSrc: (src) => resolvePublicImageSrc(src, profile.user_id || "", mediaBaseUrl) })
+            .replace(/var\(--note-[a-z-]+, (#[0-9a-f]+)\)/g, "$1");
         const pubDate = note.published_at ? toRfc822(note.published_at) : "";
         return `    <item>
       <title>${noteTitle}</title>

@@ -3,11 +3,10 @@ import type { Transition, Variants } from "motion/react";
 // Single motion language for the app: short, soft deceleration, small travel.
 // Every animated surface imports its variants from here so timing and easing
 // never drift between dialogs, popovers and lists.
-const EASE_OUT: [number, number, number, number] = [0.22, 1, 0.36, 1];
-const EASE_IN: [number, number, number, number] = [0.4, 0, 1, 1];
+const EASE_OUT: [number, number, number, number] = [0.23, 1, 0.32, 1];
 
-export const enter: Transition = { duration: 0.22, ease: EASE_OUT };
-const exit: Transition = { duration: 0.14, ease: EASE_IN };
+export const enter: Transition = { duration: 0.2, ease: EASE_OUT };
+const exit: Transition = { duration: 0.12, ease: EASE_OUT };
 
 export const backdrop: Variants = {
     hidden: { opacity: 0 },
@@ -16,9 +15,9 @@ export const backdrop: Variants = {
 };
 
 export const dialogPanel: Variants = {
-    hidden: { opacity: 0, scale: 0.97, y: 8 },
+    hidden: { opacity: 0, scale: 0.97, y: 4 },
     show: { opacity: 1, scale: 1, y: 0, transition: enter },
-    exit: { opacity: 0, scale: 0.98, y: 4, transition: exit },
+    exit: { opacity: 0, scale: 0.98, y: 2, transition: exit },
 };
 
 export const popover: Variants = {

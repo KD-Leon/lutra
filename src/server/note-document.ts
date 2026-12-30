@@ -153,3 +153,27 @@ export function stateSnapshot(doc: Y.Doc) {
 
 export { readDocTitle, writeDocTitle as setDocTitle } from "../lib/note-title-doc";
 export { markDocTitleMigrated as markDocTitleInitialized } from "../lib/note-title-doc";
+
+/** The block group holding a document's top-level blocks, created when missing. */
+export function bodyGroup(doc: Y.Doc): Y.XmlElement {
+    const fragment = doc.getXmlFragment("default");
+    const group = fragment.toArray().find((node): node is Y.XmlElement => node instanceof Y.XmlElement && node.nodeName === "blockGroup");
+    if (group) return group;
+    const created = new Y.XmlElement("blockGroup");
+    if (fragment.length) fragment.delete(0, fragment.length);
+    fragment.insert(0, [created]);
+    return created;
+}
+
+export function spliceBlocks(group: Y.XmlElement, splices: { index: number; remove: number; insert: unknown[] }[]) {
+    for (const { index, remove, insert } of [...splices].reverse()) {
+        if (remove) group.delete(index, remove);
+        if (insert.length) group.insert(index, xmlChildren(insert as Node[]));
+    }
+    if (!group.length) {
+        const container = new Y.XmlElement("blockContainer");
+        container.setAttribute("id", crypto.randomUUID());
+        container.insert(0, [new Y.XmlElement("paragraph")]);
+        group.insert(0, [container]);
+    }
+}

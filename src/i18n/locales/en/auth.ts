@@ -1,6 +1,7 @@
 const auth = {
 	lutra: {
 		avatar: "Avatar",
+		photo: "Account photo",
 		generate: "Generate login details",
 		claim: "Save login details",
 		login: "Sign in with Lutra",
@@ -41,6 +42,13 @@ const auth = {
 		secretFile: "Lutra ID {number}\nPassword {password}\nRecovery code {code}",
 	},
 	accountSettings: "Account settings",
+	updates: {
+		title: "What's new",
+		date: "December 30, 2026",
+		preview: { title: "Format previews", body: "Hover over a command in the formatting or slash menu to preview a heading, list or quote." },
+		images: { title: "Image resizing", body: "Drag either side of an image to resize it. The width is saved with your note." },
+		format: { title: "Format multiple paragraphs", body: "Select several paragraphs and use a shortcut to turn them into lists, headings or code blocks together." },
+	},
 	signOut: "Sign out",
 	localUser: "Local User",
 	offlineUser: "Offline",

@@ -5,6 +5,11 @@ disk (or S3-compatible) media storage. Put it behind an HTTPS reverse proxy;
 passkeys and `__Secure-` session cookies
 require HTTPS.
 
+New uploads and Markdown imports store images as `/api/media/<id>/file`.
+After an API hostname change, rebuild the web client with the new `VITE_API_URL`.
+The editor also resolves older private image URLs from `api.notes.tanumo.com`
+and `api.lutra.stream` against the configured API without rewriting notes.
+
 > Run exactly one server process per data directory. Realtime state (WebSocket
 > hub, live Yjs documents) lives in memory, and
 > every user has their own SQLite file.

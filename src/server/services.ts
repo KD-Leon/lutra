@@ -1,10 +1,13 @@
 import Database from "better-sqlite3";
 import { existsSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { AuthService } from "./auth-service";
+import { AuthService, folderShareKey } from "./auth-service";
+import type { CommentActivity } from "./comment-guard";
+import { blockFingerprint } from "./note-changes";
 import { UserNotesService } from "./notes-service";
 import { SocketHub } from "./realtime";
 import { createStorage, type ObjectStorage } from "./storage";
+import { withThumbnailKeys } from "../lib/media-image";
 
 const MAINTENANCE_INTERVAL_MS = 6 * 60 * 60 * 1000;
 const DEFAULT_ANON_CLEANUP_DAYS = 14;
@@ -59,8 +62,86 @@ export class Services {
         }
         store = new UserNotesService(this.userDbPath(userId), userId, this.storage, this.hub,
             noteId => this.auth.deleteNoteShares(userId, noteId));
+        const opened = store;
+        store.hooks = {
+            comments: (noteId, actorId, activity) => this.notifyComments(userId, opened, noteId, actorId, activity),
+            folderMoved: (noteId, from, to) => {
+                if (!this.auth.hasFolderShares(userId)) return;
+                if (from) this.refreshFolderAccess(userId, from, [noteId]);
+                if (to) this.refreshFolderAccess(userId, to, [noteId]);
+            },
+            folderChanged: (folderId) => {
+                if (!this.auth.hasFolderShares(userId)) return;
+                for (const id of this.auth.shareRecipients(userId, folderShareKey(folderId))) this.hub.notifyUser(id, { type: "shares-changed" });
+            },
+            folderDeleted: (folderId, noteIds) => {
+                const key = folderShareKey(folderId);
+                const recipients = this.auth.shareRecipients(userId, key);
+                this.auth.deleteNoteShares(userId, key);
+                for (const id of recipients) {
+                    for (const noteId of noteIds) this.recheckAccess(userId, noteId, id);
+                    this.hub.notifyUser(id, { type: "shares-changed" });
+                }
+            },
+            left: (noteId, viewerId) => {
+                if (this.isPurging(userId) || this.isPurging(viewerId)) return;
+                const content = opened.liveContent(noteId);
+                if (content !== null) this.auth.collaboration.seen(viewerId, userId, noteId, blockFingerprint(content));
+            },
+        };
         this.stores.set(userId, store);
+        if (this.maintenanceTimer) {
+            const opened = store;
+            setTimeout(() => {
+                if (this.stores.get(userId) === opened) this.cleanupMedia(opened);
+            }, 30_000).unref?.();
+        }
         return store;
+    }
+
+    private refreshFolderAccess(ownerId: string, folderId: string, noteIds: string[]) {
+        for (const id of this.auth.shareRecipients(ownerId, folderShareKey(folderId))) {
+            for (const noteId of noteIds) this.recheckAccess(ownerId, noteId, id);
+            this.hub.notifyUser(id, { type: "shares-changed" });
+        }
+    }
+
+    /** Makes live sockets reconnect when a person's access to a note changed. */
+    recheckAccess(ownerId: string, noteId: string, userId: string) {
+        if (userId === ownerId) return;
+        for (const ws of this.hub.byNote(ownerId, noteId)) {
+            const meta = this.hub.meta(ws);
+            if (!meta || meta.userId !== userId || meta.permission === "revoked") continue;
+            const email = this.auth.emailOf(userId);
+            const folderId = this.store(ownerId).getNoteMeta(noteId)?.folder_id as string | null | undefined;
+            const grants = [this.auth.grantFor(noteId, ownerId, userId, email), folderId ? this.auth.grantFor(folderShareKey(folderId), ownerId, userId, email) : null].filter(Boolean);
+            const link = meta.shareToken ? this.auth.shareByToken(meta.shareToken) : null;
+            const linkOk = link && link.ownerId === ownerId && (link.noteId === noteId || (folderId && link.folderId === folderId));
+            meta.permission = "revoked";
+            try {
+                if (grants.length || linkOk) ws.close(4000, "permission-changed");
+                else ws.close(4403, "share-revoked");
+            } catch {}
+        }
+    }
+
+    private notifyComments(ownerId: string, store: UserNotesService, noteId: string, actorId: string, activity: CommentActivity[]) {
+        const meta = store.getNoteMeta(noteId);
+        if (!meta) return;
+        const people = new Set([ownerId, ...this.auth.participants(ownerId, noteId, meta.folder_id ?? null).map((p) => p.id)]);
+        for (const item of activity) {
+            const mentioned = new Set(item.mentions.filter((id) => people.has(id) && id !== actorId));
+            const replied = new Set<string>();
+            if (item.isNew) {
+                for (const id of item.participants) if (people.has(id) && id !== actorId && !mentioned.has(id)) replied.add(id);
+            }
+            const send = (userId: string, kind: "mention" | "reply") => {
+                const id = this.auth.collaboration.notify({ userId, kind, ownerId, noteId, actorId, threadId: item.threadId, excerpt: item.text });
+                if (id) this.hub.notifyUser(userId, { type: "notification", id });
+            };
+            for (const id of mentioned) send(id, "mention");
+            for (const id of replied) send(id, "reply");
+        }
     }
 
     /** Test/operational visibility into the bounded store cache. */
@@ -77,7 +158,7 @@ export class Services {
             const versions = db.prepare(
                 "SELECT data AS key FROM note_versions WHERE storage = 'r2'"
             ).all() as { key: string }[];
-            return [...media, ...versions].map((row) => row.key).filter(Boolean);
+            return [...withThumbnailKeys(media.map((row) => row.key).filter(Boolean)), ...versions.map((row) => row.key).filter(Boolean)];
         } catch (e) {
             console.error(`Failed to read storage keys for ${dbPath}:`, e);
             return [];
@@ -186,6 +267,12 @@ export class Services {
         return purged;
     }
 
+    private cleanupMedia(store: UserNotesService) {
+        void store.purgeExpiredTrash()
+            .then(() => store.cleanupUnusedMedia())
+            .catch((e) => console.error("[maintenance] cleanup failed:", e));
+    }
+
     startMaintenance(): void {
         if (this.maintenanceTimer) return;
         const run = () => {
@@ -195,6 +282,7 @@ export class Services {
             } catch (e) {
                 console.error("[maintenance] AI connection cleanup failed:", e);
             }
+            for (const store of this.stores.values()) this.cleanupMedia(store);
         };
         run();
         this.maintenanceTimer = setInterval(run, MAINTENANCE_INTERVAL_MS);

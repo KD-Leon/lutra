@@ -21,7 +21,6 @@ export default {
 		focusSearch: "聚焦搜索",
 		cycleSort: "切换排序方式",
 		newFolder: "新建文件夹",
-		goAllNotesKeys: "G 然后 A",
 		goAllNotes: "前往所有文档",
 	},
 	editor: {

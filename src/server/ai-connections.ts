@@ -17,7 +17,7 @@ export class OAuthError extends Error {
 }
 
 export type AiClient = { id: string; name: string; redirectUris: string[] };
-export type AiConnection = { id: string; userId: string };
+export type AiConnection = { id: string; userId: string; canEdit: boolean };
 export type AuthorizationRequest = { client: AiClient; redirectUri: string; state?: string; challenge: string };
 
 const REMOTE_REDIRECT_HOSTS = new Set([
@@ -110,6 +110,13 @@ export class AiConnections {
             );
             CREATE INDEX IF NOT EXISTS ai_token_connection ON ai_token (connection_id);
         `);
+        // Connections approved before editing existed stay without it.
+        for (const table of ["ai_code", "ai_connection"]) {
+            const columns = storage.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+            if (!columns.some(column => column.name === "can_edit")) {
+                storage.db.exec(`ALTER TABLE ${table} ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0`);
+            }
+        }
     }
 
     register(input: Record<string, unknown>): AiClient {
@@ -148,11 +155,11 @@ export class AiConnections {
         };
     }
 
-    createCode(request: AuthorizationRequest, userId: string) {
+    createCode(request: AuthorizationRequest, userId: string, canEdit = false) {
         const code = newSecret();
-        this.storage.db.prepare(`INSERT INTO ai_code (hash, client_id, user_id, redirect_uri, challenge, expires_at)
-            VALUES (?, ?, ?, ?, ?, ?)`)
-            .run(hash(code), request.client.id, userId, request.redirectUri, request.challenge, now() + CODE_TTL);
+        this.storage.db.prepare(`INSERT INTO ai_code (hash, client_id, user_id, redirect_uri, challenge, expires_at, can_edit)
+            VALUES (?, ?, ?, ?, ?, ?, ?)`)
+            .run(hash(code), request.client.id, userId, request.redirectUri, request.challenge, now() + CODE_TTL, canEdit ? 1 : 0);
         return code;
     }
 
@@ -161,7 +168,7 @@ export class AiConnections {
         if (!this.client(client_id)) throw new OAuthError("invalid_client", "Unknown client", 401);
         const { db } = this.storage;
         const row = typeof code === "string" ? db.prepare("DELETE FROM ai_code WHERE hash = ? RETURNING *").get(hash(code)) as
-            { client_id: string; user_id: string; redirect_uri: string; challenge: string; expires_at: number } | undefined : undefined;
+            { client_id: string; user_id: string; redirect_uri: string; challenge: string; expires_at: number; can_edit: number } | undefined : undefined;
         if (!row || row.expires_at <= now() || row.client_id !== client_id || row.redirect_uri !== redirect_uri ||
             typeof code_verifier !== "string" || createHash("sha256").update(code_verifier).digest("base64url") !== row.challenge) {
             throw new OAuthError("invalid_grant", "Authorization code is invalid or expired");
@@ -169,8 +176,8 @@ export class AiConnections {
         return db.transaction(() => {
             const id = randomUUID();
             const time = now();
-            db.prepare(`INSERT INTO ai_connection (id, client_id, user_id, created_at, last_used_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?)`).run(id, row.client_id, row.user_id, time, time, time + CONNECTION_TTL);
+            db.prepare(`INSERT INTO ai_connection (id, client_id, user_id, created_at, last_used_at, expires_at, can_edit)
+                VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, row.client_id, row.user_id, time, time, time + CONNECTION_TTL, row.can_edit);
             db.prepare(`DELETE FROM ai_connection WHERE id IN (SELECT id FROM ai_connection WHERE user_id = ?
                 ORDER BY last_used_at DESC, rowid DESC LIMIT -1 OFFSET ?)`).run(row.user_id, MAX_CONNECTIONS_PER_USER);
             return this.issueTokens(id, row.client_id);
@@ -212,13 +219,13 @@ export class AiConnections {
 
     authenticate(accessToken: string): AiConnection | null {
         const { db } = this.storage;
-        const row = db.prepare(`SELECT c.id, c.user_id AS userId, c.last_used_at AS lastUsedAt
+        const row = db.prepare(`SELECT c.id, c.user_id AS userId, c.last_used_at AS lastUsedAt, c.can_edit AS canEdit
             FROM ai_token t JOIN ai_connection c ON c.id = t.connection_id
             WHERE t.hash = ? AND t.kind = 'access' AND t.expires_at > ?`)
-            .get(hash(accessToken), now()) as (AiConnection & { lastUsedAt: number }) | undefined;
+            .get(hash(accessToken), now()) as { id: string; userId: string; lastUsedAt: number; canEdit: number } | undefined;
         if (!row) return null;
         if (row.lastUsedAt < now() - 60) db.prepare("UPDATE ai_connection SET last_used_at = ? WHERE id = ?").run(now(), row.id);
-        return { id: row.id, userId: row.userId };
+        return { id: row.id, userId: row.userId, canEdit: row.canEdit === 1 };
     }
 
     revokeToken(token: string) {
@@ -226,9 +233,16 @@ export class AiConnections {
     }
 
     list(userId: string) {
-        return this.storage.db.prepare(`SELECT c.id, a.name, c.created_at AS createdAt, c.last_used_at AS lastUsedAt
+        const rows = this.storage.db.prepare(`SELECT c.id, a.name, c.created_at AS createdAt, c.last_used_at AS lastUsedAt, c.can_edit AS canEdit
             FROM ai_connection c JOIN ai_client a ON a.id = c.client_id
-            WHERE c.user_id = ? AND c.expires_at > ? ORDER BY c.created_at DESC, c.rowid DESC`).all(userId, now());
+            WHERE c.user_id = ? AND c.expires_at > ? ORDER BY c.created_at DESC, c.rowid DESC`).all(userId, now()) as
+            { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: number }[];
+        return rows.map(row => ({ ...row, canEdit: row.canEdit === 1 }));
+    }
+
+    setCanEdit(userId: string, id: string, canEdit: boolean) {
+        return this.storage.db.prepare("UPDATE ai_connection SET can_edit = ? WHERE id = ? AND user_id = ? AND expires_at > ?")
+            .run(canEdit ? 1 : 0, id, userId, now()).changes > 0;
     }
 
     disconnect(userId: string, id: string) {

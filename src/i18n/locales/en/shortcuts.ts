@@ -19,7 +19,6 @@ const shortcuts = {
 		focusSearch: "Focus search",
 		cycleSort: "Cycle sort mode",
 		newFolder: "New folder",
-		goAllNotesKeys: "G then A",
 		goAllNotes: "Go to All Notes",
 	},
 	editor: {

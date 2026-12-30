@@ -3,6 +3,7 @@ import type auth from "../en/auth";
 export default {
 	lutra: {
 		avatar: "头像",
+		photo: "账号头像",
 		generate: "生成登录凭据",
 		claim: "保存账号和密码",
 		login: "账号登录",
@@ -43,6 +44,13 @@ export default {
 		secretFile: "账号 {number}\n密码 {password}\n恢复码 {code}",
 	},
 	accountSettings: "账户设置",
+	updates: {
+		title: "更新记录",
+		date: "2026 年 12 月 30 日",
+		preview: { title: "格式预览", body: "在格式菜单或 / 菜单中悬停，先看看标题、列表和引用的排版效果。" },
+		images: { title: "图片缩放", body: "拖动图片两侧的手柄调整大小，重新打开文档时保留调整后的宽度。" },
+		format: { title: "多段排版", body: "选中多个段落后，可以用快捷键一起转换为列表、标题或代码块。" },
+	},
 	signOut: "退出登录",
 	localUser: "本地用户",
 	offlineUser: "离线",

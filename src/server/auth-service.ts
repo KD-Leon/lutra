@@ -1,6 +1,8 @@
 import { LutraAccounts } from "./lutra-account";
 import { AiConnections } from "./ai-connections";
+import { Collaboration } from "./collaboration";
 import { randomInt } from "node:crypto";
+import { pinyin } from "pinyin-pro";
 import { betterAuth } from "better-auth";
 import { anonymous } from "better-auth/plugins";
 import { passkey } from "@better-auth/passkey";
@@ -10,7 +12,22 @@ import { openSqlite, type SqliteHandle } from "./sqlite";
 import { HttpError } from "./http-error";
 import { authBaseUrl, betterAuthSecret, passkeyRpId, publicOrigin, trustedOrigins } from "./config";
 
-export type SharePermission = "view" | "edit" | "collab";
+export type AccessLevel = "view" | "comment" | "edit";
+export type SharePermission = AccessLevel | "collab";
+
+export function isAccessLevel(value: unknown): value is AccessLevel {
+    return value === "view" || value === "comment" || value === "edit";
+}
+
+const ACCESS_RANK: Record<string, number> = { view: 1, comment: 2, edit: 3 };
+export function higherAccess(a: string | null | undefined, b: string | null | undefined): AccessLevel {
+    const best = (ACCESS_RANK[a ?? ""] ?? 0) >= (ACCESS_RANK[b ?? ""] ?? 0) ? a : b;
+    return isAccessLevel(best) ? best : "view";
+}
+
+const ACCESS_ORDER = `CASE permission WHEN 'edit' THEN 0 WHEN 'comment' THEN 1 ELSE 2 END`;
+const ACCESS_LEVELS = `('view', 'comment', 'edit')`;
+export const folderShareKey = (folderId: string) => `folder:${folderId}`;
 
 const PUBLIC_USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
 const PUBLIC_USERNAME_MAX_LENGTH = 30;
@@ -19,7 +36,9 @@ const PUBLIC_USERNAME_RESERVED = new Set([
 ]);
 
 function publicUsernameSlug(value: string | null | undefined): string {
-    return (value || "")
+    const raw = value || "";
+    const latin = /\p{Script=Han}/u.test(raw) ? pinyin(raw, { toneType: "none", type: "array", nonZh: "consecutive", v: true }).join("-") : raw;
+    return latin
         .normalize("NFKD")
         .toLowerCase()
         .replace(/[\u0300-\u036f]/g, "")
@@ -34,7 +53,7 @@ export interface AuthServiceOptions {
 }
 
 export function normalizeSharePermission(value: string | null | undefined): SharePermission {
-    return value === "edit" || value === "collab" ? value : "view";
+    return isAccessLevel(value) || value === "collab" ? value : "view";
 }
 
 export interface ShareRow {
@@ -48,12 +67,17 @@ export interface ShareRow {
     source_token?: string | null;
     created_at: number;
     shared_with_name?: string | null;
+    shared_with_image?: string | null;
+    expires_at?: number | null;
+    folder_id?: string | null;
+    joined_via_link?: number;
 }
 
 export class AuthService {
     private readonly handle_: SqliteHandle;
     readonly lutra: LutraAccounts;
     readonly connections: AiConnections;
+    readonly collaboration: Collaboration;
     private authInstance: { handler: (request: Request) => Promise<Response> } | null = null;
     private readonly onAnonymousLink?: AuthServiceOptions["onAnonymousLink"];
 
@@ -152,8 +176,11 @@ export class AuthService {
         migrateSafe(`ALTER TABLE "profile" ADD COLUMN "font" TEXT NOT NULL DEFAULT 'serif'`);
         migrateSafe(`ALTER TABLE "profile" ADD COLUMN "color_mode" TEXT NOT NULL DEFAULT 'light'`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "source_token" TEXT`);
+        migrateSafe(`ALTER TABLE "share" ADD COLUMN "folder_id" TEXT`);
+        migrateSafe(`ALTER TABLE "share" ADD COLUMN "unread" INTEGER NOT NULL DEFAULT 0`);
         migrateSafe(`ALTER TABLE "account" ADD COLUMN "recovery_hash" TEXT`);
         this.connections = new AiConnections(this.handle_);
+        this.collaboration = new Collaboration(this.handle_);
     }
 
     private v(key: string): string | undefined {
@@ -239,15 +266,23 @@ export class AuthService {
         permission?: string;
         token?: string | null;
         sourceToken?: string | null;
+        folderId?: string | null;
+        expiresAt?: number | null;
     }): { id: string; token: string | null } {
         const id = crypto.randomUUID();
         const permission = normalizeSharePermission(input.permission);
+        const invited = !input.sourceToken && Boolean(input.userId || input.email);
         this.handle_.sql.exec(
-            `INSERT INTO "share" (id, note_id, owner_id, shared_with_id, shared_with_email, permission, token, source_token, created_at)
-             VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())`,
+            `INSERT INTO "share" (id, note_id, owner_id, shared_with_id, shared_with_email, permission, token, source_token, created_at, folder_id, expires_at, unread)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch(), ?, ?, ?)`,
             id, input.noteId, input.ownerId, input.userId || null, input.email || null,
-            permission, input.token || null, input.sourceToken || null
+            permission, input.token || null, input.sourceToken || null,
+            input.folderId || null, input.expiresAt ?? null, invited ? 1 : 0
         );
+        if (input.userId) {
+            this.collaboration.remember(input.ownerId, input.userId);
+            this.collaboration.remember(input.userId, input.ownerId);
+        }
         return { id, token: input.token ?? null };
     }
 
@@ -255,13 +290,16 @@ export class AuthService {
      * "shared with me" list and in the owner's collaborator list. */
     ensureUserShare(input: { noteId: string; ownerId: string; userId: string; email?: string | null; permission: string; sourceToken?: string | null }): void {
         if (!input.userId || input.userId === input.ownerId) return;
-        if (input.permission !== "view" && input.permission !== "edit") return;
+        if (!isAccessLevel(input.permission)) return;
         const existing = this.handle_.sql.exec(
             `SELECT id FROM "share" WHERE note_id = ? AND owner_id = ? AND shared_with_id = ? AND source_token IS ?`,
             input.noteId, input.ownerId, input.userId, input.sourceToken ?? null
         ).toArray();
         if (existing.length) return;
+        const link = input.sourceToken ? this.shareByToken(input.sourceToken) : null;
         this.createShare({
+            folderId: link?.folderId ?? null,
+            expiresAt: link?.expiresAt ?? null,
             noteId: input.noteId,
             ownerId: input.ownerId,
             userId: input.userId,
@@ -289,6 +327,125 @@ export class AuthService {
         })();
     }
 
+    changeLinkExpiry(id: string, ownerId: string, expiresAt: number | null) {
+        const { sql, db } = this.handle_;
+        return db.transaction(() => {
+            const link = sql.exec(`SELECT note_id, token FROM "share" WHERE id = ? AND owner_id = ?
+                AND shared_with_id IS NULL AND shared_with_email IS NULL AND token IS NOT NULL`, id, ownerId).toArray()[0];
+            if (!link) return null;
+            sql.exec(`UPDATE "share" SET expires_at = ? WHERE id = ?`, expiresAt, id);
+            sql.exec(`UPDATE "share" SET expires_at = ? WHERE note_id = ? AND owner_id = ? AND source_token = ?`,
+                expiresAt, link.note_id, ownerId, link.token);
+            return { noteId: link.note_id as string, token: link.token as string };
+        })();
+    }
+
+    shareKey(id: string, ownerId: string): string | null {
+        return (this.handle_.sql.exec(`SELECT note_id FROM "share" WHERE id = ? AND owner_id = ?`, id, ownerId).toArray()[0]?.note_id as string | undefined) ?? null;
+    }
+
+    shareRecipients(ownerId: string, key: string): string[] {
+        return this.handle_.sql.exec(
+            `SELECT DISTINCT COALESCE(s.shared_with_id, u.id) AS id FROM "share" s
+             LEFT JOIN "user" u ON s.shared_with_id IS NULL AND s.shared_with_email IS NOT NULL AND LOWER(u.email) = LOWER(s.shared_with_email)
+             WHERE s.owner_id = ? AND s.note_id = ?`, ownerId, key
+        ).toArray().map((row: any) => row.id as string | null).filter((id): id is string => Boolean(id));
+    }
+
+    folderShares(userId: string, userEmail?: string | null): { ownerId: string; folderId: string; permission: AccessLevel; expiresAt: number | null }[] {
+        return this.handle_.sql.exec(
+            `SELECT owner_id, folder_id, permission, expires_at FROM "share"
+             WHERE folder_id IS NOT NULL AND permission IN ${ACCESS_LEVELS}
+               AND (shared_with_id = ? OR (shared_with_email IS NOT NULL AND LOWER(shared_with_email) = ?))
+               AND (expires_at IS NULL OR expires_at > unixepoch())`,
+            userId, (userEmail ?? "").trim().toLowerCase()
+        ).toArray().map((row: any) => ({ ownerId: row.owner_id, folderId: row.folder_id, permission: row.permission, expiresAt: row.expires_at }));
+    }
+
+    hasFolderShares(ownerId: string): boolean {
+        return this.handle_.sql.exec(`SELECT 1 FROM "share" WHERE owner_id = ? AND folder_id IS NOT NULL LIMIT 1`, ownerId).toArray().length > 0;
+    }
+
+    /** The best direct grant on one note or folder key. */
+    grantFor(key: string, ownerId: string, userId: string, userEmail?: string | null): { permission: AccessLevel; expiresAt: number | null } | null {
+        const rows = this.handle_.sql.exec(
+            `SELECT permission, expires_at FROM "share"
+             WHERE note_id = ? AND owner_id = ? AND permission IN ${ACCESS_LEVELS}
+               AND (shared_with_id = ? OR (shared_with_email IS NOT NULL AND LOWER(shared_with_email) = ?))
+               AND (expires_at IS NULL OR expires_at > unixepoch())
+             ORDER BY ${ACCESS_ORDER}, expires_at IS NOT NULL, expires_at DESC LIMIT 1`,
+            key, ownerId, userId, (userEmail ?? "").trim().toLowerCase()
+        ).toArray() as { permission: AccessLevel; expires_at: number | null }[];
+        return rows[0] ? { permission: rows[0].permission, expiresAt: rows[0].expires_at } : null;
+    }
+
+    invitedPermission(key: string, ownerId: string, userId: string, userEmail?: string | null): AccessLevel | null {
+        const row = this.handle_.sql.exec(
+            `SELECT permission FROM "share"
+             WHERE note_id = ? AND owner_id = ? AND source_token IS NULL AND permission IN ${ACCESS_LEVELS}
+               AND (shared_with_id = ? OR (shared_with_email IS NOT NULL AND LOWER(shared_with_email) = ?))
+               AND (expires_at IS NULL OR expires_at > unixepoch())
+             ORDER BY ${ACCESS_ORDER} LIMIT 1`,
+            key, ownerId, userId, (userEmail ?? "").trim().toLowerCase()
+        ).toArray()[0] as { permission: AccessLevel } | undefined;
+        return row?.permission ?? null;
+    }
+
+    participants(ownerId: string, noteId: string, folderId: string | null): { id: string; permission: AccessLevel }[] {
+        const best = new Map<string, AccessLevel>();
+        const rows = this.handle_.sql.exec(
+            `SELECT COALESCE(s.shared_with_id, u.id) AS id, s.permission FROM "share" s
+             LEFT JOIN "user" u ON s.shared_with_id IS NULL AND s.shared_with_email IS NOT NULL AND LOWER(u.email) = LOWER(s.shared_with_email)
+             WHERE s.owner_id = ? AND s.note_id IN (?, ?) AND s.permission IN ${ACCESS_LEVELS}
+               AND (s.expires_at IS NULL OR s.expires_at > unixepoch())`,
+            ownerId, noteId, folderId ? folderShareKey(folderId) : noteId
+        ).toArray() as { id: string | null; permission: AccessLevel }[];
+        for (const row of rows) if (row.id) best.set(row.id, higherAccess(best.get(row.id), row.permission));
+        return [...best].map(([id, permission]) => ({ id, permission }));
+    }
+
+    markShareSeen(userId: string, userEmail: string | null | undefined, ownerId: string, keys: string[]): boolean {
+        const stmt = this.handle_.db.prepare(`UPDATE "share" SET unread = 0 WHERE owner_id = ? AND note_id = ? AND unread = 1
+            AND (shared_with_id = ? OR (shared_with_email IS NOT NULL AND LOWER(shared_with_email) = ?))`);
+        let changed = 0;
+        for (const key of keys) changed += stmt.run(ownerId, key, userId, (userEmail ?? "").trim().toLowerCase()).changes;
+        return changed > 0;
+    }
+
+    ownerOfSharedNote(noteId: string): string | null {
+        const row = this.handle_.sql.exec(`SELECT owner_id FROM "share" WHERE note_id = ? AND folder_id IS NULL LIMIT 1`, noteId).toArray()[0] as { owner_id: string } | undefined;
+        return row?.owner_id ?? null;
+    }
+
+    changeUserPermission(id: string, ownerId: string, permission: AccessLevel) {
+        const { sql } = this.handle_;
+        const row = sql.exec(`SELECT note_id, shared_with_id, shared_with_email, token FROM "share" WHERE id = ? AND owner_id = ?
+            AND (shared_with_id IS NOT NULL OR shared_with_email IS NOT NULL)`, id, ownerId).toArray()[0] as
+            { note_id: string; shared_with_id: string | null; shared_with_email: string | null; token: string | null } | undefined;
+        if (!row) return null;
+        sql.exec(`UPDATE "share" SET permission = ? WHERE id = ? AND owner_id = ?`, permission, id, ownerId);
+        const userId = row.shared_with_id ?? (row.shared_with_email ? this.userByEmail(row.shared_with_email)?.id ?? null : null);
+        return { noteId: row.note_id, userId, token: row.token };
+    }
+
+    /** The permission a link visitor holds through their own collaborator row. */
+    linkJoinedPermission(noteId: string, ownerId: string, userId: string, sourceToken: string): AccessLevel | null {
+        const row = this.handle_.sql.exec(
+            `SELECT permission FROM "share" WHERE note_id = ? AND owner_id = ? AND shared_with_id = ? AND source_token = ? LIMIT 1`,
+            noteId, ownerId, userId, sourceToken
+        ).toArray()[0] as { permission: string } | undefined;
+        return isAccessLevel(row?.permission) ? row.permission : null;
+    }
+
+    /** Drops every share a recipient holds on a note. Returns the owners involved. */
+    leaveSharedNote(noteId: string, userId: string, userEmail?: string | null, ownerId?: string): string[] {
+        const where = `note_id = ? AND (shared_with_id = ? OR (shared_with_email IS NOT NULL AND LOWER(shared_with_email) = ?))${ownerId ? " AND owner_id = ?" : ""}`;
+        const args = [noteId, userId, (userEmail ?? "").trim().toLowerCase(), ...(ownerId ? [ownerId] : [])];
+        const rows = this.handle_.sql.exec(`SELECT DISTINCT owner_id FROM "share" WHERE ${where}`, ...args).toArray() as { owner_id: string }[];
+        if (rows.length) this.handle_.sql.exec(`DELETE FROM "share" WHERE ${where}`, ...args);
+        return rows.map((row) => row.owner_id);
+    }
+
     /** Bind an emailed invite (no account yet) to the signed-in user whose email matches it. */
     claimPendingShare(token: string, userId: string, userEmail?: string | null): void {
         const email = (userEmail ?? "").trim().toLowerCase();
@@ -299,6 +456,10 @@ export class AuthService {
                AND LOWER(shared_with_email) = ?`,
             userId, token, email
         );
+    }
+
+    emailOf(userId: string): string | null {
+        return (this.handle_.sql.exec(`SELECT email FROM "user" WHERE id = ?`, userId).toArray()[0]?.email as string | undefined) ?? null;
     }
 
     userExists(userId: string): boolean {
@@ -327,10 +488,10 @@ export class AuthService {
         const rows = this.handle_.sql.exec(
             `SELECT owner_id, permission FROM "share"
              WHERE note_id = ?
-               AND permission IN ('view', 'edit')
+               AND permission IN ${ACCESS_LEVELS}
                AND (shared_with_id = ? OR (shared_with_email IS NOT NULL AND LOWER(shared_with_email) = ?))
                AND (expires_at IS NULL OR expires_at > ?)
-             ORDER BY CASE permission WHEN 'edit' THEN 0 ELSE 2 END
+             ORDER BY ${ACCESS_ORDER}
              LIMIT 1`,
             noteId, userId, (userEmail ?? "").trim().toLowerCase(), now
         ).toArray() as any[];
@@ -338,10 +499,10 @@ export class AuthService {
         return { ownerId: rows[0].owner_id, permission: rows[0].permission };
     }
 
-    shareByToken(token: string): { noteId: string; ownerId: string; permission: string; sharedWithId: string | null; sharedWithEmail: string | null } | null {
+    shareByToken(token: string): { noteId: string; ownerId: string; permission: string; sharedWithId: string | null; sharedWithEmail: string | null; folderId: string | null; expiresAt: number | null } | null {
         const now = Math.floor(Date.now() / 1000);
         const rows = this.handle_.sql.exec(
-            `SELECT note_id, owner_id, permission, shared_with_id, shared_with_email FROM "share"
+            `SELECT note_id, owner_id, permission, shared_with_id, shared_with_email, folder_id, expires_at FROM "share"
              WHERE token = ? AND (expires_at IS NULL OR expires_at > ?)`,
             token, now
         ).toArray() as any[];
@@ -352,26 +513,30 @@ export class AuthService {
             permission: rows[0].permission,
             sharedWithId: rows[0].shared_with_id ?? null,
             sharedWithEmail: rows[0].shared_with_email ?? null,
+            folderId: rows[0].folder_id ?? null,
+            expiresAt: rows[0].expires_at ?? null,
         };
     }
 
     sharesForNote(noteId: string, ownerId: string): ShareRow[] {
         return this.handle_.sql.exec(
-            `SELECT s.id, s.shared_with_id, s.shared_with_email, s.permission, s.token, s.created_at,
-                    u.name as shared_with_name
+            `SELECT s.id, s.shared_with_id, s.shared_with_email, s.permission, s.token, s.created_at, s.expires_at, s.folder_id,
+                    (s.source_token IS NOT NULL) AS joined_via_link,
+                    u.name as shared_with_name, u.image AS shared_with_image
              FROM "share" s LEFT JOIN "user" u ON s.shared_with_id = u.id
-             WHERE s.note_id = ? AND s.owner_id = ? AND (s.expires_at IS NULL OR s.expires_at > unixepoch())`,
+             WHERE s.note_id = ? AND s.owner_id = ? AND (s.expires_at IS NULL OR s.expires_at > unixepoch()
+                OR (s.shared_with_id IS NULL AND s.shared_with_email IS NULL))`,
             noteId, ownerId
         ).toArray() as ShareRow[];
     }
 
     sharedByMe(ownerId: string) {
         return this.handle_.sql.exec(
-            `SELECT note_id AS id, max(created_at) AS shared_at,
+            `SELECT note_id AS id, max(folder_id) AS folder_id, max(created_at) AS shared_at,
                     count(DISTINCT coalesce(shared_with_id, lower(shared_with_email))) AS recipients,
                     CASE max(CASE WHEN shared_with_id IS NULL AND shared_with_email IS NULL AND token IS NOT NULL
-                        THEN CASE permission WHEN 'edit' THEN 3 WHEN 'view' THEN 2 ELSE 1 END END)
-                        WHEN 3 THEN 'edit' WHEN 2 THEN 'view' WHEN 1 THEN 'collab' END AS link_access
+                        THEN CASE permission WHEN 'edit' THEN 4 WHEN 'comment' THEN 3 WHEN 'view' THEN 2 ELSE 1 END END)
+                        WHEN 4 THEN 'edit' WHEN 3 THEN 'comment' WHEN 2 THEN 'view' WHEN 1 THEN 'collab' END AS link_access
              FROM "share" WHERE owner_id = ? AND (expires_at IS NULL OR expires_at > unixepoch())
              GROUP BY note_id ORDER BY shared_at DESC, note_id`, ownerId
         ).toArray();
@@ -380,24 +545,26 @@ export class AuthService {
     sharedWithMe(userId: string, userEmail?: string | null): any[] {
         const now = Math.floor(Date.now() / 1000);
         const rows = this.handle_.sql.exec(
-            `SELECT s.note_id, s.owner_id, s.permission, s.created_at,
-                    u.name as owner_name
+            `SELECT s.note_id, s.owner_id, s.permission, s.created_at, s.folder_id, s.unread,
+                    u.name as owner_name, u.image AS owner_image
              FROM "share" s JOIN "user" u ON s.owner_id = u.id
              WHERE (s.shared_with_id = ? OR (s.shared_with_email IS NOT NULL AND LOWER(s.shared_with_email) = ?))
                AND (s.expires_at IS NULL OR s.expires_at > ?)
-             ORDER BY CASE s.permission WHEN 'edit' THEN 0 ELSE 2 END`,
+             ORDER BY CASE s.permission WHEN 'edit' THEN 0 WHEN 'comment' THEN 1 ELSE 2 END`,
             userId, (userEmail ?? "").trim().toLowerCase(), now
         ).toArray() as any[];
         const seen = new Set<string>();
         return rows.filter((row) => {
-            if (seen.has(row.note_id)) return false;
-            seen.add(row.note_id);
+            const key = row.folder_id ? `${row.owner_id}/${row.note_id}` : row.note_id;
+            if (seen.has(key)) return false;
+            seen.add(key);
             return true;
         });
     }
 
     deleteNoteShares(ownerId: string, noteId: string) {
         this.handle_.sql.exec(`DELETE FROM "share" WHERE owner_id = ? AND note_id = ?`, ownerId, noteId);
+        this.collaboration.forgetNote(ownerId, noteId);
     }
 
     /** Remove a share and return it, so callers can revoke live access to the same note. */
@@ -463,7 +630,7 @@ export class AuthService {
 
             const fromName = publicUsernameSlug(row.name);
             const compactId = userId.toLowerCase().replace(/[^a-z0-9]/g, "");
-            const fallback = `user-${compactId.slice(0, 24) || "page"}`;
+            const fallback = `user-${compactId.slice(0, 8) || "page"}`;
             const seed = fromName.length >= 3 && PUBLIC_USERNAME_PATTERN.test(fromName) && !PUBLIC_USERNAME_RESERVED.has(fromName)
                 ? fromName
                 : fallback;
@@ -561,6 +728,9 @@ export class AuthService {
         try {
             sql.exec(`UPDATE "share" SET owner_id = ? WHERE owner_id = ?`, targetUserId, anonymousUserId);
             sql.exec(`UPDATE "share" SET shared_with_id = ? WHERE shared_with_id = ?`, targetUserId, anonymousUserId);
+            sql.exec(`UPDATE notification SET user_id = ? WHERE user_id = ?`, targetUserId, anonymousUserId);
+            sql.exec(`UPDATE notification SET owner_id = ? WHERE owner_id = ?`, targetUserId, anonymousUserId);
+            sql.exec(`UPDATE notification SET actor_id = ? WHERE actor_id = ?`, targetUserId, anonymousUserId);
             if (targetProfile.length === 0) {
                 sql.exec(`UPDATE "profile" SET user_id = ? WHERE user_id = ?`, targetUserId, anonymousUserId);
             }
@@ -581,6 +751,7 @@ export class AuthService {
         sql.exec(`DELETE FROM "account" WHERE user_id = ?`, userId);
         sql.exec(`DELETE FROM "passkey" WHERE user_id = ?`, userId);
         this.connections.disconnectAll(userId);
+        this.collaboration.forgetUser(userId);
         sql.exec(`DELETE FROM "share" WHERE owner_id = ? OR shared_with_id = ?`, userId, userId);
         if (userName?.email) {
             // Email-only invites would otherwise keep granting access if another

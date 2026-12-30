@@ -58,6 +58,29 @@ function body(text, image) {
     return JSON.stringify({ type: 'doc', content });
 }
 
+test('tutorials belong to a fresh shelf only, even after permanent deletion', async t => {
+    const { request, store } = fixture(t);
+    const initialize = language => request('/notes/initialize', { language });
+    const books = await initialize('zh');
+    assert.equal(books.length, 3);
+    assert.deepEqual(await initialize('en'), books);
+    for (const book of books) {
+        assert.ok(book.preview);
+        assert.equal(book.published, 0);
+        for (const suffix of ['', '/permanent']) {
+            const result = await store.fetch(new Request(`https://local/notes/${book.id}${suffix}`, { method: 'DELETE' }));
+            assert.equal(result.status, 200);
+        }
+    }
+    assert.deepEqual(await initialize('zh'), []);
+});
+
+test('initializing a shelf leaves existing writing alone', async t => {
+    const { request } = fixture(t);
+    await request('/notes', { id: 'mine', title: 'My draft', content: body('First line') });
+    assert.deepEqual(await request('/notes/initialize', { language: 'en' }), await request('/notes/list'));
+});
+
 test('first sync before HTTP creation is readable by a new viewer', async t => {
     const { connect, request } = fixture(t);
     const owner = connect();

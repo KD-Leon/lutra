@@ -1,17 +1,18 @@
 import { toast } from "sonner";
 import { getActiveAdapter } from "@/context/adapter-context";
-import { apiUrl, WEB_API_URL } from "@/lib/cloud-config";
+import { apiUrl } from "@/lib/cloud-config";
+import { MAX_IMAGE_BYTES, MAX_IMAGE_MB, mediaFilePath, mediaThumbnailUrl } from "@/lib/media-image";
 import { t } from "@/i18n";
 
-const MAX_SIZE_MB = 50;
+const HEIC = /^image\/hei[cf]$/;
 
-function getImageDimensions(file: File): Promise<{ width: number; height: number } | undefined> {
+function loadImage(file: File): Promise<HTMLImageElement | undefined> {
     return new Promise((resolve) => {
         const url = URL.createObjectURL(file);
         const img = new Image();
         img.onload = () => {
             URL.revokeObjectURL(url);
-            resolve({ width: img.naturalWidth, height: img.naturalHeight });
+            resolve(img);
         };
         img.onerror = () => {
             URL.revokeObjectURL(url);
@@ -21,45 +22,73 @@ function getImageDimensions(file: File): Promise<{ width: number; height: number
     });
 }
 
+// The server cannot decode HEIC, so browsers that can convert it first.
+async function convertHeic(file: File, img: HTMLImageElement): Promise<File> {
+    const scale = Math.min(1, 2560 / img.naturalWidth);
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    canvas.getContext("2d")?.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.92));
+    if (!blob) throw new Error(t("errors.unsupportedImage"));
+    return new File([blob], file.name.replace(/\.[^.]*$/, "") + ".jpg", { type: "image/jpeg" });
+}
+
+function uploadError(error: unknown): Error {
+    const { status, detail } = (error ?? {}) as { status?: number; detail?: string };
+    if (status === 415) return new Error(t("errors.unsupportedImage"));
+    if (status === 413) return new Error(/quota/i.test(detail ?? "") ? t("errors.storageFull") : t("errors.imageTooLarge", { max: MAX_IMAGE_MB }));
+    if (status === 429) return new Error(t("errors.uploadLimited"));
+    if (status === 403 || status === 404) return new Error(t("errors.uploadDenied"));
+    if (!status && error instanceof TypeError) return new Error(t("errors.uploadOffline"));
+    return new Error(t("errors.uploadFailed"));
+}
+
 export async function uploadImageFile(file: File, noteId: string, shareToken?: string): Promise<string> {
     if (!file.type.startsWith("image/")) {
         toast.error(t("errors.onlyImages"));
         throw new Error(t("errors.onlyImages"));
     }
-    if (file.size / 1024 / 1024 > MAX_SIZE_MB) {
-        toast.error(t("errors.imageTooLarge", { max: MAX_SIZE_MB }));
-        throw new Error(t("errors.imageTooLarge", { max: MAX_SIZE_MB }));
+    if (file.size > MAX_IMAGE_BYTES) {
+        toast.error(t("errors.imageTooLarge", { max: MAX_IMAGE_MB }));
+        throw new Error(t("errors.imageTooLarge", { max: MAX_IMAGE_MB }));
     }
 
-    const dimensions = await getImageDimensions(file);
     const adapter = getActiveAdapter();
 
     const promise = (async () => {
+        const img = await loadImage(file);
+        let upload = file;
+        if (HEIC.test(file.type)) {
+            if (!img) throw new Error(t("errors.unsupportedImage"));
+            upload = await convertHeic(file, img);
+        }
+        const dimensions = img ? { width: img.naturalWidth, height: img.naturalHeight } : undefined;
         let src: string;
         if (adapter) {
-            const media = await adapter.uploadMedia(file, dimensions, noteId, shareToken);
-            src = adapter.getMediaUrl(media.id);
+            const media = await adapter.uploadMedia(upload, dimensions, noteId, shareToken).catch((e) => { throw uploadError(e); });
+            src = mediaFilePath(media.id);
         } else {
             const form = new FormData();
             form.append("noteId", noteId);
             if (shareToken) form.append("share", shareToken);
-            form.append("file", file);
+            form.append("file", upload);
             if (dimensions) {
                 form.append("width", String(dimensions.width));
                 form.append("height", String(dimensions.height));
             }
             const res = await fetch(apiUrl("/api/media"), { method: "POST", body: form, credentials: "include" });
-            if (!res.ok) throw new Error(await res.text().catch(() => "Upload failed"));
+            if (!res.ok) throw uploadError({ status: res.status, detail: await res.text().catch(() => "") });
             const mediaId = ((await res.json()) as { id: string }).id;
-            src = `${WEB_API_URL}/api/media/${mediaId}/file`;
+            src = mediaFilePath(mediaId);
         }
         // Collaborators gain read access once the block referencing the upload syncs.
         if (shareToken) return src;
         return new Promise<string>((resolve) => {
-            const img = new Image();
-            img.src = src;
-            img.onload = () => resolve(src);
-            img.onerror = () => resolve(src);
+            const preview = new Image();
+            preview.onload = () => resolve(src);
+            preview.onerror = () => resolve(src);
+            preview.src = apiUrl(mediaThumbnailUrl(src));
         });
     })();
 

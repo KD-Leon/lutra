@@ -47,13 +47,13 @@ async function fixture(t) {
         return { client, verifier, query };
     }
     const page = (method, query, cookie, payload, headers) => send(method, `/api/ai/authorize?${new URLSearchParams(query)}`, { cookie, payload, headers });
-    async function approve(user, flow) {
-        const { redirect } = (await page('POST', flow.query, user.cookie, { approve: true })).json();
+    async function approve(user, flow, canEdit = false) {
+        const { redirect } = (await page('POST', flow.query, user.cookie, { approve: true, canEdit })).json();
         return { grant_type: 'authorization_code', code: new URL(redirect).searchParams.get('code'), client_id: flow.client.client_id, redirect_uri: flow.query.redirect_uri, code_verifier: flow.verifier };
     }
-    async function connect(user) {
+    async function connect(user, canEdit = false) {
         const flow = await request();
-        return { ...(await token(await approve(user, flow))).json(), client_id: flow.client.client_id };
+        return { ...(await token(await approve(user, flow, canEdit))).json(), client_id: flow.client.client_id };
     }
     const mcp = (access, method, params) => send('POST', '/mcp', {
         payload: { jsonrpc: '2.0', id: method.startsWith('notifications/') ? undefined : 1, method, params }, headers: { authorization: `Bearer ${access}` },
@@ -79,7 +79,7 @@ test('an AI tool can discover, connect, then search, read and create notes', asy
     const { access_token } = await connect(owner);
     assert.equal((await mcp(access_token, 'initialize', { protocolVersion: '2025-06-18' })).json().result.protocolVersion, '2025-06-18');
     assert.equal((await mcp(access_token, 'notifications/initialized')).statusCode, 202);
-    assert.deepEqual((await mcp(access_token, 'tools/list')).json().result.tools.map(item => item.name), ['search_notes', 'read_note', 'create_note']);
+    assert.deepEqual((await mcp(access_token, 'tools/list')).json().result.tools.map(item => item.name), ['list_folders', 'search_notes', 'read_note', 'create_note']);
 
     const created = await tool(access_token, 'create_note', { title: '周报', markdown: '本周完成 **登录** 功能。' });
     assert.equal(created.url, `${origin}/note/${created.id}`);
@@ -101,6 +101,79 @@ test('an AI tool can discover, connect, then search, read and create notes', asy
     const other = await connect(await guest());
     assert.deepEqual((await tool(other.access_token, 'search_notes', {})).notes, []);
     assert.match((await tool(other.access_token, 'read_note', { id: created.id })).error, /not found/);
+});
+
+test('an AI tool allowed to edit changes only the passages it touches', async t => {
+    const { dir, send, guest, connect, mcp, tool } = await fixture(t);
+    const owner = await guest();
+    const limited = await connect(owner);
+    const { access_token } = await connect(owner, true);
+    assert.deepEqual((await mcp(access_token, 'tools/list')).json().result.tools.map(item => item.name), ['list_folders', 'search_notes', 'read_note', 'create_note', 'update_note']);
+    assert.equal((await mcp(limited.access_token, 'tools/call', { name: 'update_note', arguments: {} })).json().error.code, -32602);
+
+    const block = (id, inner) => ({ type: 'blockContainer', attrs: { id }, content: [inner] });
+    const content = JSON.stringify({ type: 'doc', content: [{ type: 'blockGroup', content: [
+        block('a', { type: 'paragraph', attrs: { textColor: 'red' }, content: [{ type: 'text', text: 'Keep me' }] }),
+        block('b', { type: 'image', attrs: { url: '/api/media/abc/file', caption: 'River' } }),
+        block('c', { type: 'paragraph', content: [{ type: 'text', text: 'Meeting on Monday' }] }),
+        block('d', { type: 'checkListItem', attrs: { checked: false }, content: [{ type: 'text', text: 'Book room' }] }),
+        block('e', { type: 'checkListItem', attrs: { checked: false }, content: [{ type: 'text', text: 'Send notes' }] }),
+    ] }] });
+    await send('POST', '/api/notes', { cookie: owner.cookie, payload: { id: 'n1', title: 'Minutes', content } });
+    const stored = async () => JSON.parse((await send('GET', '/api/notes/n1', { cookie: owner.cookie })).json().content).content[0].content;
+
+    const first = await tool(access_token, 'read_note', { id: `${origin}/note/n1` });
+    const updated = await tool(access_token, 'update_note', { id: 'n1', revision: first.revision, title: 'Team minutes', edits: [
+        { old_text: 'Monday', new_text: 'Tuesday' },
+        { old_text: '- [ ] Book room', new_text: '- [x] Book room' },
+    ] });
+    assert.equal(updated.changed, true);
+    const blocks = await stored();
+    assert.deepEqual(blocks.map(b => b.attrs.id).filter(id => ['a', 'b', 'e'].includes(id)), ['a', 'b', 'e']);
+    assert.equal(blocks[0].content[0].attrs.textColor, 'red');
+    assert.equal(blocks[3].content[0].attrs.checked, true);
+
+    const second = await tool(access_token, 'read_note', { id: 'n1' });
+    assert.equal(second.revision, updated.revision);
+    assert.match(second.markdown, /^# Team minutes\n\nKeep me\n\n!\[River\]\(\/api\/media\/abc\/file\)\n\n\*River\*\n\nMeeting on Tuesday\n\n- \[x\] Book room\n- \[ \] Send notes\n$/);
+    assert.match((await tool(access_token, 'update_note', { id: 'n1', revision: first.revision, append: 'x' })).error, /changed/);
+    assert.match((await tool(access_token, 'update_note', { id: 'n1', revision: second.revision, edits: [{ old_text: 'nope', new_text: '' }] })).error, /not found/);
+
+    const appended = await tool(access_token, 'update_note', { id: 'n1', revision: second.revision, append: '## Next\n\nDone.' });
+    const third = await tool(access_token, 'read_note', { id: 'n1' });
+    assert.match(third.markdown, /Send notes\n\n## Next\n\nDone\.\n$/);
+    assert.equal(third.revision, appended.revision);
+
+    await tool(access_token, 'update_note', { id: 'n1', revision: third.revision, markdown: '# Team minutes\n\n![River](/api/media/abc/file)\n\n*River*\n\nRewritten ![x](https://example.com/x.png)' });
+    const rewritten = await stored();
+    assert.deepEqual(rewritten.map(b => b.content[0].type), ['image', 'paragraph']);
+    assert.equal(rewritten[0].content[0].attrs.caption, 'River');
+
+    const db = new Database(join(dir, 'users', `${owner.id}.db`));
+    t.after(() => db.close());
+    assert.ok(db.prepare("SELECT count(*) AS n FROM note_versions WHERE note_id = 'n1' AND kind = 'backup'").get().n >= 1);
+
+    const stranger = await guest();
+    const other = await connect(stranger, true);
+    assert.match((await tool(other.access_token, 'update_note', { id: 'n1', revision: 'x', append: 'y' })).error, /not found/);
+
+    await send('POST', '/api/notes', { cookie: owner.cookie, payload: { id: 'n2', title: 'Empty', content: '' } });
+    const empty = await tool(access_token, 'read_note', { id: 'n2' });
+    const filled = await tool(access_token, 'update_note', { id: 'n2', revision: empty.revision, append: '1. one\n2. two\n3. three' });
+    const listed = await tool(access_token, 'update_note', { id: 'n2', revision: filled.revision, edits: [{ old_text: '# Empty\n\n1. one\n', new_text: '# Steps\n\n' }] });
+    const steps = await tool(access_token, 'read_note', { id: 'n2' });
+    assert.equal(steps.markdown, '# Steps\n\n1. two\n2. three\n');
+    const cleared = await tool(access_token, 'update_note', { id: 'n2', revision: listed.revision, markdown: '' });
+    assert.equal((await tool(access_token, 'read_note', { id: 'n2' })).markdown, '# Steps\n');
+    assert.equal((await tool(access_token, 'update_note', { id: 'n2', revision: cleared.revision, prepend: 'Again' })).changed, true);
+
+    const list = (await send('GET', '/api/ai/connections', { cookie: owner.cookie })).json();
+    const target = list.find(item => !item.canEdit);
+    const patch = (cookie, canEdit) => send('PATCH', `/api/ai/connections/${target.id}`, { cookie, payload: { canEdit } });
+    assert.equal((await patch(stranger.cookie, true)).statusCode, 404);
+    assert.equal((await patch(owner.cookie, true)).statusCode, 200);
+    assert.equal((await mcp(limited.access_token, 'tools/list')).json().result.tools.at(-1).name, 'update_note');
+    assert.equal((await send('GET', '/api/ai/endpoint', { cookie: owner.cookie })).json().url, `${origin}/mcp`);
 });
 
 test('nothing is granted without the user choosing Allow on the Lutra page', async t => {
@@ -210,4 +283,28 @@ test('Markdown from an AI becomes a valid note and reads back as Markdown', () =
     const doc = new Y.Doc();
     assert.ok(seedDocument(doc, content));
     assert.match(doc.getXmlFragment('default').toString(), /tableparagraph/);
+});
+
+test('AI tools can find and file notes by folder', async t => {
+    const { send, guest, connect, tool } = await fixture(t);
+    const owner = await guest();
+    await send('POST', '/api/folders', { cookie: owner.cookie, payload: { id: 'f1', name: 'Work' } });
+    const { access_token } = await connect(owner, true);
+    const filed = await tool(access_token, 'create_note', { title: 'Plan', markdown: 'Ship it', folder: 'work' });
+    assert.equal(filed.folder, 'Work');
+    await tool(access_token, 'create_note', { title: 'Loose', markdown: 'Ship later' });
+    const list = await tool(access_token, 'list_folders', {});
+    assert.deepEqual(list.folders.map(f => [f.name, f.notes]), [['Work', 1]]);
+    assert.equal(list.uncategorized_notes, 1);
+    assert.deepEqual((await tool(access_token, 'search_notes', { query: 'Ship', folder: 'f1' })).notes.map(n => n.title), ['Plan']);
+    assert.deepEqual((await tool(access_token, 'search_notes', { folder: 'none' })).notes.map(n => n.title), ['Loose']);
+    assert.match((await tool(access_token, 'search_notes', { folder: 'Missing' })).error, /Folder not found/);
+    const read = await tool(access_token, 'read_note', { id: filed.id });
+    assert.equal(read.folder, 'Work');
+    assert.match((await tool(access_token, 'update_note', { id: filed.id, revision: 'stale', folder: 'none' })).error, /changed/);
+    const moved = await tool(access_token, 'update_note', { id: filed.id, revision: read.revision, folder: 'none' });
+    assert.equal(moved.folder, null);
+    assert.equal(moved.changed, true);
+    const both = await tool(access_token, 'update_note', { id: filed.id, revision: moved.revision, folder: 'Work', append: 'Done' });
+    assert.equal(both.folder, 'Work');
 });

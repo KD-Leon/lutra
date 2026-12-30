@@ -1,8 +1,17 @@
-import { documentCacheName } from "./account-cache";
-import type { KernAdapter, Note, NoteVersion, User, ResolvedUser, Folder, Share, SharedNote, OutgoingShare, Profile, MediaItem, SaveResult, SessionHandle, NoteEvent } from "./adapter";
+import { clearDocumentCaches, documentCacheName, setDocumentUnsynced, unsyncedDocuments } from "./account-cache";
+import { recentKey } from "./recent-notes";
+import type { KernAdapter, Note, NoteVersion, User, ResolvedUser, Folder, Share, SharedNote, OutgoingShare, Profile, MediaItem, SaveResult, SessionHandle, NoteEvent, ShareOptions, SharedFolder, AppNotification, AccessRequest, AccessLevel, NoteVisit, NotePerson } from "./adapter";
 import { authClient } from "./auth-client";
 import { WEB_API_URL } from "./cloud-config";
-import { t, type TranslationKey } from "@/i18n";
+import { getLanguage, t, type TranslationKey } from "@/i18n";
+
+function shareTarget(id: string): Record<string, string> {
+    return id.startsWith("folder:") ? { folderId: id.slice(7) } : { noteId: id };
+}
+
+function shareQuery(shareToken?: string) {
+    return shareToken ? `?share=${encodeURIComponent(shareToken)}` : "";
+}
 
 async function assertOk(res: Response, key: TranslationKey) {
     if (!res.ok) {
@@ -13,6 +22,7 @@ async function assertOk(res: Response, key: TranslationKey) {
         }
         const err = new Error(`${t(key)}: ${res.status} ${res.statusText}`);
         (err as any).status = res.status;
+        if (res.status === 429) (err as any).retryAfter = Number(res.headers.get("Retry-After")) || 0;
         throw err;
     }
 }
@@ -20,6 +30,7 @@ async function assertOk(res: Response, key: TranslationKey) {
 // IndexedDB-backed cache for the notes list so the PWA works offline
 const IDB_STORE = "kern-pwa-cache";
 const OFFLINE_OWNER = "lutra-offline-owner";
+const clearedOwners = new Set<string>();
 
 async function getCachedNotes(owner: string): Promise<Note[]> {
     if (!owner) return [];
@@ -30,7 +41,7 @@ async function getCachedNotes(owner: string): Promise<Note[]> {
 }
 
 async function setCachedNotes(owner: string, notes: Note[]): Promise<void> {
-    if (!owner) return;
+    if (!owner || clearedOwners.has(owner)) return;
     try {
         const db = await openCache();
         await idbPut(db, `notes:${owner}`, notes);
@@ -46,11 +57,30 @@ async function getCachedFolders(owner: string): Promise<Folder[]> {
 }
 
 async function setCachedFolders(owner: string, folders: Folder[]): Promise<void> {
-    if (!owner) return;
+    if (!owner || clearedOwners.has(owner)) return;
     try {
         const db = await openCache();
         await idbPut(db, `folders:${owner}`, folders);
     } catch {}
+}
+
+async function clearAccountCache(owner: string, keepUnsynced: boolean) {
+    if (!owner) return;
+    clearedOwners.add(owner);
+    try { localStorage.removeItem(recentKey(owner)); } catch {}
+    try {
+        const db = await openCache();
+        await new Promise<void>((resolve, reject) => {
+            const tx = db.transaction("kv", "readwrite");
+            const store = tx.objectStore("kv");
+            store.delete(`notes:${owner}`);
+            store.delete(`folders:${owner}`);
+            tx.oncomplete = () => resolve();
+            tx.onerror = tx.onabort = () => reject(tx.error);
+        });
+        db.close();
+    } catch {}
+    await clearDocumentCaches(owner, { keepUnsynced });
 }
 
 function openCache(): Promise<IDBDatabase> {
@@ -85,6 +115,7 @@ export class WebAdapter implements KernAdapter {
 
     private rememberOwner(user: (Omit<User, "isAnonymous"> & { isAnonymous?: boolean | null }) | null) {
         this.cacheOwner = user?.id ?? "";
+        if (user) clearedOwners.delete(user.id);
         try {
             if (user) localStorage.setItem(OFFLINE_OWNER, user.id);
             else localStorage.removeItem(OFFLINE_OWNER);
@@ -118,9 +149,15 @@ export class WebAdapter implements KernAdapter {
     }
 
     async signOut(): Promise<void> {
+        const owner = this.cacheOwner;
+        if (owner && unsyncedDocuments(owner).length) {
+            const { syncCachedDocuments } = await import("./yjs-provider");
+            await syncCachedDocuments(owner).catch(() => {});
+        }
         const { error } = await authClient.signOut();
         if (error) throw new Error("Sign out failed");
         this.rememberOwner(null);
+        await clearAccountCache(owner, true);
     }
 
     async resolveUsers(ids: string[]): Promise<ResolvedUser[]> {
@@ -137,6 +174,14 @@ export class WebAdapter implements KernAdapter {
     async deleteAccount(): Promise<void> {
         const res = await this.request("/api/auth/delete-account", { method: "DELETE" });
         await assertOk(res, "errors.adapter.deleteAccount");
+        const owner = this.cacheOwner;
+        this.rememberOwner(null);
+        await clearAccountCache(owner, false);
+        const { clearAiProviderConfig } = await import("./ai-provider-config");
+        clearAiProviderConfig(owner);
+        for (const storage of [localStorage, sessionStorage]) {
+            try { storage.removeItem(`kern-ai-api-credential-v1:${encodeURIComponent(owner)}`); } catch {}
+        }
     }
 
     async getCachedNotesList(): Promise<Note[]> {
@@ -149,7 +194,16 @@ export class WebAdapter implements KernAdapter {
         try {
             const res = await this.request("/api/notes/list");
             await assertOk(res, "errors.adapter.fetchNotes");
-            const list: Note[] = ((await res.json()) as Note[]).map((n) => ({ ...n, content: "" }));
+            let rows: Note[] = await res.json();
+            if (rows.length === 0 && window.location.pathname === "/" && res.headers.get("X-Lutra-Tutorials") === "pending") {
+                const shelf = await this.request("/api/notes/initialize", {
+                    method: "POST", headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ language: getLanguage() }),
+                });
+                await assertOk(shelf, "errors.adapter.fetchNotes");
+                rows = await shelf.json();
+            }
+            const list = rows.map(note => ({ ...note, content: "" }));
             const existing = await getCachedNotes(owner);
             const contentById = new Map(existing.map((n) => [n.id, n.content]));
             setCachedNotes(owner, list.map((n) => ({ ...n, content: contentById.get(n.id) ?? "" })));
@@ -159,14 +213,21 @@ export class WebAdapter implements KernAdapter {
         }
     }
 
+    async getNotesWithContent(): Promise<Note[]> {
+        const res = await this.request("/api/notes");
+        await assertOk(res, "errors.adapter.fetchNotes");
+        return res.json();
+    }
+
     async getNotes(): Promise<Note[]> {
         return this.getNotesList();
     }
 
-    async searchNotes(query: string, limit = 50): Promise<Note[]> {
+    async searchNotes(query: string, limit = 50, scope?: "shared"): Promise<Note[]> {
         const q = query.trim();
         if (!q) return [];
         const params = new URLSearchParams({ q, limit: String(limit) });
+        if (scope) params.set("scope", scope);
         try {
             const res = await this.request(`/api/search?${params}`);
             await assertOk(res, "errors.adapter.search");
@@ -235,13 +296,14 @@ export class WebAdapter implements KernAdapter {
         const res = await this.request(`/api/notes/${id}/permanent`, { method: "DELETE" });
         await assertOk(res, "errors.adapter.permanentDeleteNote");
         try { indexedDB.deleteDatabase(documentCacheName(this.cacheOwner, id)); } catch {}
+        if (this.cacheOwner) setDocumentUnsynced(this.cacheOwner, id, false);
     }
 
     async getCachedFolders(): Promise<Folder[]> {
         return getCachedFolders(this.cacheOwner);
     }
 
-    async getFolders(): Promise<Folder[]> {
+    async getFolders(options?: { strict?: boolean }): Promise<Folder[]> {
         const owner = this.cacheOwner;
         try {
             const res = await this.request("/api/folders");
@@ -249,7 +311,8 @@ export class WebAdapter implements KernAdapter {
             const folders: Folder[] = await res.json();
             setCachedFolders(owner, folders);
             return folders;
-        } catch {
+        } catch (error) {
+            if (options?.strict) throw error;
             return getCachedFolders(this.cacheOwner);
         }
     }
@@ -259,6 +322,15 @@ export class WebAdapter implements KernAdapter {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(folder),
+        });
+        await assertOk(res, "errors.adapter.saveFolder");
+    }
+
+    async reorderFolders(ids: string[]): Promise<void> {
+        const res = await this.request("/api/folders/order", {
+            method: "PUT",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ids }),
         });
         await assertOk(res, "errors.adapter.saveFolder");
     }
@@ -296,23 +368,61 @@ export class WebAdapter implements KernAdapter {
     }
 
     // Sharing
-    async createShare(noteId: string, opts: { email?: string; permission?: string }): Promise<{ id: string; shareToken: string }> {
+    async createShare(noteId: string, opts: ShareOptions): Promise<{ id: string; shareToken: string }> {
         const res = await this.request("/api/shares", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ noteId, ...opts }),
+            body: JSON.stringify({ ...shareTarget(noteId), ...opts }),
         });
         await assertOk(res, "errors.adapter.createShare");
         return res.json();
     }
 
     async listShares(noteId: string): Promise<Share[]> {
-        const res = await this.request(`/api/shares?noteId=${encodeURIComponent(noteId)}`);
+        const res = await this.request(`/api/shares?${new URLSearchParams(shareTarget(noteId))}`);
         await assertOk(res, "errors.adapter.listShares");
         return res.json();
     }
 
-    async changeLinkPermission(id: string, permission: "collab" | "view" | "edit"): Promise<void> {
+    private async collab<T>(path: string, method = "GET", body?: unknown, error: TranslationKey = "errors.adapter.createShare"): Promise<T> {
+        const res = await this.request(path, body === undefined ? { method } : {
+            method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+        });
+        await assertOk(res, error);
+        return res.json() as Promise<T>;
+    }
+
+    async changeLinkExpiry(id: string, expiresIn: number | null) { await this.collab(`/api/shares/${id}`, "PATCH", { expiresIn }); }
+    recentCollaborators() { return this.collab<ResolvedUser[]>("/api/collaborators", "GET", undefined, "errors.adapter.listShares"); }
+    getSharedFolders() { return this.collab<SharedFolder[]>("/api/shared-folders", "GET", undefined, "errors.adapter.listShares"); }
+    async leaveSharedFolder(ownerId: string, folderId: string) {
+        await this.collab(`/api/shared-folders/${encodeURIComponent(ownerId)}/${encodeURIComponent(folderId)}`, "DELETE", undefined, "errors.adapter.deleteShare");
+    }
+    async seeSharedFolder(ownerId: string, folderId: string) {
+        await this.collab(`/api/shared-folders/${encodeURIComponent(ownerId)}/${encodeURIComponent(folderId)}/seen`, "POST", {});
+    }
+    getNotifications() { return this.collab<AppNotification[]>("/api/notifications", "GET", undefined, "errors.adapter.listShares"); }
+    async markNotificationsRead(id?: string) { await this.collab("/api/notifications/read", "POST", id ? { id } : {}); }
+    accessRequestStatus(target: { token?: string; noteId?: string }) {
+        return this.collab<{ available: boolean; pending: boolean }>(`/api/access-requests?${new URLSearchParams(target as Record<string, string>)}`);
+    }
+    requestAccess(target: { token?: string; noteId?: string }, permission: AccessLevel) {
+        return this.collab<{ pending?: boolean; granted?: boolean }>("/api/access-requests", "POST", { ...target, permission });
+    }
+    accessRequestsFor(noteId: string) {
+        return this.collab<AccessRequest[]>(`/api/access-requests?${new URLSearchParams({ ...shareTarget(noteId), mine: "1" })}`, "GET", undefined, "errors.adapter.listShares");
+    }
+    async answerAccessRequest(id: string, approve: boolean, permission?: AccessLevel) {
+        await this.collab(`/api/access-requests/${id}`, "POST", { approve, permission });
+    }
+    visitNote(noteId: string, shareToken?: string) {
+        return this.collab<NoteVisit>(`/api/notes/${noteId}/visit${shareQuery(shareToken)}`, "POST", {}, "errors.adapter.fetchHistory");
+    }
+    notePeople(noteId: string, shareToken?: string) {
+        return this.collab<NotePerson[]>(`/api/notes/${noteId}/people${shareQuery(shareToken)}`, "GET", undefined, "errors.adapter.listShares");
+    }
+
+    async changeLinkPermission(id: string, permission: Share["permission"]): Promise<void> {
         const res = await this.request(`/api/shares/${id}`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
@@ -332,6 +442,11 @@ export class WebAdapter implements KernAdapter {
         return res.json();
     }
 
+    async leaveSharedNote(noteId: string): Promise<void> {
+        const res = await this.request(`/api/shared-with-me/${encodeURIComponent(noteId)}`, { method: "DELETE" });
+        await assertOk(res, "errors.adapter.deleteShare");
+    }
+
     async getSharedByMe(): Promise<OutgoingShare[]> {
         const res = await this.request("/api/shared-by-me");
         await assertOk(res, "errors.adapter.listShares");
@@ -339,8 +454,8 @@ export class WebAdapter implements KernAdapter {
     }
 
     // History (server reconstructs content from patches)
-    async getNoteHistory(noteId: string): Promise<NoteVersion[]> {
-        const res = await this.request(`/api/notes/${noteId}/history`);
+    async getNoteHistory(noteId: string, shareToken?: string): Promise<NoteVersion[]> {
+        const res = await this.request(`/api/notes/${noteId}/history${shareQuery(shareToken)}`);
         await assertOk(res, "errors.adapter.fetchHistory");
         return res.json();
     }
@@ -379,6 +494,28 @@ export class WebAdapter implements KernAdapter {
     }
 
     // Media
+    async getStorageUsage(): Promise<{ used: number; quota: number }> {
+        const res = await this.request("/api/media/usage");
+        await assertOk(res, "errors.adapter.fetchMedia");
+        return res.json();
+    }
+
+    async getStorageCleanup(): Promise<{ unused: number; history: number; versions: number }> {
+        const res = await this.request("/api/media/cleanup");
+        await assertOk(res, "errors.adapter.fetchMedia");
+        return res.json();
+    }
+
+    async freeStorage(includeHistory: boolean): Promise<{ freed: number; used: number; quota: number }> {
+        const res = await this.request("/api/media/cleanup", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ includeHistory }),
+        });
+        await assertOk(res, "errors.adapter.deleteMedia");
+        return res.json();
+    }
+
     async getMedia(): Promise<MediaItem[]> {
         const res = await this.request("/api/media");
         await assertOk(res, "errors.adapter.fetchMedia");
@@ -395,7 +532,10 @@ export class WebAdapter implements KernAdapter {
             form.append("height", String(dimensions.height));
         }
         const res = await this.request("/api/media", { method: "POST", body: form });
-        await assertOk(res, "errors.adapter.uploadMedia");
+        if (!res.ok) {
+            const detail = await res.clone().text().catch(() => "");
+            await assertOk(res, "errors.adapter.uploadMedia").catch((e) => { throw Object.assign(e, { detail }); });
+        }
         return res.json();
     }
 
@@ -462,6 +602,7 @@ export class WebAdapter implements KernAdapter {
         let ws: WebSocket | null = null;
         let closed = false;
         let reconnectDelay = 1000;
+        let connectedBefore = false;
         let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
 
         const connect = () => {
@@ -474,7 +615,11 @@ export class WebAdapter implements KernAdapter {
             let sock: WebSocket;
             try { sock = new WebSocket(url); } catch { scheduleReconnect(); return; }
             ws = sock;
-            sock.onopen = () => { reconnectDelay = 1000; };
+            sock.onopen = () => {
+                reconnectDelay = 1000;
+                if (connectedBefore) handler({ type: "reconnected" });
+                connectedBefore = true;
+            };
             sock.onmessage = (event) => {
                 // Only string control frames (broadcastJson) matter here. The DO
                 // also sends a binary yjs syncStep1 on connect — ignore it.

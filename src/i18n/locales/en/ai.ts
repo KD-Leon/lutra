@@ -117,6 +117,11 @@ const ai = {
 		uninstall: "Run in Terminal to stop Lutra Bridge and disable launch at login. Your local agents are not affected.",
 		agent: "Agent",
 		agentFailed: "The agent could not finish its answer. Try again or choose another model. The reason is in ~/.lutra-bridge/log.txt.",
+		app: {
+			installed: "Have the Kern Bridge app?",
+			connect: "Connect with the app",
+			stop: "If you use the Kern Bridge app, stop the bridge from its menu bar icon instead.",
+		},
 		problems: {
 			not_running: "Lutra Bridge is not running on this computer. Run this command in Terminal to connect it:",
 			browser_blocked: "Your browser blocked this page from reaching this computer. Allow local network access in the site settings, to the left of the address bar.",

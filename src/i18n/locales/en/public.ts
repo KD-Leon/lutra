@@ -1,10 +1,27 @@
 const publicCopy = {
 	myNotes: "My Notes",
-	rssFeed: "RSS Feed",
 	noPublishedNotes: "No published notes yet.",
 	sharedNote: "Shared Note",
 	sharedViaApp: "Shared via Lutra",
 	redirecting: "Redirecting…",
+	activity: {
+		title: "Writing activity",
+		words: "Words",
+		notes: "Notes",
+		days: "Active days",
+		day: "{date}: {words} words",
+		summary: "Published on {days} days in the past year",
+		scope: "Counts published notes on the day they were published",
+		less: "Less",
+		more: "More",
+	},
+	pager: { label: "Pages", previous: "Previous", next: "Next" },
+	unavailable: {
+		title: "This link is no longer available",
+		body: "The author may have unpublished it, or the address may be wrong.",
+		author: "See the author's page",
+		home: "Go to Lutra",
+	},
 	privacy: {
 		title: "Privacy Policy",
 		updated: "Lutra · Last updated 2026",

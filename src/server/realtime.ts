@@ -75,6 +75,15 @@ export class SocketHub {
         }
     }
 
+    /** Tells a person's open workspaces that something changed for them. */
+    notifyUser(userId: string, message: object) {
+        const data = JSON.stringify(message);
+        for (const [ws, meta] of this.sockets) {
+            if (meta.userId !== userId || meta.storeId !== userId || meta.noteId !== "__events__") continue;
+            try { ws.send(data); } catch {}
+        }
+    }
+
     /** Close a user's sockets on a note and mark them revoked so in-flight messages are dropped. */
     revokeUserNote(storeId: string, noteId: string, userId: string, code: number, reason: string) {
         for (const [ws, meta] of this.sockets) {

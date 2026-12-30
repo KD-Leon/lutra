@@ -119,6 +119,11 @@ export default {
 		uninstall: "在终端运行后会停止 Lutra Bridge 并关闭开机自启，不影响本机的 Codex 或 Claude Code 本身。",
 		agent: "Agent",
 		agentFailed: "Agent 没能完成回答。请重试，或换一个模型。具体原因记录在 ~/.lutra-bridge/log.txt。",
+		app: {
+			installed: "已经装了 Kern Bridge 应用？",
+			connect: "用应用连接",
+			stop: "如果用的是 Kern Bridge 应用，请从菜单栏图标里停止。",
+		},
 		problems: {
 			not_running: "这台电脑上的 Lutra Bridge 没有在运行。在终端运行下面这行命令即可连接：",
 			browser_blocked: "浏览器禁止了这个网页访问本机。请在地址栏左侧的网站设置里允许访问本地网络。",

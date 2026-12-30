@@ -1,4 +1,4 @@
-import { documentCacheName } from "./account-cache";
+import { documentCacheName, rememberDocumentCache, setDocumentUnsynced, unsyncedDocuments } from "./account-cache";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
 import * as awarenessProtocol from "y-protocols/awareness";
@@ -34,6 +34,10 @@ export class KernProvider {
     // off fresh server state instead of pushing this doc's history back.
     reset = false;
     revoked = false;
+    private readonly cacheOwner: string;
+    private unsynced = false;
+    private edits = 0;
+    private ackTimer: ReturnType<typeof setTimeout> | undefined;
 
     constructor(
         private noteId: string,
@@ -49,12 +53,20 @@ export class KernProvider {
         this.onAccessRevoked = options?.onAccessRevoked;
         this.whenSynced = new Promise(resolve => { this.syncResolve = resolve; });
 
-        this.persistence = (this.shared || !options?.cacheOwner)
-            ? null
-            : new IndexeddbPersistence(documentCacheName(options.cacheOwner, noteId), doc);
+        this.cacheOwner = this.shared ? "" : options?.cacheOwner ?? "";
+        this.persistence = this.cacheOwner ? new IndexeddbPersistence(documentCacheName(this.cacheOwner, noteId), doc) : null;
+        if (this.cacheOwner) {
+            rememberDocumentCache(this.cacheOwner, noteId);
+            this.unsynced = unsyncedDocuments(this.cacheOwner).includes(noteId);
+        }
 
         this.doc.on("update", (update: Uint8Array, origin: any) => {
             if (origin === this || this.reset) return;
+            if (this.cacheOwner && origin !== this.persistence) {
+                this.edits++;
+                this.markUnsynced(true);
+                if (this.synced) this.scheduleAck();
+            }
             if (this.connected) {
                 this.sendUpdate(update);
             } else {
@@ -157,6 +169,7 @@ export class KernProvider {
                 // SyncStep2 (1) means the server sent us its state — initial sync is done
                 if (syncType === 1 && !this.synced) {
                     this.synced = true;
+                    if (this.unsynced) this.scheduleAck(0);
                     this.syncResolve?.();
                     this.syncResolve = null;
                 }
@@ -180,6 +193,7 @@ export class KernProvider {
                 // full history back and clobber the reset.
                 this.reset = true;
                 this.pendingUpdates = [];
+                this.markUnsynced(false);
                 try { this.onContentReset?.(); } catch {}
                 return;
             }
@@ -189,6 +203,7 @@ export class KernProvider {
                 // pretending it can still save.
                 this.reset = true;
                 this.revoked = true;
+                this.markUnsynced(false);
                 this.pendingUpdates = [];
                 try { this.onAccessRevoked?.(); } catch {}
                 return;
@@ -234,6 +249,7 @@ export class KernProvider {
             throw Object.assign(new Error("Note not synced"), { status: 409 });
         }
         const request = `flush:${crypto.randomUUID()}`;
+        const edits = this.edits;
         await new Promise<void>((resolve, reject) => {
             const controller = new AbortController();
             const finish = (ok: boolean) => {
@@ -249,6 +265,20 @@ export class KernProvider {
             ws.addEventListener("close", () => finish(false), { signal: controller.signal });
             ws.send(request);
         });
+        if (edits === this.edits) this.markUnsynced(false);
+    }
+
+    private markUnsynced(unsynced: boolean) {
+        if (!this.cacheOwner || this.unsynced === unsynced) return;
+        this.unsynced = unsynced;
+        setDocumentUnsynced(this.cacheOwner, this.noteId, unsynced);
+    }
+
+    private scheduleAck(delay = 1000) {
+        clearTimeout(this.ackTimer);
+        this.ackTimer = setTimeout(() => {
+            if (!this.destroyed && this.unsynced) void this.flush().catch(() => {});
+        }, delay);
     }
 
     private broadcastMessage(data: Uint8Array) {
@@ -258,9 +288,43 @@ export class KernProvider {
 
     destroy() {
         this.destroyed = true;
+        clearTimeout(this.ackTimer);
         this.awareness.destroy();
         this.persistence?.destroy();
         this.ws?.close();
         this.ws = null;
     }
+}
+
+/** Pushes edits left in the local cache to the server. */
+export async function syncCachedDocuments(userId: string, timeoutMs = 4000) {
+    const pending = unsyncedDocuments(userId);
+    await Promise.all(pending.map(async (noteId) => {
+        const doc = new Y.Doc();
+        let gone: () => void = () => {};
+        const removed = new Promise<void>((resolve) => { gone = resolve; });
+        const provider = new KernProvider(noteId, doc, {
+            cacheOwner: userId, connect: false,
+            onAccessRevoked: () => { setDocumentUnsynced(userId, noteId, false); gone(); },
+        });
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+            await Promise.race([
+                removed,
+                (async () => {
+                    await provider.persistence?.whenSynced;
+                    provider.connect();
+                    await provider.whenSynced;
+                    await provider.flush();
+                })(),
+                new Promise((_, reject) => { timer = setTimeout(() => reject(new Error("Sync timed out")), timeoutMs); }),
+            ]);
+        } catch {
+            // The cached copy stays until it can be synced.
+        } finally {
+            clearTimeout(timer);
+            provider.destroy();
+            doc.destroy();
+        }
+    }));
 }

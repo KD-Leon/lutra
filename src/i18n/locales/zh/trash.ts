@@ -16,4 +16,5 @@ export default {
 	restore: "恢复",
 	deleteForever: "永久删除",
 	back: "返回",
+	retention: "回收站中的文档会在 {days} 天后永久删除。",
 } satisfies typeof trash;

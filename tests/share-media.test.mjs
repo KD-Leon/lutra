@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import Database from 'better-sqlite3';
+import sharp from 'sharp';
 import { buildApp } from '../src/server/app.ts';
 import { Services } from '../src/server/services.ts';
 
@@ -79,7 +80,8 @@ test('a link keeps its URL and grants access to collaborator images only while a
         const form = new FormData();
         form.set('noteId', 'n');
         form.set('share', link.token);
-        form.set('file', new Blob(['image'], { type: 'image/png' }), 'review.png');
+        const png = await sharp({ create: { width: 8, height: 8, channels: 3, background: '#888' } }).png().toBuffer();
+        form.set('file', new Blob([png], { type: 'image/png' }), 'review.png');
         const data = new Response(form);
         return request('reader', 'POST', '/api/media', Buffer.from(await data.arrayBuffer()), {
             'content-type': data.headers.get('content-type'),
@@ -111,4 +113,17 @@ test('a link keeps its URL and grants access to collaborator images only while a
     assert.ok(redirect);
     assert.equal(new URL(redirect[1]).pathname, `/shared/${invite.token}`);
     assert.equal((await request('reader', 'GET', `/api/notes/n/meta?share=${invite.token}`)).json().permission, 'view');
+});
+
+test('owners change an invitee permission and recipients can leave', async t => {
+    const request = await fixture(t);
+    const incoming = async () => (await request('reader', 'GET', '/api/shared-with-me')).json();
+    const invite = (await request('owner', 'POST', '/api/shares', { noteId: 'n', permission: 'view', email: 'reader@example.invalid' })).json();
+    assert.equal((await request('reader', 'PATCH', `/api/shares/${invite.id}`, { permission: 'edit' })).statusCode, 404);
+    assert.equal((await request('owner', 'PATCH', `/api/shares/${invite.id}`, { permission: 'collab' })).statusCode, 404);
+    assert.equal((await request('owner', 'PATCH', `/api/shares/${invite.id}`, { permission: 'edit' })).statusCode, 200);
+    assert.equal((await incoming())[0].permission, 'edit');
+    assert.equal((await request('reader', 'DELETE', '/api/shared-with-me/n')).statusCode, 200);
+    assert.deepEqual(await incoming(), []);
+    assert.deepEqual((await request('owner', 'GET', '/api/shares?noteId=n')).json(), []);
 });

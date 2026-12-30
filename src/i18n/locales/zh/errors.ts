@@ -3,9 +3,23 @@ import type errors from "../en/errors";
 export default {
 	onlyImages: "这里只能插入图片文件。",
 	imageTooLarge: "图片过大（最大 {max}MB）。",
+	unsupportedImage: "无法读取这张图片，请换成 JPG、PNG 或 WebP。",
 	uploadingImage: "正在上传图片…",
 	imageUploaded: "图片已上传",
 	uploadFailed: "图片上传失败",
+	storageFull: "图片存储空间已满，可在设置的“数据”中清理空间。",
+	uploadLimited: "上传太频繁了，请过几分钟再试。",
+	uploadDenied: "你没有在这里上传图片的权限。",
+	uploadOffline: "图片上传失败，请检查网络后重试。",
+	page: {
+		crashTitle: "页面出了点问题",
+		crashDescription: "这个页面没能正常显示，刷新后再试一次。",
+		outdatedTitle: "Lutra 已更新",
+		outdatedDescription: "刷新页面即可使用最新版本。",
+		reload: "刷新页面",
+		notFoundTitle: "找不到这个页面",
+		notFoundDescription: "地址可能输错了，或者页面已经移走。",
+	},
 	notFound: "未找到",
 	invalidShareLink: "共享链接无效或已过期",
 	adapter: {

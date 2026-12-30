@@ -1,3 +1,5 @@
+import { TRASH_RETENTION_DAYS } from "../lib/trash-retention";
+import { tutorialBooks } from "./tutorials";
 import { createHash } from "node:crypto";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
@@ -9,10 +11,29 @@ import { applyPatch } from "../lib/diff";
 import { DEFAULT_NOTE_TITLE, deriveNoteFields, isEmptyDoc, normalizeNoteTitle, withoutDuplicateTitleHeading } from "../lib/note-preview";
 import { openSqlite, type SqliteHandle, type SqliteSql } from "./sqlite";
 import type { ObjectStorage } from "./storage";
+import { withThumbnailKeys } from "../lib/media-image";
 import { SocketHub } from "./realtime";
-import { markDocTitleInitialized, readDocTitle, seedDocument, setDocTitle, stateSnapshot, syncDocTitleFromMeta } from "./note-document";
+import { commentActivity, commentSnapshot, touchesThreads, updateAllowed, type CommentActivity } from "./comment-guard";
+
+export interface NoteHooks {
+    comments?: (noteId: string, actorId: string, activity: CommentActivity[]) => void;
+    folderMoved?: (noteId: string, from: string | null, to: string | null) => void;
+    folderDeleted?: (folderId: string, noteIds: string[]) => void;
+    folderChanged?: (folderId: string) => void;
+    left?: (noteId: string, userId: string) => void;
+}
+import { bodyGroup, markDocTitleInitialized, readDocTitle, seedDocument, setDocTitle, spliceBlocks, stateSnapshot, syncDocTitleFromMeta } from "./note-document";
+
+export class NoteChangedError extends Error {}
 
 const MAX_NOTE_TITLE = 500;
+export const UNUSED_MEDIA_GRACE_S = 7 * 24 * 60 * 60;
+
+function mediaRefs(content: string): string[] {
+    const ids = new Set<string>();
+    for (const match of content.matchAll(/\/api\/media\/([a-zA-Z0-9_-]+)\/file/g)) ids.add(match[1]!.toLowerCase());
+    return [...ids];
+}
 
 const MSG_SYNC = 0;
 const MSG_AWARENESS = 1;
@@ -75,6 +96,11 @@ export class UserNotesService {
     private readonly awarenessMap = new Map<string, awarenessProtocol.Awareness>();
     private readonly clientIdsByWs = new Map<NodeWebSocket, Set<number>>();
     private readonly userId: string;
+    private mediaCleanup: Promise<number> | null = null;
+    private closed = false;
+    hooks: NoteHooks = {};
+    private readonly editors = new Map<string, Set<string>>();
+    private readonly versionTimers = new Map<string, ReturnType<typeof setTimeout>>();
 
     constructor(dbPath: string, userId: string, storage: ObjectStorage, hub: SocketHub,
         private readonly deleteShares?: (noteId: string) => void) {
@@ -83,6 +109,7 @@ export class UserNotesService {
         this.hub = hub;
         this.handle = openSqlite(dbPath);
         this.sql = this.handle.sql;
+        const newShelf = !this.handle.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes'").get();
         {
             this.sql.exec(`
                 CREATE TABLE IF NOT EXISTS notes (
@@ -158,6 +185,7 @@ export class UserNotesService {
             migrate("ALTER TABLE note_versions ADD COLUMN storage TEXT NOT NULL DEFAULT 'sqlite'");
             migrate("ALTER TABLE note_versions ADD COLUMN content_hash TEXT");
             migrate("ALTER TABLE note_versions ADD COLUMN threads BLOB");
+            migrate("ALTER TABLE note_versions ADD COLUMN authors TEXT");
 
             // Keep the last saved copy of each legacy draft out of autosave and retention cleanup.
             this.handle.db.transaction(() => {
@@ -207,6 +235,17 @@ export class UserNotesService {
                 )
             `);
             migrate("ALTER TABLE media ADD COLUMN caption TEXT");
+            migrate("ALTER TABLE media ADD COLUMN orphaned_at INTEGER");
+            // Notes trashed before retention existed get a full period from its start.
+            this.sql.exec("CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
+            if (newShelf) {
+                this.sql.exec("INSERT INTO store_meta (key, value) VALUES ('tutorial_pending', 1)");
+                this.sql.exec(`CREATE TRIGGER finish_onboarding AFTER INSERT ON notes BEGIN
+                    DELETE FROM store_meta WHERE key = 'tutorial_pending';
+                END`);
+            }
+            this.sql.exec("INSERT OR IGNORE INTO store_meta (key, value) VALUES ('trash_retention_since', unixepoch())");
+            migrate("ALTER TABLE note_versions ADD COLUMN media_ids TEXT");
             // Full-text index over note bodies. `trigram` is the only tokenizer
             // that splits CJK (unicode61 treats a whole Chinese sentence as one
             // token), at the cost of ignoring queries shorter than 3 chars —
@@ -303,6 +342,18 @@ export class UserNotesService {
 
         doc.getXmlFragment("default").observeDeep((_, transaction) => {
             if (transaction.deleteSet.clients.size) this.pendingBodyDeletions.add(transaction.doc);
+        });
+        doc.on("afterTransaction", (transaction: Y.Transaction) => {
+            const meta = transaction.origin && this.hub.meta(transaction.origin);
+            if (!meta?.userId || meta.permission === "comment") return;
+            const threads = doc!.share.get("threads");
+            for (const type of transaction.changed.keys()) {
+                let root: any = type;
+                while (root._item) root = root._item.parent;
+                if (root === threads) continue;
+                this.trackEditor(noteId, meta.userId);
+                return;
+            }
         });
         doc.on("update", (update: Uint8Array, origin: any) => {
             // Broadcast to all connected clients except the sender.
@@ -427,12 +478,20 @@ export class UserNotesService {
     private async createVersion(noteId: string, title: string, content: string, createdBy = "system", kind = "manual", summary: string | null = null, threads = this.currentThreads(noteId)): Promise<string | null> {
         const hash = this.contentHash(content, threads, title);
         const head = this.sql.exec(
-            `SELECT id, kind, storage, data, content_hash, created_at, archived FROM note_versions
+            `SELECT id, kind, storage, data, content_hash, created_at, archived, authors FROM note_versions
              WHERE note_id = ? ORDER BY created_at DESC, rowid DESC LIMIT 1`, noteId
         ).toArray()[0];
 
         // Identical to head → nothing to record
-        if (head?.content_hash && head.content_hash === hash) return null;
+        if (head?.content_hash && head.content_hash === hash) {
+            if (kind === "session") this.editors.delete(noteId);
+            return null;
+        }
+        const tracked = [...(this.editors.get(noteId) ?? [])];
+        this.editors.delete(noteId);
+        const authors = kind === "restore" ? [this.userId] : tracked.length ? tracked : kind === "session" ? [this.userId] : [];
+        const previousAuthors: string[] = head?.authors ? JSON.parse(head.authors) : [];
+        const sameAuthors = !previousAuthors.length || authors.every((id) => previousAuthors.includes(id));
 
         // Never amend a nonempty session snapshot with a blank autosave.
         if (kind === "session" && head && isEmptyDoc(content)) {
@@ -448,13 +507,13 @@ export class UserNotesService {
         const now = Math.floor(Date.now() / 1000);
         if (
             kind === "session" && head?.kind === "session" && head.storage === "r2" &&
-            !head.archived &&
+            !head.archived && sameAuthors &&
             now - head.created_at < this.SESSION_AMEND_WINDOW_S
         ) {
             await this.bucket.put(head.data, content, { httpMetadata: { contentType: "application/json" } });
             this.sql.exec(
-                "UPDATE note_versions SET title = ?, summary = ?, content_hash = ?, threads = ?, created_at = unixepoch() WHERE id = ?",
-                title, summary, hash, threads, head.id
+                "UPDATE note_versions SET title = ?, summary = ?, content_hash = ?, threads = ?, media_ids = ?, authors = ?, created_at = unixepoch() WHERE id = ?",
+                title, summary, hash, threads, mediaRefs(content).join(","), JSON.stringify([...new Set([...previousAuthors, ...authors])]), head.id
             );
             return head.id;
         }
@@ -464,8 +523,8 @@ export class UserNotesService {
         await this.bucket.put(key, content, { httpMetadata: { contentType: "application/json" } });
         try {
             this.sql.exec(
-                "INSERT INTO note_versions (id, note_id, parent_id, title, is_checkpoint, data, created_by, kind, summary, storage, content_hash, threads) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'r2', ?, ?)",
-                id, noteId, head?.id ?? null, title, key, createdBy, kind, summary, hash, threads
+                "INSERT INTO note_versions (id, note_id, parent_id, title, is_checkpoint, data, created_by, kind, summary, storage, content_hash, threads, media_ids, authors) VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, 'r2', ?, ?, ?, ?)",
+                id, noteId, head?.id ?? null, title, key, createdBy, kind, summary, hash, threads, mediaRefs(content).join(","), authors.length ? JSON.stringify(authors) : null
             );
         } catch (e) {
             try { await this.bucket.delete(key); } catch {}
@@ -474,6 +533,37 @@ export class UserNotesService {
 
         await this.pruneVersions(noteId);
         return id;
+    }
+
+    private trackEditor(noteId: string, author: string) {
+        let editors = this.editors.get(noteId);
+        if (!editors) this.editors.set(noteId, editors = new Set());
+        editors.add(author);
+        // Collaborators have no edit session of their own, so the server records their work.
+        if (author === this.userId) return;
+        clearTimeout(this.versionTimers.get(noteId));
+        const timer = setTimeout(() => void this.recordCollaboratorVersion(noteId), 60_000);
+        timer.unref?.();
+        this.versionTimers.set(noteId, timer);
+    }
+
+    private async recordCollaboratorVersion(noteId: string) {
+        const timer = this.versionTimers.get(noteId);
+        if (!timer) return;
+        clearTimeout(timer);
+        this.versionTimers.delete(noteId);
+        if (this.closed) return;
+        try {
+            await this.withNoteLock(noteId, async () => {
+                if (this.closed) return;
+                this.flushPendingSave(noteId);
+                const note = this.getNote(noteId);
+                if (!note || note.deleted_at) return;
+                await this.createVersion(noteId, (note.title as string) || DEFAULT_NOTE_TITLE, (note.content as string) || "", "session", "session", "Editing session (collaborator)");
+            });
+        } catch (e) {
+            console.error(`Failed to record a collaborator version for note ${noteId}:`, e);
+        }
     }
 
     private async pruneVersions(noteId: string) {
@@ -649,6 +739,7 @@ export class UserNotesService {
         return this.hub.byStore(this.userId).length === 0
             && this.saveTimers.size === 0
             && this.noteLocks.size === 0
+            && this.versionTimers.size === 0
             && this.resettingNotes.size === 0;
     }
 
@@ -662,6 +753,163 @@ export class UserNotesService {
         let match: RegExpExecArray | null;
         while ((match = re.exec(content)) !== null) ids.add(match[1].toLowerCase());
         return [...ids];
+    }
+
+    private purgeTrashedNote(id: string): Promise<boolean> {
+        return this.withNoteLock(id, async () => {
+            if (!this.isTrashed(id)) return false;
+            this.beginNoteMutation(id, "deleted");
+            try {
+                this.deleteShares?.(id);
+                this.sql.exec("DELETE FROM notes WHERE id = ?", id);
+                this.syncPublishedMediaFlags();
+            } finally {
+                this.endNoteMutation(id);
+            }
+            await this.deleteAllVersions(id);
+            return true;
+        });
+    }
+
+    /** Permanently deletes notes that have been in the trash longer than the retention period. */
+    async purgeExpiredTrash(now = Math.floor(Date.now() / 1000)): Promise<number> {
+        const since = (this.sql.exec("SELECT value FROM store_meta WHERE key = 'trash_retention_since'").toArray()[0] as { value: number }).value;
+        const cutoff = now - TRASH_RETENTION_DAYS * 86_400;
+        if (since > cutoff) return 0;
+        const expired = this.sql.exec("SELECT id FROM notes WHERE deleted_at IS NOT NULL AND deleted_at <= ?", cutoff).toArray() as { id: string }[];
+        let purged = 0;
+        for (const { id } of expired) {
+            if (this.closed) break;
+            if (await this.purgeTrashedNote(id)) purged++;
+        }
+        return purged;
+    }
+
+    mediaUsage(): number {
+        return (this.sql.exec("SELECT COALESCE(SUM(size), 0) AS used FROM media").toArray()[0] as { used: number }).used;
+    }
+
+    /**
+     * Removes media that no note, trash entry or saved version uses any more.
+     * Unused media is kept for a grace period so undo and offline edits can bring it back.
+     */
+    cleanupUnusedMedia(now = Math.floor(Date.now() / 1000)): Promise<number> {
+        this.mediaCleanup ??= this.runMediaCleanup(now).finally(() => { this.mediaCleanup = null; });
+        return this.mediaCleanup;
+    }
+
+    private async indexVersionMedia(): Promise<boolean> {
+        const unindexed = this.sql.exec("SELECT id, note_id FROM note_versions WHERE media_ids IS NULL").toArray() as { id: string; note_id: string }[];
+        for (const version of unindexed) {
+            // An unreadable snapshot might hold an image, so nothing is removed this round.
+            const content = await this.reconstructVersion(version.id, version.note_id, { strict: true });
+            if (this.closed) return false;
+            this.sql.exec("UPDATE note_versions SET media_ids = ? WHERE id = ? AND media_ids IS NULL", mediaRefs(content).join(","), version.id);
+        }
+        return true;
+    }
+
+    private mediaUsedByNotes(): Set<string> {
+        const used = new Set<string>();
+        const collect = (content: string | null | undefined) => {
+            if (content) for (const id of mediaRefs(content)) used.add(id);
+        };
+        for (const row of this.sql.exec("SELECT content, published_content, yjs_state FROM notes").toArray() as { content: string; published_content: string | null; yjs_state: Uint8Array | null }[]) {
+            collect(row.content);
+            collect(row.published_content);
+            // Yjs keeps attribute strings as plain UTF-8, so the saved state is checked as well.
+            if (row.yjs_state) collect(Buffer.from(row.yjs_state.buffer, row.yjs_state.byteOffset, row.yjs_state.byteLength).toString("latin1"));
+        }
+        for (const doc of this.docs.values()) collect(this.documentContent(doc));
+        return used;
+    }
+
+    /** What a manual cleanup can free: unused media, and media only history versions still hold. */
+    private reclaimableMedia(now: number) {
+        const used = this.mediaUsedByNotes();
+        const media = this.sql.exec("SELECT id, r2_key, size, published, created_at FROM media").toArray() as
+            { id: string; r2_key: string; size: number; published: number; created_at: number }[];
+        const candidates = new Map<string, typeof media[number]>();
+        for (const item of media) {
+            const id = item.id.toLowerCase();
+            // A fresh upload may not have reached its note yet.
+            if (item.published || used.has(id) || now - item.created_at < 60) continue;
+            candidates.set(id, item);
+        }
+        const versions = this.sql.exec("SELECT id, note_id, data, storage, media_ids FROM note_versions WHERE media_ids != ''").toArray() as
+            { id: string; note_id: string; data: string; storage: string; media_ids: string }[];
+        const pinned = new Set<string>();
+        for (const version of versions) {
+            // Legacy patch chains cannot be removed one by one.
+            if (version.storage !== "r2") for (const id of version.media_ids.split(",")) pinned.add(id);
+        }
+        for (const id of pinned) candidates.delete(id);
+        const held = new Set<string>();
+        const staleVersions = versions.filter((version) => {
+            const ids = version.media_ids.split(",").filter((id) => candidates.has(id));
+            for (const id of ids) held.add(id);
+            return ids.length > 0;
+        });
+        const unused = [...candidates].filter(([id]) => !held.has(id)).map(([, item]) => item);
+        const history = [...held].map((id) => candidates.get(id)!);
+        return { unused, history, staleVersions };
+    }
+
+    async storageBreakdown(now = Math.floor(Date.now() / 1000)) {
+        for (const noteId of [...this.saveTimers.keys()]) this.flushPendingSave(noteId);
+        if (!(await this.indexVersionMedia())) return { unused: 0, history: 0, versions: 0 };
+        const { unused, history, staleVersions } = this.reclaimableMedia(now);
+        const total = (items: { size: number }[]) => items.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+        return { unused: total(unused), history: total(history), versions: staleVersions.length };
+    }
+
+    /** Frees storage right away. With `includeHistory`, versions holding otherwise unused media go too. */
+    async freeStorage(includeHistory: boolean, now = Math.floor(Date.now() / 1000)): Promise<number> {
+        while (this.mediaCleanup) await this.mediaCleanup.catch(() => 0);
+        for (const noteId of [...this.saveTimers.keys()]) this.flushPendingSave(noteId);
+        if (!(await this.indexVersionMedia())) return 0;
+        const { unused, history, staleVersions } = this.reclaimableMedia(now);
+        const removed = includeHistory ? [...unused, ...history] : unused;
+        const versions = includeHistory ? staleVersions : [];
+        this.handle.db.transaction(() => {
+            for (const version of versions) this.sql.exec("DELETE FROM note_versions WHERE id = ?", version.id);
+            for (const item of removed) this.sql.exec("DELETE FROM media WHERE id = ?", item.id);
+        })();
+        for (const item of removed) this.broadcastJson({ type: "media-deleted", id: item.id });
+        const keys = [...withThumbnailKeys(removed.map((item) => item.r2_key)), ...versions.map((version) => version.data)];
+        for (let i = 0; i < keys.length; i += 1000) {
+            await this.bucket.delete(keys.slice(i, i + 1000)).catch((e) => console.error("Failed to delete freed storage objects:", e));
+        }
+        return removed.reduce((sum, item) => sum + (Number(item.size) || 0), 0);
+    }
+
+    private async runMediaCleanup(now: number): Promise<number> {
+        if (!this.sql.exec("SELECT 1 FROM media LIMIT 1").toArray().length) return 0;
+        if (!(await this.indexVersionMedia())) return 0;
+        const used = this.mediaUsedByNotes();
+        for (const row of this.sql.exec("SELECT media_ids FROM note_versions WHERE media_ids != ''").toArray() as { media_ids: string }[]) {
+            for (const id of row.media_ids.split(",")) used.add(id);
+        }
+
+        const media = this.sql.exec("SELECT id, r2_key, published, orphaned_at FROM media").toArray() as { id: string; r2_key: string; published: number; orphaned_at: number | null }[];
+        const removed: typeof media = [];
+        this.handle.db.transaction(() => {
+            for (const item of media) {
+                if (item.published || used.has(item.id.toLowerCase())) {
+                    if (item.orphaned_at !== null) this.sql.exec("UPDATE media SET orphaned_at = NULL WHERE id = ?", item.id);
+                } else if (item.orphaned_at === null) {
+                    this.sql.exec("UPDATE media SET orphaned_at = ? WHERE id = ?", now, item.id);
+                } else if (now - item.orphaned_at >= UNUSED_MEDIA_GRACE_S) {
+                    this.sql.exec("DELETE FROM media WHERE id = ?", item.id);
+                    removed.push(item);
+                }
+            }
+        })();
+        if (!removed.length) return 0;
+        for (const item of removed) this.broadcastJson({ type: "media-deleted", id: item.id });
+        await this.bucket.delete(withThumbnailKeys(removed.map((item) => item.r2_key)))
+            .catch((e) => console.error("Failed to delete unused media objects:", e));
+        return removed.length;
     }
 
     /** Keep media publication aligned with the published, non-deleted notes that reference it. */
@@ -701,6 +949,84 @@ export class UserNotesService {
         }
     }
 
+    /** Current state of a note, including edits that are still being typed. */
+    moveNote(noteId: string, folderId: string | null) {
+        const from = (this.getNote(noteId)?.folder_id as string | null) ?? null;
+        this.sql.exec("UPDATE notes SET folder_id = ?, updated_at = unixepoch() WHERE id = ?", folderId, noteId);
+        if (from !== folderId) this.hooks.folderMoved?.(noteId, from, folderId);
+        const note = this.getNote(noteId);
+        if (note) this.broadcastNoteUpdate(note);
+    }
+
+    readLiveNote(noteId: string): { title: string; content: string; updated_at: number } | null {
+        this.flushPendingSave(noteId);
+        const note = this.getNote(noteId);
+        if (!note || note.deleted_at) return null;
+        const live = this.docs.get(noteId);
+        let content = (note.content as string) || "";
+        let title = normalizeNoteTitle(note.title as string) || DEFAULT_NOTE_TITLE;
+        if (live) {
+            content = this.documentContent(live) ?? "";
+            title = normalizeNoteTitle(readDocTitle(live)) || DEFAULT_NOTE_TITLE;
+        } else {
+            // Mirror what opening the note would produce, without writing to it.
+            const doc = new Y.Doc();
+            const state = this.sql.exec("SELECT yjs_state FROM notes WHERE id = ?", noteId).toArray()[0]?.yjs_state as ArrayBuffer | null;
+            if (state) Y.applyUpdate(doc, new Uint8Array(state));
+            if (content && (!doc.getXmlFragment("default").length || (!isEmptyDoc(content) && isEmptyDoc(this.documentContent(doc) || "")))) seedDocument(doc, content);
+            syncDocTitleFromMeta(doc, note.title as string);
+            content = this.documentContent(doc) ?? "";
+            title = normalizeNoteTitle(readDocTitle(doc)) || DEFAULT_NOTE_TITLE;
+            doc.destroy();
+        }
+        return { title, content, updated_at: note.updated_at as number };
+    }
+
+    /**
+     * Change a note through its live document, so open editors update in place.
+     * The previous state is kept in version history.
+     */
+    editLiveNote<T>(noteId: string, edit: (current: { title: string; blocks: any[] }) => { title?: string; splices: { index: number; remove: number; insert: unknown[] }[]; result: T }): Promise<T | null> {
+        return this.withNoteLock(noteId, async () => {
+            const before = this.readLiveNote(noteId);
+            if (!before) return null;
+            const wasOpen = this.docs.has(noteId);
+            const doc = this.getYDoc(noteId);
+            try {
+                const snapshot = () => {
+                    const content = this.documentContent(doc) ?? "";
+                    const top = content ? JSON.parse(content).content as any[] : [];
+                    const group = top.find(node => node.type === "blockGroup");
+                    return { content, blocks: (group?.content ?? []) as any[] };
+                };
+                const current = snapshot();
+                const title = normalizeNoteTitle(readDocTitle(doc)) || DEFAULT_NOTE_TITLE;
+                const top = current.content ? JSON.parse(current.content).content as any[] : [];
+                if (top.length > 1 || (top.length === 1 && top[0].type !== "blockGroup") ||
+                    (top.length && (doc.getXmlFragment("default").get(0) as Y.XmlElement).length !== current.blocks.length)) {
+                    throw new Error("Unsupported note layout");
+                }
+                const plan = edit({ title, blocks: current.blocks });
+                if (plan.title === undefined && !plan.splices.length) return plan.result;
+
+                await this.createVersion(noteId, title, current.content || before.content, "auto-backup", "backup", "Auto-backup before AI edit");
+                // Someone may have typed while the backup was written.
+                if ((this.documentContent(doc) ?? "") !== current.content ||
+                    (normalizeNoteTitle(readDocTitle(doc)) || DEFAULT_NOTE_TITLE) !== title) throw new NoteChangedError();
+                doc.transact(() => {
+                    if (plan.title !== undefined) setDocTitle(doc, plan.title);
+                    if (plan.splices.length) spliceBlocks(bodyGroup(doc), plan.splices);
+                }, "mcp");
+                this.flushPendingSave(noteId);
+                const note = this.getNote(noteId);
+                if (note) this.broadcastNoteUpdate(note);
+                return plan.result;
+            } finally {
+                if (!wasOpen && !this.hub.byNote(this.userId, noteId).length && !this.saveTimers.has(noteId)) this.docs.delete(noteId);
+            }
+        });
+    }
+
     async fetch(request: Request): Promise<Response> {
         const url = new URL(request.url);
         const path = url.pathname;
@@ -708,7 +1034,7 @@ export class UserNotesService {
         // Folder routes
         if (request.method === "GET" && path === "/folders") {
             return Response.json(
-                this.sql.exec("SELECT id, name, color, description, icon, sort_order, created_at, updated_at FROM folders ORDER BY sort_order").toArray()
+                this.sql.exec("SELECT id, name, color, description, icon, sort_order, created_at, updated_at FROM folders ORDER BY sort_order, created_at").toArray()
             );
         }
         if (request.method === "POST" && path === "/folders") {
@@ -716,29 +1042,55 @@ export class UserNotesService {
             this.sql.exec(
                 `INSERT INTO folders (id, name, color, description, icon, sort_order, updated_at) VALUES (?, ?, ?, ?, COALESCE(?, 'folder'), ?, unixepoch())
                  ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color, description = excluded.description, icon = COALESCE(?, folders.icon), sort_order = excluded.sort_order, updated_at = unixepoch()`,
-                body.id, body.name, body.color || "#8A8473", body.description || "", body.icon ?? null, body.sort_order ?? 0, body.icon ?? null
+                body.id, body.name, body.color || "#8A8F98", body.description || "", body.icon ?? null, body.sort_order ?? 0, body.icon ?? null
             );
+            this.broadcastJson({ type: "folders-changed" });
+            this.hooks.folderChanged?.(body.id);
+            return Response.json({ ok: true });
+        }
+        if (request.method === "PUT" && path === "/folders/order") {
+            const { ids } = (await request.json()) as { ids?: unknown };
+            if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string")) return new Response("Invalid order", { status: 400 });
+            this.handle.db.transaction(() => {
+                ids.forEach((id, index) => this.sql.exec("UPDATE folders SET sort_order = ? WHERE id = ?", index, id));
+            })();
+            this.broadcastJson({ type: "folders-changed" });
             return Response.json({ ok: true });
         }
         if (request.method === "DELETE" && path.startsWith("/folders/")) {
             const id = path.slice("/folders/".length);
+            const members = this.folderNoteIds(id);
             this.sql.exec("UPDATE notes SET folder_id = NULL WHERE folder_id = ?", id);
             this.sql.exec("DELETE FROM folders WHERE id = ?", id);
+            this.hooks.folderDeleted?.(id, members);
+            this.broadcastJson({ type: "folders-changed" });
             return Response.json({ ok: true });
         }
 
         // Account deletion: hand back every media key so the caller can purge
         // the bucket, then wipe this user's entire notes store.
         if (request.method === "POST" && path === "/purge") {
-            const r2Keys = this.sql.exec("SELECT r2_key FROM media").toArray().map((r: any) => r.r2_key);
+            const r2Keys = withThumbnailKeys(this.sql.exec("SELECT r2_key FROM media").toArray().map((r: any) => r.r2_key));
             return Response.json({ ok: true, r2Keys });
         }
 
         // Note routes
         if (request.method === "GET" && path === "/notes") {
+            for (const noteId of [...this.saveTimers.keys()]) this.flushPendingSave(noteId);
             return Response.json(this.getAllNotes());
         }
         if (request.method === "GET" && path === "/notes/list") {
+            const notes = this.getNotesList();
+            const response = Response.json(notes);
+            if (!notes.length && this.handle.db.prepare("SELECT 1 FROM store_meta WHERE key = 'tutorial_pending'").get()) {
+                response.headers.set("X-Lutra-Tutorials", "pending");
+            }
+            return response;
+        }
+        if (request.method === "POST" && path === "/notes/initialize") {
+            const language = (await request.json() as { language?: unknown } | null)?.language;
+            if (language !== "zh" && language !== "en") return new Response("Invalid language", { status: 400 });
+            this.initializeShelf(language);
             return Response.json(this.getNotesList());
         }
         if (request.method === "GET" && path === "/notes/search") {
@@ -758,6 +1110,8 @@ export class UserNotesService {
         if (request.method === "POST" && path === "/notes") {
             const body = (await request.json()) as { id?: string; title?: string; content?: string; folder_id?: string | null; sync_mode?: string; fromEditor?: boolean };
             const id = body.id || crypto.randomUUID();
+            // An editor opened inside a since-deleted folder still sends its id.
+            if (body.folder_id && !this.sql.exec("SELECT 1 FROM folders WHERE id = ?", body.folder_id).toArray().length) body.folder_id = null;
             return this.withNoteLock(id, async () => {
                 this.flushPendingSave(id);
                 const existing = this.getNote(id);
@@ -810,6 +1164,9 @@ export class UserNotesService {
                     );
                 }
                 const note = this.getNote(id);
+                const from = (existing?.folder_id as string | null) ?? null;
+                const to = (note?.folder_id as string | null) ?? null;
+                if (from !== to) this.hooks.folderMoved?.(id, from, to);
                 this.broadcastNoteUpdate(note!);
                 return Response.json(note);
             });
@@ -830,6 +1187,8 @@ export class UserNotesService {
                 } finally {
                     this.endNoteMutation(id);
                 }
+                const folder = this.getNote(id)?.folder_id as string | null | undefined;
+                if (folder) this.hooks.folderChanged?.(folder);
                 this.broadcastJson({ type: "note-deleted", id });
                 return new Response("OK");
             });
@@ -842,33 +1201,24 @@ export class UserNotesService {
                 this.sql.exec("UPDATE notes SET deleted_at = NULL, updated_at = unixepoch() WHERE id = ?", id);
                 const note = this.getNote(id);
                 if (note) this.broadcastNoteUpdate(note);
+                if (note?.folder_id) this.hooks.folderChanged?.(note.folder_id as string);
                 return Response.json(note);
             });
         }
         if (request.method === "DELETE" && path.match(/^\/notes\/[^/]+\/permanent$/)) {
             const id = path.split("/")[2];
-            return this.withNoteLock(id, async () => {
-                if (!this.isTrashed(id)) {
-                    return new Response("Note is no longer in trash", { status: 409 });
-                }
-                this.beginNoteMutation(id, "deleted");
-                try {
-                    this.deleteShares?.(id);
-                    this.sql.exec("DELETE FROM notes WHERE id = ?", id);
-                    this.syncPublishedMediaFlags();
-                } finally {
-                    this.endNoteMutation(id);
-                }
-                await this.deleteAllVersions(id);
-                return Response.json({ ok: true });
-            });
+            if (!await this.purgeTrashedNote(id)) return new Response("Note is no longer in trash", { status: 409 });
+            void this.cleanupUnusedMedia().catch((e) => console.error("Failed to clean up unused media:", e));
+            return Response.json({ ok: true });
         }
 
         // PATCH endpoints for partial field updates
         if (request.method === "PATCH" && path.match(/^\/notes\/[^/]+\/folder$/)) {
             const id = path.split("/")[2];
             const { folder_id } = (await request.json()) as { folder_id: string | null };
+            const from = (this.getNote(id)?.folder_id as string | null) ?? null;
             this.sql.exec("UPDATE notes SET folder_id = ?, updated_at = unixepoch() WHERE id = ?", folder_id, id);
+            if (from !== (folder_id ?? null)) this.hooks.folderMoved?.(id, from, folder_id ?? null);
             return Response.json({ ok: true });
         }
         if (request.method === "PATCH" && path.match(/^\/notes\/[^/]+\/favorite$/)) {
@@ -950,11 +1300,12 @@ export class UserNotesService {
 
         if (request.method === "GET" && path.match(/^\/notes\/[^/]+\/history$/)) {
             const noteId = path.split("/")[2];
+            await this.recordCollaboratorVersion(noteId);
             const rows = this.sql.exec(
-                `SELECT id, note_id, title, is_checkpoint, created_by, kind, summary, created_at FROM note_versions
+                `SELECT id, note_id, title, is_checkpoint, created_by, kind, summary, created_at, authors FROM note_versions
                  WHERE note_id = ? ORDER BY created_at DESC, rowid DESC`, noteId
             ).toArray();
-            return Response.json(rows);
+            return Response.json(rows.map((row: any) => ({ ...row, authors: row.authors ? JSON.parse(row.authors) : [] })));
         }
         // Reconstruct a specific version's full content
         if (request.method === "GET" && path.match(/^\/notes\/[^/]+\/history\/[^/]+$/)) {
@@ -1133,6 +1484,12 @@ export class UserNotesService {
                 // drop the state so reconnecting clients don't see ghost users.
                 awarenessProtocol.removeAwarenessStates(awareness, Array.from(clientIds), null);
             }
+            if (noteId !== "__events__" && !this.closed) {
+                if (userId !== this.userId && !this.hub.byNote(this.userId, noteId).some((other) => this.hub.meta(other)?.userId === userId)) {
+                    void this.recordCollaboratorVersion(noteId);
+                }
+                try { this.hooks.left?.(noteId, userId); } catch (e) { console.error("Failed to record note visit:", e); }
+            }
             // Flush pending save if this was the last connection for this note
             if (this.hub.byNote(this.userId, noteId).length === 0) {
                 this.flushPendingSave(noteId, true);
@@ -1253,12 +1610,33 @@ export class UserNotesService {
                 }
                 return;
             }
+            const actor = this.hub.meta(ws)?.userId ?? this.userId;
+            const probe = decoding.createDecoder(data);
+            decoding.readVarUint(probe);
+            const syncType = decoding.readVarUint(probe);
+            let before: ReturnType<typeof commentSnapshot> | null = null;
+            if (syncType === syncProtocol.messageYjsSyncStep2 || syncType === syncProtocol.messageYjsUpdate) {
+                const update = decoding.readVarUint8Array(probe);
+                const commentOnly = permission === "comment";
+                const threads = update.length > 2 && touchesThreads(doc, update);
+                if (permission !== "owner" && (commentOnly || threads) && !updateAllowed(doc, update, actor, commentOnly)) {
+                    const meta = this.hub.meta(ws);
+                    if (meta) meta.permission = "revoked";
+                    ws.close(4000, "update-rejected");
+                    return;
+                }
+                if (threads && this.hooks.comments) before = commentSnapshot(doc);
+            }
             const encoder = encoding.createEncoder();
             encoding.writeVarUint(encoder, MSG_SYNC);
             // Pass ws as origin so the doc update handler can broadcast
             // to all clients EXCEPT the sender
             syncProtocol.readSyncMessage(decoder, encoder, doc, ws as any);
             if (encoding.length(encoder) > 1) ws.send(encoding.toUint8Array(encoder));
+            if (before) {
+                const activity = commentActivity(before, commentSnapshot(doc)).filter((item) => item.authorId === actor);
+                if (activity.length) this.hooks.comments?.(noteId, actor, activity);
+            }
         } else if (msgType === MSG_AWARENESS) {
             // Track awareness on the server so late joiners get a snapshot and
             // disconnects clear stale cursors everywhere.
@@ -1273,7 +1651,7 @@ export class UserNotesService {
         const versions = this.sql.exec(
             "SELECT data AS key FROM note_versions WHERE storage = 'r2'"
         ).toArray() as { key: string }[];
-        return [...media, ...versions].map((row) => row.key).filter(Boolean);
+        return [...withThumbnailKeys(media.map((row) => row.key).filter(Boolean)), ...versions.map((row) => row.key).filter(Boolean)];
     }
 
     /** Whether a note's saved content references this media id (used for shared-note image access). */
@@ -1294,6 +1672,7 @@ export class UserNotesService {
             this.sql.exec("BEGIN IMMEDIATE");
             try {
                 const tables = ["folders", "notes", "note_versions", "edit_sessions", "media"];
+                this.sql.exec("UPDATE merge_src.folders SET sort_order = sort_order + (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM main.folders)");
                 for (const table of tables) {
                     const targetColumns = (this.sql.exec(`PRAGMA main.table_info(${table})`).toArray() as { name: string }[]).map((column) => column.name);
                     const sourceColumns = new Set(
@@ -1324,8 +1703,11 @@ export class UserNotesService {
 
     /** Close the SQLite handle. Caller removes the file and media objects on account deletion. */
     destroy() {
+        this.closed = true;
         for (const timer of this.saveTimers.values()) clearTimeout(timer);
         this.saveTimers.clear();
+        for (const timer of this.versionTimers.values()) clearTimeout(timer);
+        this.versionTimers.clear();
         for (const awareness of this.awarenessMap.values()) awareness.destroy();
         this.awarenessMap.clear();
         this.clientIdsByWs.clear();
@@ -1341,6 +1723,19 @@ export class UserNotesService {
 
     activeNoteIds() {
         return new Set(this.sql.exec("SELECT id FROM notes WHERE deleted_at IS NULL").toArray().map(row => row.id));
+    }
+
+    private initializeShelf(language: "zh" | "en") {
+        const db = this.handle.db;
+        db.transaction(() => {
+            if (!db.prepare("DELETE FROM store_meta WHERE key = 'tutorial_pending'").run().changes) return;
+            if (db.prepare("SELECT 1 FROM notes UNION ALL SELECT 1 FROM folders LIMIT 1").get()) return;
+            const insert = db.prepare("INSERT INTO notes (id, title, preview, search_text, content) VALUES (?, ?, ?, ?, ?)");
+            for (const [index, book] of tutorialBooks(language).entries()) {
+                const fields = deriveNoteFields(book.content);
+                insert.run(`tutorial-${index}-${crypto.randomUUID()}`, book.title, fields.preview, fields.searchText, book.content);
+            }
+        })();
     }
 
     private getNotesList() {
@@ -1363,25 +1758,36 @@ export class UserNotesService {
      * two-character words, which are extremely common) go through LIKE over the
      * same flattened text.
      */
-    private searchNotes(rawQuery: string, limit: number) {
+    searchWithin(rawQuery: string, ids: string[], limit: number) {
+        if (!ids.length) return [];
+        return this.searchNotes(rawQuery, limit, ids);
+    }
+
+    private searchNotes(rawQuery: string, limit: number, only?: string[]) {
         const query = rawQuery.trim();
         if (!query) return [];
         const terms = query.split(/\s+/).filter(Boolean).slice(0, 8);
         if (terms.length === 0) return [];
 
+        const columns = "n.id, n.title, n.folder_id, n.sync_mode, n.published, n.published_at, n.favorite, n.created_at, n.updated_at, n.preview, n.search_text";
+        const withSnippets = (rows: Record<string, any>[]) => rows.map(({ search_text, ...row }) => ({
+            ...row,
+            preview: searchSnippet(String(search_text || ""), terms) ?? row.preview,
+        }));
+
+        const scope = only ? ` AND n.id IN (${only.map(() => "?").join(",")})` : "";
+        const scopeArgs = only ?? [];
         const useFts = terms.every((t) => [...t].length >= 3);
         if (useFts) {
             const match = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(" AND ");
             try {
-                return this.sql.exec(
-                    `SELECT n.id, n.title, n.folder_id, n.sync_mode, n.published, n.published_at, n.favorite,
-                            n.created_at, n.updated_at,
-                            snippet(notes_fts, -1, '', '', ' … ', 12) AS preview
+                return withSnippets(this.sql.exec(
+                    `SELECT ${columns}
                      FROM notes_fts JOIN notes n ON n.rowid = notes_fts.rowid
-                     WHERE notes_fts MATCH ? AND n.deleted_at IS NULL
+                     WHERE notes_fts MATCH ? AND n.deleted_at IS NULL${scope}
                      ORDER BY bm25(notes_fts) LIMIT ?`,
-                    match, limit
-                ).toArray();
+                    match, ...scopeArgs, limit
+                ).toArray());
             } catch (e) {
                 // A malformed MATCH expression must not 500 the search box —
                 // fall through to the LIKE path, which accepts any string.
@@ -1392,14 +1798,36 @@ export class UserNotesService {
         const haystack = "(n.title || ' ' || n.search_text)";
         const likeClauses = terms.map(() => `${haystack} LIKE ? ESCAPE '\\'`).join(" AND ");
         const patterns = terms.map((t) => `%${t.replace(/[\\%_]/g, (c) => `\\${c}`)}%`);
-        return this.sql.exec(
-            `SELECT n.id, n.title, n.folder_id, n.sync_mode, n.published, n.published_at, n.favorite,
-                    n.created_at, n.updated_at, n.preview
+        return withSnippets(this.sql.exec(
+            `SELECT ${columns}
              FROM notes n
-             WHERE n.deleted_at IS NULL AND ${likeClauses}
+             WHERE n.deleted_at IS NULL AND ${likeClauses}${scope}
              ORDER BY n.updated_at DESC LIMIT ?`,
-            ...patterns, limit
-        ).toArray();
+            ...patterns, ...scopeArgs, limit
+        ).toArray());
+    }
+
+    getFolder(folderId: string): { id: string; name: string; color: string; icon: string; description: string } | null {
+        return this.sql.exec("SELECT id, name, color, icon, description FROM folders WHERE id = ?", folderId).toArray()[0] ?? null;
+    }
+
+    folderNoteIds(folderId: string): string[] {
+        return this.sql.exec("SELECT id FROM notes WHERE folder_id = ? AND deleted_at IS NULL", folderId).toArray().map((row: any) => row.id as string);
+    }
+
+    folderNotes(folderId: string): Record<string, any>[] {
+        return this.sql.exec("SELECT id, title, preview, folder_id, created_at, updated_at FROM notes WHERE folder_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC", folderId).toArray();
+    }
+
+    notePreview(noteId: string): string {
+        return (this.sql.exec("SELECT preview FROM notes WHERE id = ?", noteId).toArray()[0]?.preview as string | undefined) ?? "";
+    }
+
+    liveContent(noteId: string): string | null {
+        const live = this.docs.get(noteId);
+        if (live) return this.documentContent(live) ?? "";
+        const note = this.getNote(noteId);
+        return note && !note.deleted_at ? (note.content as string) || "" : null;
     }
 
     isTrashed(noteId: string) {
@@ -1463,4 +1891,21 @@ export class UserNotesService {
             try { ws.send(data); } catch { ws.close(); }
         }
     }
+}
+
+/** A short excerpt of `body` around the first matching term. */
+function searchSnippet(body: string, terms: string[]): string | null {
+    const text = body.replace(/\s+/g, " ").trim();
+    const lower = text.toLowerCase();
+    let at = -1;
+    for (const term of terms) {
+        const i = lower.indexOf(term.toLowerCase());
+        if (i !== -1 && (at === -1 || i < at)) at = i;
+    }
+    if (at === -1) return null;
+    let start = Math.max(0, at - 16);
+    let end = Math.min(text.length, start + 120);
+    if (start > 0 && /[\uDC00-\uDFFF]/.test(text[start]!)) start--;
+    if (end < text.length && /[\uDC00-\uDFFF]/.test(text[end]!)) end++;
+    return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`;
 }

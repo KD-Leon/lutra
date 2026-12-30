@@ -14,6 +14,7 @@ const trash = {
 	restore: "Restore",
 	deleteForever: "Delete forever",
 	back: "Back",
+	retention: "Notes in the trash are permanently deleted after {days} days.",
 };
 
 export default trash;

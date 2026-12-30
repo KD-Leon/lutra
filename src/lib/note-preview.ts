@@ -200,3 +200,11 @@ export function deriveNoteFields(content: string | object | null | undefined): {
 } {
     return { preview: deriveBodyPreview(content), searchText: deriveSearchText(content) };
 }
+
+/** Counts each CJK character as a word. */
+export function countWords(text: string): number {
+    const cjk = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/gu;
+    const characters = text.match(cjk)?.length ?? 0;
+    const words = text.replace(cjk, " ").match(/[\p{L}\p{N}]+(?:['’][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+    return characters + words;
+}

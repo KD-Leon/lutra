@@ -96,12 +96,16 @@ export async function generateOgImage(
     language: Language = "en",
 ): Promise<ArrayBuffer> {
     await ensureWasm();
-    const font = await getFont(language);
+    const lines = extractContentLines(content);
+    // Crawlers rarely send a language, so the note's own script decides the font.
+    if (language !== "zh" && /[\u3040-\u30ff\u3400-\u9fff\uf900-\ufaff\uff00-\uffef]/.test(noteTitle + lines.join(""))) language = "zh";
+    // The Chinese subset has no Latin glyphs, so both fonts are loaded together.
+    const [latin, cjk] = await Promise.all([getFont("en"), language === "zh" ? getFont("zh") : null]);
+    const faces: [string, ArrayBuffer][] = cjk ? [["DM Sans", latin], ["Noto Sans SC", cjk]] : [["DM Sans", latin]];
 
     const title = isDefaultNoteTitle(noteTitle) ? translate(language, "common.untitled") : noteTitle;
-    const lines = extractContentLines(content);
     const logoDataUri = await getLogoDataUri(logoUrl);
-    const fontFamily = language === "zh" ? "Noto Sans SC" : "DM Sans";
+    const fontFamily = faces.map(([name]) => name).join(", ");
     const branding = translate(language, "public.sharedViaApp");
 
     // Content lines with decreasing opacity for fade effect
@@ -218,11 +222,7 @@ export async function generateOgImage(
         {
             width: WIDTH,
             height: HEIGHT,
-            fonts: [
-                { name: fontFamily, data: font, weight: 400, style: "normal" as const },
-                { name: fontFamily, data: font, weight: 500, style: "normal" as const },
-                { name: fontFamily, data: font, weight: 700, style: "normal" as const },
-            ],
+            fonts: faces.flatMap(([name, data]) => ([400, 500, 700] as const).map((weight) => ({ name, data, weight, style: "normal" as const }))),
         }
     );
 

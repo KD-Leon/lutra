@@ -9,6 +9,7 @@ import enPalette from "./locales/en/palette";
 import enPublic from "./locales/en/public";
 import enSettings from "./locales/en/settings";
 import enShare from "./locales/en/share";
+import enCollab from "./locales/en/collab";
 import enShortcuts from "./locales/en/shortcuts";
 import enSidebar from "./locales/en/sidebar";
 import enTrash from "./locales/en/trash";
@@ -23,6 +24,7 @@ import zhPalette from "./locales/zh/palette";
 import zhPublic from "./locales/zh/public";
 import zhSettings from "./locales/zh/settings";
 import zhShare from "./locales/zh/share";
+import zhCollab from "./locales/zh/collab";
 import zhShortcuts from "./locales/zh/shortcuts";
 import zhSidebar from "./locales/zh/sidebar";
 import zhTrash from "./locales/zh/trash";
@@ -38,6 +40,7 @@ const enMessages = {
 	settings: enSettings,
 	auth: enAuth,
 	share: enShare,
+	collab: enCollab,
 	trash: enTrash,
 	home: enHome,
 	public: enPublic,
@@ -55,6 +58,7 @@ const zhMessages = {
 	settings: zhSettings,
 	auth: zhAuth,
 	share: zhShare,
+	collab: zhCollab,
 	trash: zhTrash,
 	home: zhHome,
 	public: zhPublic,
