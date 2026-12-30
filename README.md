@@ -41,7 +41,9 @@ npm run dev
 
 Visit the [Lutra introduction](http://localhost:5174/welcome) to preview the collaborative editor. Choose **Start writing** to enter the workspace.
 
-Open [localhost:5174](http://localhost:5174) and press <kbd>N</kbd> in the note list. Type **Spring Walk** in the title field, press <kbd>Enter</kbd> to move to the body, then type `/` to add an image or a checklist. Lutra saves as you write.
+A new web workspace opens with three editable Lutra guides: **Write your first Lutra note**, **Organize notes and tasks**, and **Share, comment and publish**. Practice formatting text, checking off tasks and commenting on a sentence right in the guides. They start private and won’t reappear after deletion.
+
+Press <kbd>N</kbd> on the shelf to start a blank note. Enter a title, press <kbd>Enter</kbd>, then type `/` to insert an image or a table. Choosing a heading, quote, list or code block converts the current paragraph. Press Enter first to keep the original paragraph intact. Lutra saves as you write.
 
 > [!IMPORTANT]
 > The web app assigns a temporary account. Choose **Save login details** in the sidebar, keep your ID, password and single-use recovery code somewhere safe, then confirm activation. Expired temporary accounts and notes may be removed. Once activated, you can sign in on another device without email. Change the password or add a passkey in **Settings → Account**. Signing into an existing account merges your temporary notes into it.
@@ -75,7 +77,7 @@ Run **one Lutra server per data directory** behind an HTTPS reverse proxy with W
 
 [Deployment guide](docs/deployment.md) · [Bare Node.js](docs/deployment.md#3-bare-nodejs) · [Backups and restore](docs/deployment.md#4-backups) · [Upgrades](docs/deployment.md#5-upgrades)
 
-The AI assistant on a note page can connect to Codex or Claude Code installed on your computer. The bridge does not require Magpie; installation and security boundaries are covered in the [Local AI Bridge guide](docs/local-ai-bridge.md).
+The AI assistant is experimental and hidden by default. To try it, set `AI_ENABLED` to `true` in [`src/lib/ai-enabled.ts`](src/lib/ai-enabled.ts) and rebuild. It can then use Codex or Claude Code installed on your computer, as described in the [Local AI Bridge guide](docs/local-ai-bridge.md).
 
 <details>
 <summary><strong>Deploy with Docker Compose</strong></summary>
@@ -115,7 +117,7 @@ Desktop and mobile browsers share one React app. It uses [BlockNote](src/compone
 | `npm run dev:hot` | Run Vite on port `5174` with the API already running. |
 | `npm run dev:server` | Run the API alone on port `8787`. |
 | `npm run typecheck` | Check TypeScript without emitting files. |
-| `node --import tsx --test tests/*.test.mjs` | Check sync, sharing, version history, and publication with temporary databases. |
+| `npm test` | Check sync, sharing, version history, and publication with temporary databases. |
 | `npm run build` | Build the web client and Node.js server. |
 | `npm run start` | Serve the built app. Set `NODE_ENV=production` for production. |
 | `npm run backup` | Back up the Node.js server's data directory. |

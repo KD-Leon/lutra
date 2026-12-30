@@ -41,7 +41,9 @@ npm run dev
 
 访问 [Lutra 介绍页](http://localhost:5174/welcome) 可以预览协作编辑器。点击「开始写作」进入工作区。
 
-打开 [localhost:5174](http://localhost:5174)，在文档列表按 <kbd>N</kbd> 新建笔记。在标题栏输入「春日漫游」，按 <kbd>Enter</kbd> 进入正文，再输入 `/` 插入图片或清单。写作时会自动保存。
+新工作区的书架上有三篇 Lutra 使用教程：《初识 Lutra · 写第一篇文档》《整理书架与待办》《共享、批注与发布》。可以直接在教程里练习排版、勾选待办和划词评论。三篇文档默认私密，删除后不会再自动出现。
+
+在书架按 <kbd>N</kbd> 新建空白笔记。输入标题，按 <kbd>Enter</kbd> 进入正文。输入 `/` 可以插入图片或表格。选择标题、引用、列表或代码块会转换当前段落。想保留原段落时，先按回车另起一段。写作时会自动保存。
 
 > [!IMPORTANT]
 > 网页版会自动分配临时账号。点击侧边栏的「保存账号和密码」，生成并妥善保存账号、密码和一次性恢复码，再点「已保存，启用账号」。启用前，过期的临时账户和笔记可能被清理。启用后，无需邮箱即可换设备登录。在「设置 → 账户」可改密码或添加通行密钥。登录已有账户会合并当前临时笔记。
@@ -73,7 +75,7 @@ npm run dev
 
 [部署指南（英文）](docs/deployment.md) · [直接用 Node.js 部署](docs/deployment.md#3-bare-nodejs) · [备份与恢复](docs/deployment.md#4-backups) · [升级](docs/deployment.md#5-upgrades)
 
-笔记页的 AI 助手可以连接本机已安装的 Codex 或 Claude Code。Bridge 不依赖 Magpie，安装和安全边界见[本地 AI Bridge 指南](docs/local-ai-bridge.md)。
+AI 助手仍是实验功能，默认隐藏。想试用的话，把 [`src/lib/ai-enabled.ts`](src/lib/ai-enabled.ts) 里的 `AI_ENABLED` 改为 `true` 后重新构建。开启后可以连接本机已安装的 Codex 或 Claude Code，详见[本地 AI Bridge 指南](docs/local-ai-bridge.md)。
 
 <details>
 <summary><strong>使用 Docker Compose 部署</strong></summary>
@@ -113,7 +115,7 @@ curl -fsS http://127.0.0.1:8787/api/health
 | `npm run dev:hot` | 已有 API 服务时，单独启动 Vite，端口为 `5174`。 |
 | `npm run dev:server` | 单独启动 API，默认端口为 `8787`。 |
 | `npm run typecheck` | 运行 TypeScript 类型检查。 |
-| `node --import tsx --test tests/*.test.mjs` | 使用临时数据库验证同步、共享、版本历史与发布。 |
+| `npm test` | 使用临时数据库验证同步、共享、版本历史与发布。 |
 | `npm run build` | 构建网页客户端和 Node.js 服务端。 |
 | `npm run start` | 启动构建后的服务，生产环境需设置 `NODE_ENV=production`。 |
 | `npm run backup` | 备份 Node.js 服务使用的数据目录。 |
