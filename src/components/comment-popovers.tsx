@@ -25,6 +25,10 @@ function ComposerCard(props: ComponentProps<typeof FloatingComposer>) {
 
 function ThreadCard(props: ComponentProps<typeof Thread>) {
     useActiveDraft(props.newCommentEditor);
+    const comments = useExtension(CommentsExtension);
+    if (!comments.threadStore.auth.canAddComment(props.thread)) {
+        return <div className="kern-no-comment"><Thread {...props} /></div>;
+    }
     return <Thread {...props} />;
 }
 
@@ -49,8 +53,12 @@ export function CommentPopovers() {
         useDismissProps: { enabled: !confirming },
         useFloatingOptions: {
             onOpenChange(open: boolean, event?: Event) {
-                if (open || confirming || (event?.target instanceof Element && event.target.closest('[role="dialog"]'))) return;
-                if (draft.current?.isEmpty) return discard();
+                if (open || confirming || (event?.target instanceof Element && event.target.closest('[role="dialog"], .kern-mention-menu'))) return;
+                if (!draft.current) {
+                    if (!comments.store.state.pendingComment) comments.selectThread(undefined);
+                    return;
+                }
+                if (draft.current.isEmpty) return discard();
                 event?.preventDefault();
                 setConfirming(true);
             },
@@ -67,14 +75,14 @@ export function CommentPopovers() {
                 onClose={() => setConfirming(false)}
                 onCloseAutoFocus={() => draft.current?.focus()}
                 title={title}
-                panelClassName="w-full max-w-sm p-5 space-y-5"
+                panelClassName="w-full max-w-[340px] overflow-hidden"
             >
-                <h2 className="text-base font-medium text-[var(--color-ink)]">{title}</h2>
-                <div className="flex justify-end gap-2">
-                    <button type="button" className="rounded-lg bg-[var(--color-sidebar-active)] px-3 py-2 text-sm font-medium text-[var(--color-ink)] hover:opacity-80" onClick={() => setConfirming(false)}>
+                <h2 className="p-3.5 text-[13.5px] font-medium text-[var(--color-ink)]">{title}</h2>
+                <div className="ui-dialog-foot">
+                    <button type="button" className="ui-btn ui-btn-secondary" onClick={() => setConfirming(false)}>
                         {t("editor.comments.keepWriting")}
                     </button>
-                    <button type="button" className="rounded-lg px-3 py-2 text-sm font-medium text-[var(--color-danger)] hover:bg-[var(--color-sidebar-active)]" onClick={discard}>
+                    <button type="button" className="ui-btn ui-btn-danger" onClick={discard}>
                         {t("editor.comments.discard")}
                     </button>
                 </div>

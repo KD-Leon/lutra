@@ -22,6 +22,7 @@ export function Select<T extends string>({
     ariaLabel,
     leftIcon,
     disabled,
+    variant = "default",
     className = "",
     menuAlign = "start",
     menuWidth,
@@ -32,6 +33,7 @@ export function Select<T extends string>({
     ariaLabel?: string;
     leftIcon?: ReactNode;
     disabled?: boolean;
+    variant?: "default" | "inline" | "expired" | "access";
     className?: string;
     menuAlign?: "start" | "end";
     menuWidth?: number;
@@ -43,7 +45,10 @@ export function Select<T extends string>({
             <RadixSelect.Trigger
                 aria-label={ariaLabel}
                 className={cn(
-                    "group h-9 min-w-0 inline-flex items-center gap-2 px-2.5 rounded-[9px] border border-[var(--color-border-warm)]/80 bg-[var(--color-card)] text-[12.5px] text-[var(--color-ink)] cursor-pointer outline-none transition-colors hover:border-[var(--color-border-warm)] focus-visible:border-[var(--color-ink)]/25 data-[placeholder]:text-[var(--color-ink-muted)] disabled:opacity-55 disabled:cursor-default",
+                    "group h-8 min-w-0 inline-flex items-center gap-2 px-2.5 rounded-[7px] border border-line bg-[var(--color-card)] text-[13px] text-[var(--color-ink)] shadow-control cursor-pointer transition-colors duration-100 hover:bg-[color-mix(in_srgb,var(--color-ink)_4%,var(--color-card))] data-[state=open]:border-[var(--color-accent)] data-[placeholder]:text-[var(--color-ink-muted)] disabled:opacity-50 disabled:cursor-default",
+                    variant !== "default" && "h-7 gap-1 rounded-md border-0 bg-transparent px-1.5 text-xs shadow-none hover:bg-hover",
+                    variant === "access" && "h-auto min-h-6 w-full px-0 text-left text-sidebar-row font-medium whitespace-normal",
+                    variant === "expired" && "text-[var(--color-danger)]",
                     className,
                 )}
             >
@@ -64,25 +69,25 @@ export function Select<T extends string>({
                     data-select-menu
                     position="popper"
                     side="bottom"
-                    sideOffset={6}
+                    sideOffset={4}
                     align={menuAlign === "end" ? "end" : "start"}
                     collisionPadding={8}
                     style={menuWidth ? { minWidth: menuWidth } : undefined}
-                    className="z-[90] max-w-[320px] rounded-[12px] border border-[var(--color-border-warm)] bg-[var(--color-card)] p-1 shadow-[var(--shadow-floating)] outline-none"
+                    className="ui-menu ui-pop z-[90] min-w-[var(--radix-select-trigger-width)] max-w-[320px] max-h-[var(--radix-select-content-available-height)]"
                 >
                     <RadixSelect.Viewport>
                         {options.map((option) => (
                             <RadixSelect.Item
                                 key={option.value}
                                 value={option.value}
-                                className="flex w-full cursor-pointer select-none items-center gap-2 rounded-[8px] px-2.5 py-2 text-[12.5px] text-left text-[var(--color-ink)] outline-none transition-colors data-[highlighted]:bg-[var(--color-sidebar-active)]"
+                                className="ui-menu-item pr-7 relative"
                             >
                                 {option.icon && (
                                     <span className="shrink-0 text-[var(--color-ink-muted)] inline-flex">{option.icon}</span>
                                 )}
                                 <RadixSelect.ItemText>{option.label}</RadixSelect.ItemText>
-                                <RadixSelect.ItemIndicator className="ml-auto shrink-0 inline-flex">
-                                    <Check size={13} className="text-[var(--color-ink)]" />
+                                <RadixSelect.ItemIndicator className="absolute right-2 inline-flex">
+                                    <Check size={13} strokeWidth={2.2} className="text-[var(--color-ink)]" />
                                 </RadixSelect.ItemIndicator>
                             </RadixSelect.Item>
                         ))}

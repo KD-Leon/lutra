@@ -14,6 +14,7 @@ export function Dialog({
     onCloseAutoFocus,
     panelClassName = "",
     align = "center",
+    instant = false,
     title,
     children,
 }: {
@@ -22,6 +23,7 @@ export function Dialog({
     onCloseAutoFocus?: () => void;
     panelClassName?: string;
     align?: "center" | "top";
+    instant?: boolean;
     title?: string;
     children: ReactNode;
 }) {
@@ -33,8 +35,8 @@ export function Dialog({
                         <RadixDialog.Overlay asChild forceMount>
                             <motion.div
                                 key="overlay"
-                                className="fixed inset-0 z-50 bg-black/30"
-                                variants={backdrop}
+                                className="fixed inset-0 z-50 overflow-hidden overscroll-contain bg-black/20 dark:bg-black/45"
+                                variants={instant ? undefined : backdrop}
                                 initial="hidden"
                                 animate="show"
                                 exit="exit"
@@ -42,14 +44,14 @@ export function Dialog({
                         </RadixDialog.Overlay>
                         <div
                             className={`fixed inset-0 z-50 flex justify-center px-4 pointer-events-none ${
-                                align === "top" ? "items-start pt-[20vh]" : "items-center"
+                                align === "top" ? "items-start pt-[14vh]" : "items-center"
                             }`}
                         >
                             <RadixDialog.Content asChild forceMount onCloseAutoFocus={onCloseAutoFocus}>
                                 <motion.div
                                     key="panel"
-                                    className={`pointer-events-auto bg-[var(--color-card)] border border-[var(--color-border-warm)] rounded-[14px] shadow-[var(--shadow-floating)] outline-none ${panelClassName}`}
-                                    variants={dialogPanel}
+                                    className={`pointer-events-auto bg-[var(--color-card)] border border-line rounded-[12px] shadow-[var(--shadow-floating)] outline-none ${panelClassName}`}
+                                    variants={instant ? undefined : dialogPanel}
                                     initial="hidden"
                                     animate="show"
                                     exit="exit"

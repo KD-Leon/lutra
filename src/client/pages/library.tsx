@@ -1,7 +1,7 @@
 import { AnimatePresence } from "motion/react";
 import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router";
-import { Clock3, Globe, Share2 } from "lucide-react";
+import { Clock3, Folder, Trash2, Globe, Share2 } from "lucide-react";
 import { LibraryList, LibraryRow, ListAction } from "@/components/library-list";
 import { useAuth } from "@/context/auth-context";
 import { useAdapter } from "@/context/adapter-context";
@@ -78,14 +78,14 @@ function Collection({ userId, view }: { userId: string; view: View }) {
         }
         const owned = new Map(notes.map(note => [note.id, note]));
         if (view === "shared-by-me") {
-            return outgoing.flatMap(({ id, recipients, link_access, shared_at }) => {
-                const note = owned.get(id);
+            return outgoing.flatMap(({ id, recipients, link_access, shared_at, folder }) => {
+                const note = folder ? { title: folder.name } : owned.get(id);
                 if (!note) return [];
                 const detail = [
                     link_access && t(`share.access.${link_access}`),
                     recipients > 0 && t(recipients === 1 ? "home.sharedCount.one" : "home.sharedCount.other", { count: recipients }),
                 ].filter(Boolean).join(" · ");
-                return [{ id, title: titleOf(note.title), detail, shared: false, date: t("home.sharedAt", { date: stamp(shared_at) }) }];
+                return [{ id, title: folder ? folder.name : titleOf(note.title), detail: folder ? [t("collab.folders"), detail].filter(Boolean).join(" · ") : detail, shared: false, date: t("home.sharedAt", { date: stamp(shared_at) }) }];
             });
         }
         const sharedNotes = new Map(incoming.map(note => [note.id, note]));
@@ -110,18 +110,20 @@ function Collection({ userId, view }: { userId: string; view: View }) {
     return (
         <LibraryList title={t(config.title)} icon={config.icon} empty={t(config.empty)} count={rows.length}
             status={loading ? "loading" : status} retry={() => { setStatus("loading"); refresh(); }}
-            action={view === "recent" && visits.length > 0 && <ListAction label={t("home.clearHistory")} confirm={t("home.confirmClear")} onClick={clearHistory} />}>
+            action={view === "recent" && visits.length > 0 && <ListAction variant="quiet" leading={<Trash2 size={14} aria-hidden />} label={t("home.clearHistory")} confirm={t("home.confirmClear")} onClick={clearHistory} />}>
             {rows.map(({ id, title, detail, date, shared }) => (
                 <LibraryRow key={id} title={title} detail={detail} date={date}
+                    icon={id.startsWith("folder:") ? <Folder size={24} strokeWidth={1.5} aria-hidden /> : undefined}
                     onOpen={() => {
+                        if (id.startsWith("folder:")) return setManage(id);
                         navigate(`/note/${id}?from=${view}${shared ? "&shared=1" : ""}`);
                     }}>
-                    {view !== "recent" && <ListAction label={t(view === "published" ? "home.managePublication" : "home.manageAccess")} onClick={() => setManage(id)} />}
+                    {view !== "recent" && <ListAction variant="soft" label={t(view === "published" ? "home.managePublication" : "home.manageAccess")} onClick={() => setManage(id)} />}
                 </LibraryRow>
             ))}
             <AnimatePresence>{selected && (
                 <Suspense key={selected.id} fallback={<li role="status">{t("common.loading")}</li>}>
-                    <li><ShareDialog key={selected.id} noteId={selected.id} documentTitle={selected.title} initialTab={view === "published" ? "publish" : "share"}
+                    <li><ShareDialog key={selected.id} noteId={selected.id} documentTitle={selected.title} showDocumentTitle initialTab={view === "published" ? "publish" : "share"}
                         onClose={() => { setManage(undefined); refresh(); }} /></li>
                 </Suspense>
             )}</AnimatePresence>

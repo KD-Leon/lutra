@@ -21,7 +21,12 @@
                 : (navigator.language || "").toLowerCase().indexOf("zh") === 0 ? "zh" : "en";
             document.documentElement.lang = language === "zh" ? "zh-CN" : "en";
         } catch (e) {}
-        if (localStorage.getItem("theme") === "dark") document.documentElement.classList.add("dark");
+        var theme = null;
+        try { theme = localStorage.getItem("theme"); } catch (e) {}
+        if (theme === "dark" || (theme !== "light" && window.matchMedia && matchMedia("(prefers-color-scheme: dark)").matches)) {
+            document.documentElement.classList.add("dark");
+            document.querySelector('meta[name="theme-color"]').setAttribute("content", "#141517");
+        }
         if ("serviceWorker" in navigator && !window.__TAURI_INTERNALS__) {
             // Never let a service worker cache localhost: every rebuild changes
             // asset hashes, and a stale shell then 404s every chunk. Production

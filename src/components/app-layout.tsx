@@ -1,13 +1,14 @@
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useCallback, useMemo, useState } from "react";
+import type { Folder } from "@/lib/adapter";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
-import { FilePlus, FolderPlus, Moon, X } from "lucide-react";
+import { FilePlus, FolderPlus, Moon, PanelLeft, X } from "lucide-react";
 import { Sidebar } from "./sidebar";
 import { Dialog } from "./dialog";
 import { FolderCreateForm } from "./folder-create-form";
 import { CommandPalette } from "./command-palette";
 import { ShortcutsHelp } from "./shortcuts-help";
 import { ContextMenuProvider, useContextMenu } from "./context-menu";
-import { useHotkeys } from "@/lib/hotkeys";
+import { isMac, useHotkeys } from "@/lib/hotkeys";
 import { toggleDarkMode } from "@/lib/dark-mode";
 import { useT } from "@/i18n";
 import { LayoutContext } from "@/context/layout-context";
@@ -31,7 +32,17 @@ function AppLayoutContent() {
     const { openMenu } = useContextMenu();
     const isNoteRoute = location.pathname.startsWith("/note/");
     const [sidebarVisible, setSidebarVisible] = useState(() => window.innerWidth >= 768);
-    const [newFolderOpen, setNewFolderOpen] = useState(false);
+    const [newFolderOpen, setFolderOpen] = useState(false);
+    const [editedFolder, setEditedFolder] = useState<Folder | undefined>();
+    const setNewFolderOpen = useCallback((open: boolean) => {
+        if (open) setEditedFolder(undefined);
+        setFolderOpen(open);
+    }, []);
+    const editFolder = useCallback((folder: Folder) => {
+        setEditedFolder(folder);
+        setFolderOpen(true);
+    }, []);
+    const folderTitle = t(editedFolder ? "sidebar.editFolder" : "sidebar.newFolder");
 
     useHotkeys([
         { key: "mod+\\", handler: () => setSidebarVisible((v) => !v), allowInInput: true },
@@ -45,13 +56,14 @@ function AppLayoutContent() {
             closeSidebar: () => setSidebarVisible(false),
             newFolderOpen,
             setNewFolderOpen,
+            editFolder,
         }),
-        [sidebarVisible, newFolderOpen]
+        [sidebarVisible, newFolderOpen, setNewFolderOpen, editFolder]
     );
 
     function createAndOpenNote() {
         const id = crypto.randomUUID();
-        navigate(`/note/${id}`);
+        navigate(`/note/${id}`, { state: { newNoteId: id } });
     }
 
     function handleGlobalContextMenu(e: React.MouseEvent) {
@@ -66,33 +78,35 @@ function AppLayoutContent() {
                 { type: "action", label: t("sidebar.newNote"), icon: <FilePlus size={14} />, shortcut: "N", onSelect: createAndOpenNote },
                 { type: "action", label: t("sidebar.newFolder"), icon: <FolderPlus size={14} />, onSelect: () => setNewFolderOpen(true) },
                 { type: "separator" },
-                { type: "action", label: t("settings.mobile.darkMode"), icon: <Moon size={14} />, onSelect: () => toggleDarkMode() },
+                { type: "action", label: t("settings.mobile.darkMode"), icon: <Moon size={14} />, shortcut: isMac ? "⌘D" : "Ctrl+D", onSelect: () => toggleDarkMode() },
             ],
         });
     }
 
     return (
         <LayoutContext.Provider value={controls}>
-        <div className="flex h-screen overflow-hidden transition-colors duration-300" onContextMenu={handleGlobalContextMenu}>
+        <div className="workspace-ground flex h-dvh overflow-hidden" onContextMenu={handleGlobalContextMenu}>
             {sidebarVisible && (
                 <>
-                    <div className="md:hidden fixed inset-0 z-40 bg-black/30" onClick={() => setSidebarVisible(false)} />
-                    <div className="fixed md:static z-50 md:z-auto h-screen">
+                    <div className="md:hidden fixed inset-0 z-40 bg-black/25" onClick={() => setSidebarVisible(false)} />
+                    <div className="fixed md:static z-50 md:z-auto h-dvh max-md:border-r max-md:border-line max-md:shadow-floating">
                         <Sidebar onClose={() => setSidebarVisible(false)} />
                     </div>
                 </>
             )}
             <main
-                className="flex-1 flex flex-col min-w-0 bg-[var(--color-paper)] transition-colors duration-300"
+                className="workspace-sheet flex min-w-0 flex-1 flex-col bg-[var(--color-card)]"
             >
                 {!sidebarVisible && !isNoteRoute && (
-                    <div className="shrink-0 px-4 pt-4 sm:px-5">
+                    <div className="flex h-11 shrink-0 items-center px-2.5">
                         <button
                             onClick={() => setSidebarVisible(true)}
-                            className="p-2 rounded-lg bg-[var(--color-card)] border border-[var(--color-border-warm)] shadow-sm text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] transition-colors"
+                            className="ui-icon-btn"
                             aria-label={t("sidebar.expand")}
+                            data-tip={t("sidebar.expand")}
+                            data-tip-keys={isMac ? "⌘\\" : "Ctrl+\\"}
                         >
-                            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+                            <PanelLeft size={16} strokeWidth={1.7} />
                         </button>
                     </div>
                 )}
@@ -104,18 +118,18 @@ function AppLayoutContent() {
             </main>
             <CommandPalette />
             <ShortcutsHelp />
-            <Dialog open={newFolderOpen} onClose={() => setNewFolderOpen(false)} title={t("sidebar.newFolder")} panelClassName="w-full max-w-[336px] max-h-[90vh] overflow-y-auto p-4 rounded-[16px]!">
-                <div className="flex items-center justify-between mb-3">
-                    <h2 className="text-[15px] font-semibold tracking-tight text-[var(--color-ink)]">{t("sidebar.newFolder")}</h2>
+            <Dialog open={newFolderOpen} onClose={() => setNewFolderOpen(false)} title={folderTitle} panelClassName="w-full max-w-[340px] max-h-[90vh] overflow-y-auto overflow-x-hidden">
+                <div className="ui-dialog-head">
+                    <h2>{folderTitle}</h2>
                     <button
                         onClick={() => setNewFolderOpen(false)}
                         aria-label={t("common.close")}
-                        className="p-1 -mr-1 rounded-[6px] text-[var(--color-ink-muted)] hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)] transition-colors"
+                        className="ui-icon-btn"
                     >
                         <X size={15} strokeWidth={1.7} />
                     </button>
                 </div>
-                <FolderCreateForm onClose={() => setNewFolderOpen(false)} />
+                <FolderCreateForm key={editedFolder?.id ?? "new"} folder={editedFolder} onClose={() => setNewFolderOpen(false)} />
             </Dialog>
         </div>
         </LayoutContext.Provider>

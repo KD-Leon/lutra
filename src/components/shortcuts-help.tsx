@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useHotkeys, isMac } from "@/lib/hotkeys";
 import { useT } from "@/i18n";
+import { X } from "lucide-react";
 import { Dialog } from "./dialog";
 
 const mod = isMac ? "\u2318" : "Ctrl";
+
+const OPEN_EVENT = "kern:open-shortcuts";
+export const openShortcuts = () => window.dispatchEvent(new Event(OPEN_EVENT));
 
 export function ShortcutsHelp() {
     const [open, setOpen] = useState(false);
@@ -30,7 +34,7 @@ export function ShortcutsHelp() {
                 { keys: "/", desc: t("shortcuts.home.focusSearch") },
                 { keys: "S", desc: t("shortcuts.home.cycleSort") },
                 { keys: "F", desc: t("shortcuts.home.newFolder") },
-                { keys: t("shortcuts.home.goAllNotesKeys"), desc: t("shortcuts.home.goAllNotes") },
+                { keys: "G", desc: t("shortcuts.home.goAllNotes") },
             ],
         },
         {
@@ -47,49 +51,59 @@ export function ShortcutsHelp() {
                 { keys: `${mod}+B`, desc: t("shortcuts.formatting.bold") },
                 { keys: `${mod}+I`, desc: t("shortcuts.formatting.italic") },
                 { keys: `${mod}+U`, desc: t("shortcuts.formatting.underline") },
-                { keys: `${mod}+Shift+X`, desc: t("shortcuts.formatting.strikethrough") },
+                { keys: `${mod}+Shift+S`, desc: t("shortcuts.formatting.strikethrough") },
                 { keys: `${mod}+E`, desc: t("shortcuts.formatting.code") },
             ],
         },
     ];
 
     useHotkeys([
-        { key: "shift+/", handler: () => setOpen((o) => !o) }, // ? key
+        { key: "shift+?", page: !open, handler: () => setOpen((o) => !o) },
+        { key: "shift+/", page: !open, handler: () => setOpen((o) => !o) },
     ]);
 
+    useEffect(() => {
+        const show = () => setOpen(true);
+        window.addEventListener(OPEN_EVENT, show);
+        return () => window.removeEventListener(OPEN_EVENT, show);
+    }, []);
+
     return (
-        <Dialog open={open} onClose={() => setOpen(false)} title={t("shortcuts.title")} panelClassName="w-full max-w-md overflow-hidden">
-                <div className="flex items-center justify-between px-6 py-4 border-b border-[var(--color-border-warm)]">
-                    <h2 className="text-[15px] font-semibold text-[var(--color-ink)]">{t("shortcuts.title")}</h2>
-                    <button onClick={() => setOpen(false)} aria-label={t("common.close")} className="text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] transition-colors">
-                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
-                        </svg>
+        <Dialog open={open} onClose={() => setOpen(false)} instant title={t("shortcuts.title")} panelClassName="w-full max-w-[400px] overflow-hidden">
+                <div className="ui-dialog-head">
+                    <h2>{t("shortcuts.title")}</h2>
+                    <button onClick={() => setOpen(false)} aria-label={t("common.close")} className="ui-icon-btn">
+                        <X size={15} strokeWidth={1.7} />
                     </button>
                 </div>
-                <div className="max-h-[60vh] overflow-y-auto px-6 py-4 space-y-5">
+                <div className="max-h-[60vh] space-y-3.5 overflow-y-auto overscroll-contain px-3.5 py-3">
                     {shortcutSections.map((section) => (
                         <div key={section.title}>
-                            <h3 className="text-[10px] font-medium uppercase tracking-widest text-[var(--color-ink-muted)] mb-2">
+                            <h3 className="mb-1 text-[11.5px] font-medium text-[var(--color-ink-muted)]">
                                 {section.title}
                             </h3>
-                            <div className="space-y-1">
-                                {section.shortcuts.map((s) => (
-                                    <div key={s.keys} className="flex items-center justify-between py-1.5">
-                                        <span className="text-sm text-[var(--color-ink)]">{s.desc}</span>
-                                        <kbd className="text-[11px] px-2 py-0.5 rounded border border-[var(--color-border-warm)] bg-[var(--color-paper)] text-[var(--color-ink-muted)] font-mono whitespace-nowrap">
-                                            {s.keys}
-                                        </kbd>
-                                    </div>
-                                ))}
-                            </div>
+                            {section.shortcuts.map((s) => (
+                                <div key={s.keys} className="flex h-7 items-center justify-between gap-3">
+                                    <span className="truncate text-[13px] text-[var(--color-ink)]">{s.desc}</span>
+                                    <span className="flex shrink-0 items-center gap-1">
+                                        {s.keys.split(" / ").map((alt, i) => (
+                                            <span key={alt} className="flex items-center gap-0.5">
+                                                {i > 0 && <span className="px-0.5 text-[11px] text-[var(--color-ink-muted)]">/</span>}
+                                                {alt.split(/[+ ]/).map((key, j) => j === 1 && alt.includes(" ")
+                                                    ? <span key={key} className="px-0.5 text-[11px] text-[var(--color-ink-muted)]">{key}</span>
+                                                    : <kbd key={key} className="ui-kbd">{key}</kbd>)}
+                                            </span>
+                                        ))}
+                                    </span>
+                                </div>
+                            ))}
                         </div>
                     ))}
                 </div>
-                <div className="px-6 py-3 border-t border-[var(--color-border-warm)] text-center">
-                    <p className="text-[11px] text-[var(--color-ink-muted)]">
+                <div className="ui-dialog-foot justify-start px-3.5 py-2.5">
+                    <p className="text-[11.5px] text-[var(--color-ink-muted)]">
                         {t("shortcuts.toggleHintBefore")}{" "}
-                        <kbd className="px-1 py-px rounded border border-[var(--color-border-warm)] font-mono text-[10px]">?</kbd>{" "}
+                        <kbd className="ui-kbd mx-0.5">?</kbd>{" "}
                         {t("shortcuts.toggleHintAfter")}
                     </p>
                 </div>

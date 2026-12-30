@@ -1,12 +1,18 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router";
-import { Pencil, Plus } from "lucide-react";
-import { NoteFileList } from "@/components/note-file-list";
+import { FileText, FolderOpen, Pencil, Plus, Star } from "lucide-react";
+import { FolderIcon } from "@/components/folder-icon";
+import { NoteFileList, NoteGridSkeleton } from "@/components/note-file-list";
+import { LibraryEmpty } from "@/components/library-list";
 import { useNotes } from "@/context/notes-context";
 import { useFolders, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID, isSystemFolderId } from "@/context/folders-context";
-import { useHotkeys } from "@/lib/hotkeys";
+import { isControlFocused, isImeComposing, useHotkeys } from "@/lib/hotkeys";
+import { openCommandPalette } from "@/components/command-palette";
+import { useLayoutControls } from "@/context/layout-context";
 import { OfflineBanner } from "@/components/sync-status";
 import { useT } from "@/i18n";
+import { turnBook } from "@/lib/book-motion";
+import { usePageTitle } from "@/lib/use-page-title";
 
 type SortMode = "recent" | "created";
 
@@ -30,7 +36,7 @@ export function HomePage() {
     const selectedFolder = isSystemFolderId(selectedFolderId) ? undefined : folders.find((f) => f.id === selectedFolderId);
 
     const filtered = useMemo(() => {
-        if (isFavoritesView) return notes.filter((n) => !!(n as any).favorite);
+        if (isFavoritesView) return notes.filter((n) => !!n.favorite);
         if (isUncategorizedView) return notes.filter((n) => !n.folder_id);
         if (selectedFolderId) return notes.filter((n) => n.folder_id === selectedFolderId);
         return notes;
@@ -48,7 +54,7 @@ export function HomePage() {
     const createAndNavigate = useCallback(() => {
         const id = crypto.randomUUID();
         const folderParam = selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : "";
-        navigate(`/note/${id}${folderParam}`);
+        navigate(`/note/${id}${folderParam}`, { state: { fromShelf: true, newNoteId: id } });
     }, [navigate, selectedFolderId]);
 
     useEffect(() => {
@@ -56,20 +62,25 @@ export function HomePage() {
         document.querySelector(`[data-note-index="${selectedIndex}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }, [selectedIndex]);
 
+    const openBook = (id: string) => turnBook(id, "open", () => navigate(`/note/${id}`, { state: { fromShelf: true } }));
+    const layout = useLayoutControls();
     useHotkeys([
         { key: "n", handler: createAndNavigate },
+        { key: "f", handler: () => layout?.setNewFolderOpen(true) },
         { key: "j", handler: () => setSelectedIndex((i) => Math.min(i + 1, sorted.length - 1)) },
         { key: "arrowdown", handler: () => setSelectedIndex((i) => Math.min(i + 1, sorted.length - 1)) },
         { key: "k", handler: () => setSelectedIndex((i) => Math.max(i - 1, 0)) },
         { key: "arrowup", handler: () => setSelectedIndex((i) => Math.max(i - 1, 0)) },
-        { key: "enter", handler: () => { if (sorted[selectedIndex]) navigate(`/note/${sorted[selectedIndex].id}`); } },
-        { key: "x", handler: () => { if (sorted[selectedIndex]) { deleteNote(sorted[selectedIndex].id); setSelectedIndex((i) => Math.max(i - 1, 0)); } } },
+        { key: "enter", when: () => !!sorted[selectedIndex] && !isControlFocused(), handler: () => openBook(sorted[selectedIndex].id) },
+        { key: "x", when: () => !!sorted[selectedIndex], handler: () => { deleteNote(sorted[selectedIndex].id); setSelectedIndex((i) => Math.max(i - 1, 0)); } },
         { key: "s", handler: () => setSortMode((m) => m === "recent" ? "created" : "recent") },
-        { key: "/", handler: () => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true })) },
+        { key: "/", handler: openCommandPalette },
         { key: "g", handler: () => { selectFolder(null); navigate("/"); } },
-    ]);
+    ].map((hotkey) => ({ ...hotkey, page: true })));
 
     const heading = isFavoritesView ? t("sidebar.favorites") : isUncategorizedView ? t("sidebar.uncategorized") : selectedFolder?.name || t("common.allNotes");
+
+    usePageTitle(selectedFolderId ? heading : undefined);
 
     const startEditName = () => {
         if (!selectedFolder) return;
@@ -95,24 +106,33 @@ export function HomePage() {
     return (
         <>
             <div className="min-h-full">
-                <div className="max-w-[1080px] mx-auto px-5 py-7 sm:px-10 sm:py-9">
-                    <div className="flex items-start justify-between gap-4 mb-6">
+                <div className={isFavoritesView ? "ui-page library-page" : "ui-page note-grid-page"}>
+                    <header className="mb-4 flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2 group/title">
+                            <div className="group/title flex min-h-[30px] items-center gap-2">
+                                {selectedFolder && (
+                                    <span className="ui-tile size-6 rounded-md" style={{ color: selectedFolder.color, background: `color-mix(in srgb, ${selectedFolder.color} 12%, transparent)` }}>
+                                        <FolderIcon name={selectedFolder.icon} size={14} />
+                                    </span>
+                                )}
                                 {editingName ? (
                                     <input ref={nameRef} value={nameValue}
+                                        aria-label={t("home.editFolderName")}
                                         onChange={(e) => setNameValue(e.target.value)}
                                         onBlur={commitName}
-                                        onKeyDown={(e) => { if (e.key === "Enter") commitName(); if (e.key === "Escape") setEditingName(false); }}
-                                        className="text-[24px] font-semibold tracking-[-0.02em] text-[var(--color-ink)] bg-transparent outline-none w-full"
+                                        onKeyDown={(e) => { if (isImeComposing(e)) return; if (e.key === "Enter") commitName(); if (e.key === "Escape") setEditingName(false); }}
+                                        className="ui-page-title ui-input -ml-1.5 min-h-0 min-w-0 flex-1 px-1.5 py-0 text-[18px] font-semibold leading-[1.3]"
                                     />
                                 ) : (
                                     <>
-                                        <h1 className="text-[24px] font-semibold leading-tight tracking-[-0.02em] text-[var(--color-ink)]">{heading}</h1>
+                                        <h1 className="ui-page-title truncate">{heading}</h1>
+                                        <span className="ui-count" aria-hidden>{filtered.length}</span>
+                                        <span className="sr-only">{t(filtered.length === 1 ? "home.fileCount.one" : "home.fileCount.other", { count: filtered.length })}</span>
                                         {selectedFolder && (
                                             <button onClick={startEditName}
-                                                className="opacity-0 group-hover/title:opacity-100 transition-opacity p-1 rounded-md text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] hover:bg-[var(--color-sidebar-active)]"
-                                                aria-label={t("home.editFolderName")}>
+                                                className="ui-icon-btn size-6 pointer-fine:opacity-0 group-hover/title:opacity-100 focus-visible:opacity-100"
+                                                aria-label={t("home.editFolderName")}
+                                                data-tip={t("home.editFolderName")}>
                                                 <Pencil size={13} />
                                             </button>
                                         )}
@@ -120,70 +140,80 @@ export function HomePage() {
                                 )}
                             </div>
                             {selectedFolder && (
-                                <div className="mt-1.5">
+                                <div className="mt-1">
                                     {editingDesc ? (
                                         <textarea ref={descRef} value={descValue}
+                                            aria-label={t("home.descriptionPlaceholder")}
                                             onChange={(e) => setDescValue(e.target.value)} onBlur={commitDesc}
-                                            onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitDesc(); } if (e.key === "Escape") setEditingDesc(false); }}
-                                            rows={1} className="block w-full max-w-xl text-[13px] leading-[1.6] text-[var(--color-ink)] bg-transparent outline-none resize-none overflow-hidden"
+                                            onKeyDown={(e) => { if (isImeComposing(e)) return; if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); commitDesc(); } if (e.key === "Escape") setEditingDesc(false); }}
+                                            rows={1} className="ui-input -mx-1.5 block max-w-xl min-h-0 resize-none field-sizing-content px-1.5 py-0.5"
                                             placeholder={t("home.descriptionPlaceholder")} />
                                     ) : (
-                                        <p onClick={startEditDesc}
-                                            className={`w-fit max-w-xl cursor-text text-[13px] leading-[1.6] transition-colors ${
+                                        <button type="button" onClick={startEditDesc}
+                                            className={`-mx-1.5 block w-fit max-w-xl cursor-text whitespace-pre-wrap rounded-md px-1.5 py-0.5 text-left text-[13px] leading-5 transition-colors duration-100 hover:bg-hover ${
                                                 selectedFolder.description
                                                     ? "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
-                                                    : "text-[var(--color-ink-muted)]/40 hover:text-[var(--color-ink-muted)]"
+                                                    : "text-[var(--color-ink-muted)]/60 hover:text-[var(--color-ink-muted)]"
                                             }`}>
                                             {selectedFolder.description || t("home.descriptionPlaceholder")}
-                                        </p>
+                                        </button>
                                     )}
                                 </div>
                             )}
-                            <p className={`text-xs text-[var(--color-ink-muted)]/65 ${selectedFolder ? "mt-2" : "mt-1.5"}`}>
-                                {t(filtered.length === 1 ? "home.fileCount.one" : "home.fileCount.other", { count: filtered.length })}
-                            </p>
                         </div>
-                        <button onClick={createAndNavigate}
-                            className="mt-1 shrink-0 flex items-center gap-1.5 rounded-lg bg-[var(--color-ink)] px-3 py-1.5 text-[12.5px] font-medium text-[var(--color-paper)] transition-all duration-150 hover:opacity-90 active:scale-[0.98]">
-                            <Plus size={14} strokeWidth={2} />
-                            <span>{t("home.newNote")}</span>
-                        </button>
-                    </div>
-
-                    <div className="flex items-center gap-1 mb-5">
-                        {(["recent", "created"] as const).map((mode) => (
-                            <button key={mode} onClick={() => setSortMode(mode)}
-                                className={`text-[12.5px] px-2.5 py-1 rounded-[7px] transition-colors ${
-                                    sortMode === mode ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium" : "text-[var(--color-ink-muted)]/85 hover:text-[var(--color-ink)]"
-                                }`}>
-                                {mode === "recent" ? t("home.recentlyModified") : t("home.dateCreated")}
+                        <div className="flex shrink-0 items-center gap-2">
+                            {sorted.length > 1 && (
+                                <div role="group" className="ui-segmented @max-lg:hidden">
+                                    {(["recent", "created"] as const).map((mode) => (
+                                        <button key={mode} type="button" aria-pressed={sortMode === mode} onClick={() => setSortMode(mode)}>
+                                            {mode === "recent" ? t("home.recentlyModified") : t("home.dateCreated")}
+                                        </button>
+                                    ))}
+                                </div>
+                            )}
+                            <button onClick={createAndNavigate} className="ui-btn ui-btn-primary pl-2.5">
+                                <Plus size={14} strokeWidth={2.2} />
+                                <span>{t("home.newNote")}</span>
                             </button>
-                        ))}
-                    </div>
+                        </div>
+                    </header>
 
-                    {loading && sorted.length === 0 ? (
-                        <div className="grid gap-6 [grid-template-columns:repeat(auto-fill,192px)]">
-                            {[1, 2, 3, 4, 5, 6].map((i) => (
-                                <div key={i} className="h-[256px] rounded-[12px] bg-[var(--color-sidebar-active)]/35 animate-pulse" />
+                    {sorted.length > 1 && (
+                        <div role="group" className="ui-segmented mb-3 @lg:hidden">
+                            {(["recent", "created"] as const).map((mode) => (
+                                <button key={mode} type="button" aria-pressed={sortMode === mode} onClick={() => setSortMode(mode)}>
+                                    {mode === "recent" ? t("home.recentlyModified") : t("home.dateCreated")}
+                                </button>
                             ))}
                         </div>
+                    )}
+
+                    {isFavoritesView && sorted.length === 0 ? (
+                        loading ? <p role="status" className="py-24 text-center text-sm text-[var(--color-ink-muted)]">{t("common.loading")}</p>
+                            : <LibraryEmpty icon={Star} title={t("sidebar.favoritesEmpty")} hint={t("sidebar.favoritesHint")} />
+                    ) : loading && sorted.length === 0 ? (
+                        <NoteGridSkeleton />
                     ) : sorted.length === 0 ? (
-                        <div className="text-center py-28">
-                            <p className="font-serif text-[21px] text-[var(--color-ink-muted)]/90 mb-3">
+                        <div className="flex flex-col items-center px-4 py-24 text-center">
+                            <span className="ui-tile mb-3 size-10 rounded-[10px] bg-[var(--color-card)] shadow-[0_0_0_1px_var(--ui-line),var(--shadow-card)]">
+                                {selectedFolderId ? <FolderOpen size={18} strokeWidth={1.6} /> : <FileText size={18} strokeWidth={1.6} />}
+                            </span>
+                            <p className="text-[14px] font-medium text-[var(--color-ink)]">
                                 {selectedFolderId ? t("home.folderEmpty") : t("home.noNotesYet")}
                             </p>
-                            <p className="text-[13px] text-[var(--color-ink-muted)]/60">
+                            <p className="mt-1.5 text-[13px] text-[var(--color-ink-muted)]">
                                 {t("home.pressNBefore")}{" "}
-                                <kbd className="font-mono text-xs px-1 py-0.5 rounded border border-[var(--color-border-warm)]">N</kbd>{" "}
+                                <kbd className="ui-kbd mx-0.5 align-[1px]">N</kbd>{" "}
                                 {t("home.pressNAfter")}
                             </p>
                         </div>
                     ) : (
                         <NoteFileList
                             notes={sorted}
+                            favorites={isFavoritesView}
                             selectedIndex={selectedIndex}
                             onSelect={setSelectedIndex}
-                            onOpen={(note) => navigate(`/note/${note.id}`)}
+                            onOpen={(note) => openBook(note.id)}
                         />
                     )}
                 </div>

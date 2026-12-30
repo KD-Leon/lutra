@@ -1,29 +1,44 @@
 import { collaboratorImage } from "@/lib/lutra-account";
-import { lazy, memo, Suspense, useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { useCreateBlockNote, RenderInPortalElement } from "@blocknote/react";
+import { lazy, memo, Suspense, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
+import { FormattingToolbarController, LinkToolbarController, SideMenuController, useCreateBlockNote, RenderInPortalElement, SuggestionMenuController, getDefaultReactSlashMenuItems } from "@blocknote/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { CommentMarkers } from "./comment-markers";
 import { NoteReview } from "./note-review";
-import { CommentsSidebarPanel } from "./comments-sidebar";
+import { CommentsSidebarPanel, focusComment } from "./comments-sidebar";
+import { commentSchema, setMentionPeople } from "./comment-mentions";
+import { animateRemoteBlocks, ChangeHighlights, commentOnlySync, CommentSelectionButton, createCursorActivity, highlightChanges } from "./editor-collab";
+import { toast } from "sonner";
 import { BlockNoteView } from "@blocknote/mantine";
-import { createUserStore, type BlockNoteEditor } from "@blocknote/core";
+import { createUserStore, filterSuggestionItems, type BlockNoteEditor } from "@blocknote/core";
 import { CommentsExtension, ThreadStoreAuth, type CommentData, type ThreadData } from "@blocknote/core/comments";
-import "@blocknote/mantine/style.css";
-import "@/styles/blocknote-overrides.css";
+import { coverKey, recordBookDetails } from "@/lib/book-cover";
+import { NoteLoading } from "@/components/note-loading";
 import { withCollaboration, YjsThreadStore } from "@blocknote/core/yjs";
 import { zh as zhDictionary, en as enDictionary } from "@blocknote/core/locales";
 import { useDebouncedCallback } from "use-debounce";
 import { normalizeNoteTitle } from "@/lib/note-preview";
+import { isMultilineMarkdownList } from "@/lib/note-paste";
 import { columnTitleToText, isDocTitleMigrated, markDocTitleMigrated, readDocTitle, textToColumnTitle, writeDocTitle } from "@/lib/note-title-doc";
 import { uploadImageFile } from "@/lib/upload-media";
+import { syntaxHighlighter } from "./code-block";
+import { createEditorSchema, UNSUPPORTED_FILE_BLOCKS } from "./editor-schema";
 import { SaveIndicator } from "./sync-status";
+import { WordCount } from "./word-count";
 import { CollaboratorAvatar, type Collaborator } from "./collaborator-avatar";
 import { CommentPopovers } from "./comment-popovers";
-import { registerNoteFlusher } from "@/lib/note-flush";
+import { enter } from "@/lib/motion";
+import { SelectionToolbar, selectionPosition } from "./selection-toolbar";
+import { BlockPreview } from "./block-preview";
+import { ListSelection, slashFormats } from "./list-selection";
+import { Selection } from "prosemirror-state";
+import { createNoteSaveQueue, registerNoteFlusher } from "@/lib/note-flush";
+import { isMac, useHotkeys } from "@/lib/hotkeys";
 import * as Y from "yjs";
 import { ySyncPluginKey } from "y-prosemirror";
 import type { Awareness } from "y-protocols/awareness";
 import { KernProvider } from "@/lib/yjs-provider";
-import { apiUrl } from "@/lib/cloud-config";
+import { apiUrl, WEB_API_URL } from "@/lib/cloud-config";
+import { resolveMediaUrl } from "@/lib/media-image";
 import { useNotesActions } from "@/context/notes-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useAuth } from "@/context/auth-context";
@@ -34,6 +49,7 @@ import { useLanguage, useT } from "@/i18n";
 import { useIsDark } from "@/lib/dark-mode";
 import type { EditorAiContext } from "@/lib/ai-context";
 import { AI_ENABLED } from "@/lib/ai-enabled";
+import { readNoteEditorStyle, type EditorFont } from "@/lib/editor-style";
 
 type EditorInstance = BlockNoteEditor;
 const AiAssistant = lazy(() => import("@/components/ai-assistant").then((module) => ({ default: module.AiAssistant })));
@@ -57,7 +73,12 @@ function useCollaborators(awareness: Awareness, localClientId: number, users: Re
                     else if (editing) existing.editing = true;
                 }
             });
-            setCollaborators([...others.values()]);
+            const next = [...others.values()];
+            setCollaborators(previous => previous.length === next.length && previous.every((c, i) => {
+                const peer = next[i];
+                return c.id === peer.id && c.name === peer.name && c.color === peer.color &&
+                    c.editing === peer.editing && c.avatarUrl === peer.avatarUrl;
+            }) ? previous : next);
         };
         const unsubscribe = users.store.subscribe(update);
         awareness.on("change", update);
@@ -94,14 +115,14 @@ function isLightColor(hex: string): boolean {
 }
 
 class EditorThreadStoreAuth extends ThreadStoreAuth {
-    constructor(private readonly userId: () => string, private readonly canEdit: () => boolean) {
+    constructor(private readonly userId: () => string, private readonly canEdit: () => boolean, private readonly isOwner: () => boolean) {
         super();
     }
     canCreateThread() { return this.canEdit(); }
     canAddComment(_thread: ThreadData) { return this.canEdit(); }
     canUpdateComment(comment: CommentData) { return this.canEdit() && comment.userId === this.userId(); }
-    canDeleteComment(_comment: CommentData) { return this.canEdit(); }
-    canDeleteThread(_thread: ThreadData) { return this.canEdit(); }
+    canDeleteComment(comment: CommentData) { return this.canEdit() && (this.isOwner() || comment.userId === this.userId()); }
+    canDeleteThread(thread: ThreadData) { return this.canEdit() && (this.isOwner() || thread.comments.every((c) => c.userId === this.userId() || c.deletedAt)); }
     canResolveThread(_thread: ThreadData) { return this.canEdit(); }
     canUnresolveThread(_thread: ThreadData) { return this.canEdit(); }
     canAddReaction(comment: CommentData, emoji?: string) {
@@ -112,24 +133,26 @@ class EditorThreadStoreAuth extends ThreadStoreAuth {
     }
 }
 
-// Custom remote cursor with an always-visible name tag (BlockNote's default
-// only fades the label in briefly on activity).
-function renderCollabCursor(user: { name?: string; color?: string }): HTMLElement {
+function renderCollabCursor(user: { id?: string; name?: string; color?: string }): HTMLElement {
     const color = typeof user?.color === "string" && /^#[0-9a-fA-F]{6}$/.test(user.color) ? user.color : "#F59E0B";
     const wrap = document.createElement("span");
     wrap.className = "kern-collab-cursor";
     wrap.setAttribute("aria-hidden", "true");
+    if (user?.id) wrap.dataset.userId = user.id;
     const bar = document.createElement("span");
     bar.className = "kern-collab-cursor__bar";
     bar.style.backgroundColor = color;
+    bar.style.color = color;
     const label = document.createElement("span");
     label.className = "kern-collab-cursor__label";
     label.style.backgroundColor = color;
     label.style.color = isLightColor(color) ? "#111827" : "#ffffff";
     label.textContent = user?.name || "Collaborator";
     wrap.appendChild(document.createTextNode("\u2060"));
-    wrap.appendChild(bar);
-    wrap.appendChild(label);
+    const marker = document.createElement("span");
+    marker.className = "kern-collab-marker";
+    marker.append(bar, label);
+    wrap.appendChild(marker);
     wrap.appendChild(document.createTextNode("\u2060"));
     return wrap;
 }
@@ -143,6 +166,49 @@ const CURSOR_COLORS = [
 const SESSION_IDLE_MS = 2 * 60 * 1000;
 const TYPING_IDLE_MS = 1500;
 const MAX_NOTE_TITLE = 500;
+
+function editorPopover(open: number, close: number, distance: number, scale: number) {
+    const duration = { open, close };
+    // Floating UI owns transform for positioning. Keep motion on independent properties.
+    const offset = ({ side }: { side: string }) => {
+        const shift = "calc(var(--spacing) * " + distance + ")";
+        const reverse = "calc(-1 * " + shift + ")";
+        if (side === "left") return shift;
+        if (side === "right") return reverse;
+        return "0 " + (side === "top" ? shift : reverse);
+    };
+    return {
+        useTransitionStylesProps: {
+            duration,
+            common: { transitionTimingFunction: "var(--ease-ui)" },
+            initial: (position: { side: string }) => ({ opacity: 0, translate: offset(position), scale }),
+            open: { opacity: 1, translate: "none", scale: 1 },
+            close: { opacity: 0, scale: (1 + scale) / 2 },
+        },
+        useTransitionStatusProps: { duration },
+    };
+}
+
+const toolbarMotion = { ...editorPopover(180, 100, 1.5, 0.975), useFloatingOptions: selectionPosition };
+const handleMotion = editorPopover(145, 90, 1, 1);
+const menuMotion = editorPopover(195, 110, 2, 0.97);
+const instantMotion = { useTransitionStylesProps: { duration: 0 }, useTransitionStatusProps: { duration: 0 } };
+
+const instantToolbar = { ...instantMotion, useFloatingOptions: selectionPosition };
+
+function handleNotePaste({ event, editor, defaultPasteHandler }: {
+    event: ClipboardEvent;
+    editor: EditorInstance;
+    defaultPasteHandler: (context?: { prioritizeMarkdownOverHTML?: boolean; plainTextAsMarkdown?: boolean }) => boolean | undefined;
+}) {
+    const plain = event.clipboardData?.getData("text/plain") ?? "";
+    const html = event.clipboardData?.getData("text/html") ?? "";
+    if (isMultilineMarkdownList(plain, html)) {
+        editor.pasteMarkdown(plain);
+        return true;
+    }
+    return defaultPasteHandler();
+}
 
 function wait(ms: number) {
     return new Promise((resolve) => setTimeout(resolve, ms));
@@ -169,13 +235,13 @@ function hasMeaningfulContent(json: any): boolean {
     return found;
 }
 
-function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onTitleChange, onCloseAssistant, aiContextRef }: { noteId: string; shareToken?: string; readOnly?: boolean; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onTitleChange?: (title: string) => void; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
+function EditorComponent({ noteId, shareToken, readOnly = false, canComment = !readOnly, isOwner, onCommentCountChange, focusThread, changedBlocks, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onTitleChange, onCloseAssistant, aiContextRef }: { noteId: string; shareToken?: string; readOnly?: boolean; canComment?: boolean; isOwner?: boolean; onCommentCountChange?: (count: number) => void; focusThread?: string | null; changedBlocks?: string[]; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onTitleChange?: (title: string) => void; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
     const t = useT();
     const language = useLanguage();
     const dark = useIsDark();
     const { saveNote } = useNotesActions();    const adapter = useAdapter();
     const { user } = useAuth();
-    const shared = !!shareToken || initialMeta?.permission === "view" || initialMeta?.permission === "edit";
+    const shared = !!shareToken || (!!initialMeta?.permission && initialMeta.permission !== "owner");
     const [ready, setReady] = useState(false);
     useEffect(() => {
         if (ready && user?.id) recordVisit(user.id, noteId, shared);
@@ -188,27 +254,35 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     // True once we've finished loading the note's content (IndexedDB + server).
     const contentLoadedRef = useRef(false);
     const folderIdRef = useRef(folderId);
-    folderIdRef.current = folderId;
+    const folderAssignedRef = useRef(!!initialMeta);
+    folderIdRef.current = folderAssignedRef.current ? undefined : folderId;
     const readOnlyRef = useRef(readOnly);
     readOnlyRef.current = readOnly;
+    const canCommentRef = useRef(canComment);
+    canCommentRef.current = canComment;
+    const ownerRef = useRef(isOwner ?? !shared);
+    ownerRef.current = isOwner ?? !shared;
     const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
     const [titleText, setTitleText] = useState(() => columnTitleToText(noteTitle ?? initialMeta?.title));
     const initialTitlePropRef = useRef(noteTitle ?? initialMeta?.title);
     const titleTextRef = useRef(titleText);
+    const reducedMotion = useReducedMotion();
     const titleInputRef = useRef<HTMLTextAreaElement>(null);
     const lastSavedTitleRef = useRef(titleText);
     const [focusTick, setFocusTick] = useState(0);
     const autoFocusRef = useRef(false);
-    const canvasRef = useRef<HTMLDivElement>(null);
+    const [initialFocus] = useState(() => document.activeElement);
     const savedTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
     const sessionRef = useRef<string | null>(null);
     const sessionStartingRef = useRef<Promise<string | null> | null>(null);
+    const [enqueueSave] = useState(createNoteSaveQueue);
     const savePromiseRef = useRef<Promise<void> | null>(null);
     const sessionIdleTimerRef = useRef<ReturnType<typeof setTimeout>>(undefined);
 
     const [showLines, setShowLines] = useState<boolean>(() => {
         try { return localStorage.getItem("kern-show-lines") === "true"; } catch { return false; }
     });
+    const [editorFont, setEditorFont] = useState<EditorFont>(() => readNoteEditorStyle(noteId).font);
 
     // Toggled from the note's top-right "..." menu via a custom event.
     useEffect(() => {
@@ -222,6 +296,15 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         window.addEventListener("kern:toggle-ruled-lines", handler);
         return () => window.removeEventListener("kern:toggle-ruled-lines", handler);
     }, []);
+
+    useEffect(() => {
+        const handler = () => {
+            const style = readNoteEditorStyle(noteId);
+            setEditorFont(style.font);
+        };
+        window.addEventListener("kern:editor-style-change", handler);
+        return () => window.removeEventListener("kern:editor-style-change", handler);
+    }, [noteId]);
 
     const debouncedSyncBaseline = useDebouncedCallback(() => {
         lastSavedRef.current = latestContentRef.current;
@@ -256,7 +339,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     const userIdRef = useRef(user?.id || "anon");
     userIdRef.current = user?.id || "anon";
     const commentThreadStore = useMemo(() => {
-        const auth = new EditorThreadStoreAuth(() => userIdRef.current, () => !readOnlyRef.current);
+        const auth = new EditorThreadStoreAuth(() => userIdRef.current, () => canCommentRef.current, () => ownerRef.current);
         return new YjsThreadStore(userIdRef.current, ydoc.getMap("threads"), auth);
     }, [ydoc]);
     const userStore = useMemo(() => createUserStore(async (ids) => {
@@ -278,29 +361,71 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             },
         };
     }, [language, t]);
+    const cursors = useMemo(() => createCursorActivity(provider.awareness), [provider]);
+    useEffect(() => cursors.listen(), [cursors]);
+    const editorSchema = useMemo(() => createEditorSchema(noteId), [noteId]);
     // Use the classic `yjs` + `y-prosemirror` collaboration extension from
     // `@blocknote/core/yjs` (NOT the default `collaboration` option, which targets
     // the optional `@y/*` peer packages we do not install).
     const editor = useCreateBlockNote(withCollaboration({
         dictionary,
+        schema: editorSchema,
+        resolveFileUrl: async (url: string) => resolveMediaUrl(url, WEB_API_URL),
         isEditable: !readOnlyRef.current,
-        uploadFile: (file: File) => uploadImageFile(file, noteId, shareToken),
-        extensions: [CommentsExtension({ threadStore: commentThreadStore, resolveUsers: userStore }), CommentMarkers(), ...(AI_ENABLED ? [NoteReview()] : [])],
+        pasteHandler: handleNotePaste,
+        uploadFile: (file: File, blockId?: string) => uploadImageFile(file, noteId, shareToken).catch((e) => {
+            const block = blockId ? editor.getBlock(blockId) : undefined;
+            const props = block?.props as { url?: string; name?: string } | undefined;
+            // Pasted and dropped files get a named placeholder before uploading.
+            if (block && !props?.url && (UNSUPPORTED_FILE_BLOCKS.has(block.type) || (block.type === "image" && props?.name === file.name))) editor.removeBlocks([block]);
+            throw e;
+        }),
+        extensions: [ListSelection(), syntaxHighlighter, CommentsExtension({ threadStore: commentThreadStore, resolveUsers: userStore, schema: commentSchema }), CommentMarkers(), ChangeHighlights(), commentOnlySync(() => readOnlyRef.current && canCommentRef.current), ...(AI_ENABLED ? [NoteReview()] : [])],
         collaboration: {
             fragment: ydoc.getXmlFragment("default"),
             provider: { awareness: provider.awareness },
             user: { name: userName, color: userColor, id: user?.id || "anon" },
             showCursorLabels: "always",
-            renderCursor: renderCollabCursor,
+            renderCursor: (remote: { id?: string; name?: string; color?: string }) => {
+                const el = renderCollabCursor(remote);
+                if (remote?.id) cursors.register(remote.id, el);
+                return el;
+            },
         } as any,
     }) as any, [noteId, ydoc, language]) as EditorInstance;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         const el = titleInputRef.current;
         if (!el) return;
-        el.style.height = "auto";
-        el.style.height = `${el.scrollHeight}px`;
+        let width = el.clientWidth;
+        const resize = () => {
+            el.style.height = "auto";
+            el.style.height = el.scrollHeight + "px";
+        };
+        resize();
+        const observer = new ResizeObserver(() => {
+            if (width === el.clientWidth) return;
+            width = el.clientWidth;
+            resize();
+        });
+        observer.observe(el);
+        return () => observer.disconnect();
     }, [titleText, ready]);
+
+    const slashItems = useMemo(() => {
+        const format = slashFormats(editor);
+        const items = getDefaultReactSlashMenuItems(editor).flatMap(item => {
+            const key = (item as { key?: string }).key ?? "";
+            if (UNSUPPORTED_FILE_BLOCKS.has(key)) return [];
+            const badge = isMac ? item.badge?.replace(/^⌘-Alt-/, "⌥⌘").replace(/^⌘-Shift-/, "⇧⌘").toUpperCase() : item.badge;
+            const group = key === "quote" ? editor.dictionary.slash_menu.paragraph.group
+                : ["divider", "table", "emoji"].includes(key) ? editor.dictionary.slash_menu.image.group : item.group;
+            return [{ ...item, group, badge, onItemClick: () => {
+                if (!format(key)) item.onItemClick();
+            } }];
+        });
+        return async (query: string) => filterSuggestionItems(items, query);
+    }, [editor]);
 
     useEffect(() => {
         editor.isEditable = !readOnly;
@@ -406,43 +531,48 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
 
     // Save cached latest PM JSON to the store. Reading from latestContentRef
     // avoids touching ProseMirror state during transactions or unmount.
-    const saveNow = useCallback(() => {
-        if (!user || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return Promise.resolve();
+    const writeLatest = useCallback(async () => {
+        if (!user || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return;
         const content = latestContentRef.current;
-        if (!content) return Promise.resolve();
+        if (!content) return;
         const title = textToColumnTitle(titleTextRef.current);
-        if (!contentLoadedRef.current && !normalizeNoteTitle(titleTextRef.current) && !content.trim()) return Promise.resolve();
-        if (content === lastSavedRef.current && title === lastSavedTitleRef.current) return Promise.resolve();
+        if (!contentLoadedRef.current && !normalizeNoteTitle(titleTextRef.current) && !content.trim()) return;
+        if (content === lastSavedRef.current && title === lastSavedTitleRef.current) return;
 
-        const run = (async () => {
-            await ensureSession();
-            setSaveState("saving");
-            for (let attempt = 0; attempt < 3; attempt++) {
-                try {
-                    await saveNote(noteId, title, content, folderIdRef.current);
-                    lastSavedRef.current = content;
-                    lastSavedTitleRef.current = title;
-                    clearTimeout(savedTimerRef.current);
-                    setSaveState("saved");
-                    savedTimerRef.current = setTimeout(() => setSaveState("idle"), 3000);
-                    scheduleSessionIdle();
-                    return;
-                } catch (e: any) {
-                    if (e?.status === 401 || attempt === 2) {
-                        setSaveState("error");
-                        throw e;
-                    }
-                    await wait(attempt === 0 ? 1000 : 3000);
+        await ensureSession();
+        setSaveState("saving");
+        for (let attempt = 0; attempt < 3; attempt++) {
+            try {
+                await saveNote(noteId, title, content, folderIdRef.current);
+                // Later saves must not undo a move to another folder.
+                folderAssignedRef.current = true;
+                folderIdRef.current = undefined;
+                lastSavedRef.current = content;
+                lastSavedTitleRef.current = title;
+                clearTimeout(savedTimerRef.current);
+                setSaveState("saved");
+                savedTimerRef.current = setTimeout(() => setSaveState("idle"), 3000);
+                scheduleSessionIdle();
+                return;
+            } catch (e: any) {
+                if (e?.status === 401 || attempt === 2) {
+                    setSaveState("error");
+                    throw e;
                 }
+                await wait(attempt === 0 ? 1000 : 3000);
             }
-        })();
+        }
+    }, [ensureSession, noteId, saveNote, scheduleSessionIdle, shared, user, provider, saveGuardRef]);
+
+    const saveNow = useCallback(() => {
+        const run = enqueueSave(writeLatest);
         let tracked: Promise<void>;
         tracked = run.finally(() => {
             if (savePromiseRef.current === tracked) savePromiseRef.current = null;
         });
         savePromiseRef.current = tracked;
         return tracked;
-    }, [ensureSession, noteId, saveNote, scheduleSessionIdle, shared, user, provider]);
+    }, [enqueueSave, writeLatest]);
 
     const debouncedSave = useDebouncedCallback(() => {
         saveNow().catch((e) => console.error("Save failed:", e));
@@ -478,6 +608,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             latestContentRef.current = content;
             const isRemote = Boolean(context?.tr?.getMeta(ySyncPluginKey)?.isChangeOrigin);
             if (isRemote) {
+                if (contentLoadedRef.current && !context.tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation) animateRemoteBlocks(_ed, context.tr);
                 debouncedSyncBaseline();
                 return;
             }
@@ -558,11 +689,8 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     useEffect(() => {
         if (!ready || readOnlyRef.current || shareToken || !autoFocusRef.current) return;
         autoFocusRef.current = false;
-        const timer = setTimeout(() => {
-            try { titleInputRef.current?.focus(); } catch {}
-        }, 40);
-        return () => clearTimeout(timer);
-    }, [ready, focusTick, shareToken]);
+        if (document.activeElement === document.body || document.activeElement === initialFocus) titleInputRef.current?.focus();
+    }, [ready, focusTick, shareToken, initialFocus]);
 
     // Clicking blank space in the editor canvas focuses the nearest body block.
     const handleCanvasMouseDown = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
@@ -573,18 +701,20 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         if (target.closest("a, button, input, textarea, [contenteditable='true'], [role='button']")) return;
         const ed = editorRef.current;
         if (!ed) return;
-        const blocks = ed.document;
-        if (!blocks.length) return;
+        const view = ed.prosemirrorView;
+        const rect = view.dom.getBoundingClientRect();
+        const hit = view.posAtCoords({
+            left: Math.max(rect.left + 1, Math.min(rect.right - 1, e.clientX)),
+            top: Math.max(rect.top + 1, Math.min(rect.bottom - 1, e.clientY)),
+        });
         e.preventDefault();
-        let targetId = blocks[blocks.length - 1].id;
         try {
-            const canvasRect = canvasRef.current?.getBoundingClientRect();
-            const firstRect = canvasRef.current?.querySelector<HTMLElement>(".bn-block-outer")?.getBoundingClientRect();
-            if (firstRect && canvasRect && e.clientY < firstRect.top) targetId = blocks[0].id;
-        } catch {}
-        try {
-            ed.focus();
-            ed.setTextCursorPosition(targetId, "end");
+            const { doc, tr } = view.state;
+            const selection = e.clientY < rect.top ? Selection.atStart(doc)
+                : !hit || e.clientY >= rect.bottom ? Selection.atEnd(doc)
+                : Selection.near(doc.resolve(hit.pos));
+            view.dispatch(tr.setSelection(selection));
+            view.focus();
         } catch (e) {
             console.warn("[kern] Failed to focus editor:", e);
         }
@@ -627,12 +757,18 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
     useEffect(() => {
         let cancelled = false;
         contentLoadedRef.current = false;
+        setReady(false);
+        setSyncDelayed(false);
+
+        const timeout = setTimeout(() => setSyncDelayed(true), 8000);
+        const persistenceReady = provider.persistence
+            ? provider.persistence.whenSynced
+            : Promise.resolve();
 
         if (shared) {
-            const timeout = setTimeout(() => setSyncDelayed(true), 8000);
             provider.whenSynced.then(() => {
-                clearTimeout(timeout);
                 if (cancelled) return;
+                clearTimeout(timeout);
                 setReady(true);
                 contentLoadedRef.current = true;
                 const next = readDocTitle(ydoc);
@@ -655,12 +791,13 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
             };
         }
 
-        const persistenceReady = provider.persistence
-            ? provider.persistence.whenSynced
-            : Promise.resolve();
-        Promise.race([persistenceReady, new Promise((r) => setTimeout(r, 150))])
-            .then(() => { if (!cancelled) setReady(true); });
-
+        Promise.all([persistenceReady, provider.whenSynced]).then(() => {
+            clearTimeout(timeout);
+            if (!cancelled) {
+                contentLoadedRef.current = true;
+                setReady(true);
+            }
+        });
         // Only the server converts stored JSON to Yjs. Independently seeding
         // the same content on two clients would merge two copies of every block.
         Promise.all([persistenceReady, provider.whenSynced]).then(() => {
@@ -692,15 +829,48 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         if (user) provider.connect();
     }, [user, provider]);
 
+    // A page kept in the back/forward cache would otherwise linger as an online collaborator.
+    useEffect(() => {
+        let saved: Record<string, unknown> | null = null;
+        const hide = () => {
+            saved = provider.awareness.getLocalState();
+            if (saved) provider.awareness.setLocalState(null);
+        };
+        const show = () => {
+            if (saved && !provider.awareness.getLocalState()) provider.awareness.setLocalState(saved);
+            saved = null;
+        };
+        window.addEventListener("pagehide", hide);
+        window.addEventListener("pageshow", show);
+        return () => {
+            window.removeEventListener("pagehide", hide);
+            window.removeEventListener("pageshow", show);
+        };
+    }, [provider]);
+
     const saveNowRef = useRef(saveNow);
     saveNowRef.current = saveNow;
 
     useEffect(() => registerNoteFlusher(noteId, async () => {
         debouncedSave.cancel();
-        if (!readOnlyRef.current) await provider.flush();
+        if (canCommentRef.current) await provider.flush();
         await savePromiseRef.current;
         await saveNowRef.current();
-    }), [noteId, debouncedSave, provider]);
+    }, () => editorRef.current ? safeDocString(editorRef.current) : ""), [noteId, debouncedSave, provider]);
+
+    useHotkeys([{
+        key: "mod+s", allowInInput: true,
+        handler: () => {
+            debouncedSave.cancel();
+            if (readOnlyRef.current) return;
+            void provider.flush().then(() => saveNowRef.current()).then(() => {
+                if (shared) return;
+                clearTimeout(savedTimerRef.current);
+                setSaveState("saved");
+                savedTimerRef.current = setTimeout(() => setSaveState("idle"), 3000);
+            }).catch((e) => console.error("Save failed:", e));
+        },
+    }]);
 
     useEffect(() => () => {
         if (saveGuardRef?.current) {
@@ -729,31 +899,104 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
         onCollaboratorsChange?.(collaborators);
     }, [collaborators, onCollaboratorsChange]);
 
+    const openThreadCount = useRef(0);
+    useLayoutEffect(() => () => {
+        if (!shared && user?.id && contentLoadedRef.current && !saveGuardRef?.current) {
+            recordBookDetails(coverKey(user.id, noteId), editor.prosemirrorState.doc.content.size, openThreadCount.current);
+        }
+    }, [editor, noteId, shared, user?.id, saveGuardRef]);
+
+    useEffect(() => {
+        if (!onCommentCountChange) return;
+        const report = (threads: Map<string, ThreadData>) => {
+            let open = 0;
+            for (const thread of threads.values()) if (!thread.resolved && !thread.deletedAt) open++;
+            openThreadCount.current = open;
+            onCommentCountChange(open);
+        };
+        report(commentThreadStore.getThreads());
+        return commentThreadStore.subscribe(report);
+    }, [commentThreadStore, onCommentCountChange]);
+
+    useEffect(() => {
+        if (!canComment) return;
+        let cancelled = false;
+        let loadedAt = 0;
+        const load = () => {
+            if (Date.now() - loadedAt < 15_000) return;
+            loadedAt = Date.now();
+            adapter.notePeople(noteId, shareToken).then((people) => {
+                if (cancelled) return;
+                setMentionPeople(people.filter((p) => p.id !== userIdRef.current).map((p) => ({
+                    id: p.id, image: p.image,
+                    name: collabDisplayName({ id: p.id, name: p.name ?? undefined }, t("editor.anonymous")),
+                })), load);
+            }).catch(() => { loadedAt = 0; });
+        };
+        setMentionPeople([], load);
+        load();
+        const refresh = () => { loadedAt = 0; load(); };
+        window.addEventListener("kern:shares-changed", refresh);
+        return () => {
+            cancelled = true;
+            window.removeEventListener("kern:shares-changed", refresh);
+            setMentionPeople([]);
+        };
+    }, [adapter, noteId, shareToken, canComment, t]);
+
+    useEffect(() => {
+        const jump = (event: Event) => {
+            const id = (event as CustomEvent<string>).detail;
+            if (cursors.find(id)) return;
+            const person = collaborators.find((c) => c.id === id);
+            if (person) toast(t("collab.noCursor", { name: person.name }));
+        };
+        window.addEventListener("kern:jump-to-collaborator", jump);
+        return () => window.removeEventListener("kern:jump-to-collaborator", jump);
+    }, [cursors, collaborators, t]);
+
+    const focusedThreadRef = useRef<string | null>(null);
+    useEffect(() => {
+        if (!ready || !focusThread || focusedThreadRef.current === focusThread) return;
+        let tries = 0;
+        const timer = window.setInterval(() => {
+            const thread = commentThreadStore.getThreads().get(focusThread);
+            if (thread && focusComment(editor, focusThread, !thread.resolved)) {
+                focusedThreadRef.current = focusThread;
+                document.querySelector(`[data-thread="${CSS.escape(focusThread)}"]`)?.scrollIntoView({ block: "nearest" });
+                window.clearInterval(timer);
+            } else if (++tries > 30) window.clearInterval(timer);
+        }, 100);
+        return () => window.clearInterval(timer);
+    }, [ready, focusThread, editor, commentThreadStore]);
+
+    useEffect(() => {
+        if (!ready) return;
+        const frame = requestAnimationFrame(() => highlightChanges(editor, changedBlocks ?? []));
+        return () => cancelAnimationFrame(frame);
+    }, [ready, changedBlocks, editor]);
+
     if (!ready) {
+        if (!syncDelayed) return <NoteLoading title={titleText} font={editorFont} label={t("editor.loading")} />;
         return (
-            <div className="flex items-center justify-center min-h-[500px] text-[var(--color-ink-muted)] text-sm">
-                {syncDelayed ? (
-                    <div role="alert" className="space-y-4 text-center">
-                        <p>{t("editor.note.loadFailed")}</p>
-                        <button className="text-[var(--color-ink)] underline" onClick={() => window.location.reload()}>{t("common.retry")}</button>
-                    </div>
-                ) : t("editor.loading")}
+            <div className="flex items-center justify-center min-h-[500px] text-[var(--color-ink-muted)] text-[13px]">
+                <div role="alert" className="space-y-3 text-center">
+                    <p>{t("editor.note.loadFailed")}</p>
+                    <button className="ui-btn ui-btn-secondary" onClick={() => window.location.reload()}>{t("common.retry")}</button>
+                </div>
             </div>
         );
     }
 
-    const showCommentsSidebar = commentsOpen;
-
     return (
         <div
-            className={`relative mx-auto w-full ${assistantOpen ? "max-w-[1240px]" : "max-w-[1120px]"}`}
-            data-font="sans"
+            className="relative mx-auto w-full"
+            data-font={editorFont}
         >
-            <div className="flex flex-col md:flex-row items-start gap-4">
+            <div className="flex flex-col items-start gap-3 md:flex-row">
                 <div
-                    ref={canvasRef}
                     onMouseDown={handleCanvasMouseDown}
-                    className={`relative min-h-[500px] w-full md:flex-1 min-w-0 max-w-[760px] mx-auto ${readOnly ? "" : "cursor-text"}`}
+                    className={`note-canvas relative min-h-[500px] w-full md:flex-1 min-w-0 mx-auto ${readOnly ? "" : "cursor-text"}`}
                 >
                     {!onCollaboratorsChange && collaborators.length > 0 && (
                         <div className="absolute top-5 right-6 z-20 flex items-center -space-x-2">
@@ -784,24 +1027,15 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                                     saveNow().catch((e) => console.error("Save failed:", e));
                                 }}
                                 onKeyDown={(e) => {
-                                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                                    const input = e.currentTarget;
+                                    const downAtEnd = e.key === "ArrowDown" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
+                                        && input.selectionStart === input.value.length;
+                                    if (e.key === "Enter" || downAtEnd) {
                                         e.preventDefault();
-                                        const firstBlock = editor.document[0];
-                                        if (firstBlock) {
-                                            try {
-                                                editor.focus();
-                                                editor.setTextCursorPosition(firstBlock.id, "start");
-                                            } catch {}
-                                        }
-                                    } else if (e.key === "ArrowDown" && !e.nativeEvent.isComposing) {
-                                        const firstBlock = editor.document[0];
-                                        if (firstBlock && e.currentTarget.selectionStart === titleText.length) {
-                                            e.preventDefault();
-                                            try {
-                                                editor.focus();
-                                                editor.setTextCursorPosition(firstBlock.id, "start");
-                                            } catch {}
-                                        }
+                                        const view = editor.prosemirrorView;
+                                        view.dispatch(view.state.tr.setSelection(Selection.atStart(view.state.doc)));
+                                        view.focus();
                                     } else if (e.key === "Escape") {
                                         e.preventDefault();
                                         e.currentTarget.blur();
@@ -810,38 +1044,68 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                                 className="kern-note-title-input"
                             />
                         </div>
-                        <div className={`kern-bn-body ${showLines ? "editor-ruled-bg" : ""}`}>
+                        <div onKeyDown={(e) => {
+                            if (e.defaultPrevented || e.key !== "ArrowUp" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey
+                                || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                            const view = editor.prosemirrorView;
+                            const input = titleInputRef.current;
+                            if (!input || !view.hasFocus() || !view.state.selection.eq(Selection.atStart(view.state.doc))) return;
+                            e.preventDefault();
+                            input.focus();
+                            input.setSelectionRange(input.value.length, input.value.length);
+                        }} className={`kern-bn-body motion-safe:starting:opacity-75 motion-safe:transition-opacity duration-150 ease-(--ease-ui) ${showLines ? "editor-ruled-bg" : ""}`}>
                         <BlockNoteView
                             editor={editor}
                             theme={dark ? "dark" : "light"}
                             editable={!readOnly}
                             comments={false}
-                            className={`kern-blocknote ${readOnly ? "kern-readonly select-text" : ""}`}
+                            formattingToolbar={false}
+                            linkToolbar={false}
+                            sideMenu={false}
+                            slashMenu={false}
+                            className={`kern-blocknote ${readOnly ? "kern-readonly select-text" : ""} ${canComment ? "" : "kern-no-comment"}`}
                         >
+                            <FormattingToolbarController formattingToolbar={SelectionToolbar} floatingUIOptions={reducedMotion ? instantToolbar : toolbarMotion} />
+                            {!readOnly && <BlockPreview editor={editor} />}
+                            <LinkToolbarController floatingUIOptions={reducedMotion ? instantMotion : menuMotion} />
+                            <SideMenuController floatingUIOptions={reducedMotion ? instantMotion : handleMotion} />
+                            <SuggestionMenuController
+                                floatingUIOptions={reducedMotion ? instantMotion : menuMotion}
+                                triggerCharacter="/"
+                                getItems={slashItems}
+                                shouldOpen={(tr) => !tr.selection.$from.parent.type.isInGroup("tableContent")}
+                            />
                             <CommentPopovers />
-                            {showCommentsSidebar && commentsSidebarEl && (
+                            {readOnly && canComment && <CommentSelectionButton />}
+                            {commentsSidebarEl && (
                                 <RenderInPortalElement target={commentsSidebarEl}>
-                                    <CommentsSidebarPanel />
+                                    <CommentsSidebarPanel focusThread={focusThread} />
                                 </RenderInPortalElement>
                             )}
                         </BlockNoteView>
                         </div>
                     </div>
 
-                    {!readOnly && !shareToken && (
-                        <div className="pointer-events-none absolute bottom-4 right-6 z-10">
-                            <SaveIndicator saveState={saveState} />
-                        </div>
-                    )}
+                    <div className="pointer-events-none fixed right-4 bottom-3 z-10 flex cursor-default items-center gap-0.5 sm:right-6 sm:bottom-4" onMouseDown={(e) => e.stopPropagation()}>
+                        {!readOnly && !shareToken && <SaveIndicator saveState={saveState} />}
+                        <WordCount editor={editor} />
+                    </div>
                 </div>
 
-                {showCommentsSidebar && (
-                    <aside
-                        ref={setCommentsSidebarEl}
-                        aria-label={t("editor.comments.title")}
-                        className="w-full md:w-80 shrink-0 sticky bottom-2 z-10 md:bottom-auto md:top-16 rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] shadow-card overflow-x-hidden max-h-[38dvh] md:max-h-[calc(100vh-7rem)] overflow-y-auto"
-                    />
-                )}
+                <AnimatePresence initial={false}>
+                    {commentsOpen && (
+                        <motion.aside
+                            key="comments"
+                            initial={reducedMotion ? false : { opacity: 0, x: 16 }}
+                            animate={{ opacity: 1, x: 0 }}
+                            exit={{ opacity: 0, x: 8, transition: { duration: reducedMotion ? 0 : 0.14 } }}
+                            transition={{ ...enter, duration: reducedMotion ? 0 : 0.24 }}
+                            ref={setCommentsSidebarEl}
+                            aria-label={t("editor.comments.title")}
+                            className="sticky bottom-2 z-10 max-h-[38dvh] w-full shrink-0 overflow-y-auto overflow-x-hidden rounded-[10px] border border-[var(--color-border-warm)] bg-[var(--color-card)] shadow-card md:bottom-auto md:top-14 md:my-3 md:mr-3 md:max-h-[calc(100dvh-5.5rem)] md:w-[300px]"
+                        />
+                    )}
+                </AnimatePresence>
 
                 {assistantMountedRef.current && user?.id && aiContextRef && onCloseAssistant && (
                     <div className={assistantOpen ? "contents" : "hidden"}>
@@ -860,6 +1124,7 @@ function EditorComponent({ noteId, shareToken, readOnly = false, folderId, saveG
                                 noteTitle={noteTitle}
                                 editorContext={aiContextRef}
                                 onClose={onCloseAssistant!}
+                                active={assistantOpen}
                             />
                         </Suspense>
                     </div>

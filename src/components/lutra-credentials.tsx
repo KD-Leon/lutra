@@ -1,5 +1,5 @@
 import { useState, type ComponentProps, type FormEvent } from "react";
-import { Copy, Download, Eye, EyeOff, Loader2, X } from "lucide-react";
+import { Check, Copy, Download, Eye, EyeOff, Loader2, X } from "lucide-react";
 import { toast } from "sonner";
 import { useT } from "@/i18n";
 import { authClient } from "@/lib/auth-client";
@@ -14,15 +14,15 @@ function Field({ label, ...props }: ComponentProps<"input"> & { label: string })
     const t = useT();
     const [shown, setShown] = useState(false);
     return (
-        <label className="block space-y-1.5 text-left text-xs text-[var(--color-ink-muted)]">
-            <span>{label}</span>
-            <span className="flex items-center rounded-lg border border-[var(--color-border-warm)] bg-[var(--color-card)] focus-within:border-[var(--color-accent)]">
+        <label className="block text-left">
+            <span className="ui-label">{label}</span>
+            <span className="ui-input flex items-center p-0 has-[input:read-only]:bg-hover">
                 <input required spellCheck={false} autoCapitalize="none" {...props} type={shown ? "text" : props.type}
-                    className="min-w-0 flex-1 bg-transparent px-3 py-2.5 text-sm text-[var(--color-ink)] outline-none read-only:font-mono" />
+                    className="min-w-0 flex-1 bg-transparent px-2.5 py-1.5 outline-none placeholder:text-[var(--color-ink-muted)]/70 read-only:font-mono" />
                 {props.type === "password" && (
-                    <button type="button" className="p-2.5 hover:text-[var(--color-ink)]" onClick={() => setShown(!shown)}
+                    <button type="button" className="ui-icon-btn mr-1 size-6" onClick={() => setShown(!shown)}
                         aria-label={shown ? t("auth.lutra.hide") : t("auth.lutra.show")}>
-                        {shown ? <EyeOff size={16} /> : <Eye size={16} />}
+                        {shown ? <EyeOff size={14} /> : <Eye size={14} />}
                     </button>
                 )}
             </span>
@@ -63,15 +63,15 @@ function Backup({ credentials }: { credentials: LutraCredentials }) {
     }
 
     return (
-        <div className="space-y-2 rounded-lg bg-[var(--color-paper)] p-3 text-xs">
+        <div className="space-y-1.5 rounded-lg bg-hover p-2.5 text-xs">
             <p className="text-[var(--color-ink-muted)]">{t("auth.lutra.code")}</p>
             <p className="select-all break-all font-mono">{credentials.code}</p>
-            <div className="flex flex-wrap gap-x-4 gap-y-1">
-                <button type="button" className="inline-flex items-center gap-1.5 py-1 hover:underline" onClick={copy}>
-                    <Copy size={14} />{copied ? t("auth.lutra.copied") : t("auth.lutra.copy")}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+                <button type="button" className="ui-btn ui-btn-sm ui-btn-secondary" onClick={copy}>
+                    {copied ? <Check size={13} className="text-emerald-600" /> : <Copy size={13} />}{copied ? t("auth.lutra.copied") : t("auth.lutra.copy")}
                 </button>
-                <button type="button" className="inline-flex items-center gap-1.5 py-1 hover:underline" onClick={download}>
-                    <Download size={14} />{t("auth.lutra.download")}
+                <button type="button" className="ui-btn ui-btn-sm ui-btn-secondary" onClick={download}>
+                    <Download size={13} />{t("auth.lutra.download")}
                 </button>
             </div>
         </div>
@@ -95,7 +95,8 @@ export function LutraDialog({ mode: initial, onClose, onSuccess, temporary, name
     const [current, setCurrent] = useState("");
     const [code, setCode] = useState("");
     const [nextCode, setNextCode] = useState("");
-    const [avatar, setAvatar] = useState(lutraAvatar(image));
+    const photo = image?.startsWith("https://") ? image : null;
+    const [avatar, setAvatar] = useState(lutraAvatar(image) ?? photo);
     const [nickname, setNickname] = useState(name ?? "");
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
@@ -166,28 +167,35 @@ export function LutraDialog({ mode: initial, onClose, onSuccess, temporary, name
 
     return (
         <Dialog open onClose={() => { if (!busy) onClose(); }} title={title}
-            panelClassName="w-full max-w-sm p-5 max-h-[90dvh] overflow-y-auto text-[var(--color-ink)]">
-            <form onSubmit={submit} className="space-y-4 text-sm">
-                <div className="flex items-center justify-between">
-                    <h2 className="text-base font-semibold">{title}</h2>
-                    <button type="button" disabled={busy} aria-label={t("common.close")} className="p-1" onClick={onClose}><X size={17} /></button>
+            panelClassName="w-full max-w-[360px] max-h-[90dvh] overflow-y-auto overflow-x-hidden text-[var(--color-ink)]">
+            <form onSubmit={submit} className="text-[13px]">
+                <div className="ui-dialog-head">
+                    <h2>{title}</h2>
+                    <button type="button" disabled={busy} aria-label={t("common.close")} className="ui-icon-btn" onClick={onClose}><X size={15} strokeWidth={1.7} /></button>
                 </div>
+                <div className="space-y-3 p-3.5">
                 {(claim || recover || (login && temporary)) && (
-                    <p className="leading-relaxed text-[var(--color-ink-muted)]">
+                    <p className="leading-relaxed text-pretty text-[var(--color-ink-muted)]">
                         {claim ? t("auth.lutra.hint") : recover ? t("auth.lutra.resetHint") : t("auth.lutra.merge")}
                     </p>
                 )}
                 {claim && !prepared && <p className="text-xs text-[var(--color-ink-muted)]">{t("auth.lutra.expiry")}</p>}
-                <fieldset disabled={busy} className="min-w-0 space-y-3">
+                <fieldset disabled={busy} className="min-w-0 space-y-3 empty:hidden">
                     {(login || prepared || recover) && (
                         <Field label={t("auth.lutra.number")} name="username" autoComplete="username" value={number}
                             readOnly={claim} placeholder="LT-0000-0000-0000" onChange={e => setNumber(e.target.value)} />
                     )}
                     {mode === "edit" && (
                         <div className="flex flex-wrap gap-2" role="group" aria-label={t("auth.lutra.avatar")}>
+                            {photo && (
+                                <button type="button" aria-pressed={avatar === photo} aria-label={t("auth.lutra.photo")} onClick={() => setAvatar(photo)}
+                                    className="size-8 overflow-hidden rounded-full bg-hover transition-[scale] duration-150 motion-safe:active:scale-90 aria-pressed:ring-2 aria-pressed:ring-[var(--color-accent)] aria-pressed:ring-offset-2 aria-pressed:ring-offset-[var(--color-card)]">
+                                    <img src={photo} alt="" referrerPolicy="no-referrer" className="size-full object-cover" />
+                                </button>
+                            )}
                             {lutraAvatars.map(icon => (
                                 <button key={icon} type="button" aria-pressed={avatar === icon} onClick={() => setAvatar(icon)}
-                                    className="size-9 rounded-full bg-[var(--color-paper)] text-lg aria-pressed:outline-2 aria-pressed:outline-[var(--color-accent)]">
+                                    className="size-8 rounded-full bg-hover text-base transition-[background-color,scale] duration-150 hover:bg-pressed motion-safe:active:scale-90 aria-pressed:ring-2 aria-pressed:ring-[var(--color-accent)] aria-pressed:ring-offset-2 aria-pressed:ring-offset-[var(--color-card)]">
                                     {icon}
                                 </button>
                             ))}
@@ -202,17 +210,18 @@ export function LutraDialog({ mode: initial, onClose, onSuccess, temporary, name
                             minLength={login ? 1 : 15} maxLength={128} value={password} onChange={e => setPassword(e.target.value)} />
                     )}
                     {prepared && <Backup key={password} credentials={{ number, password, code }} />}
-                    {recover && <div className="rounded-lg bg-[var(--color-paper)] p-3 text-xs">
+                    {recover && <div className="rounded-lg bg-hover p-2.5 text-xs">
                         <p>{t("auth.lutra.nextCode")}</p><p className="mt-1 select-all break-all font-mono">{nextCode}</p>
                     </div>}
                 </fieldset>
-                {error && <p role="alert" className="text-xs text-[var(--color-danger)]">{error}</p>}
+                {error && <p role="alert" className="rounded-md bg-[var(--color-danger)]/8 px-2.5 py-1.5 text-xs text-[var(--color-danger)]">{error}</p>}
                 <button type="submit" disabled={busy || (prepared && password.length < 15)}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg bg-[var(--color-ink)] px-3 py-2.5 font-medium text-[var(--color-paper)] disabled:opacity-60">
-                    {busy && <Loader2 size={16} className="motion-safe:animate-spin" />}{submitLabel}
+                    className="ui-btn ui-btn-primary flex h-8 w-full">
+                    {busy && <Loader2 size={14} className="motion-safe:animate-spin" />}{submitLabel}
                 </button>
-                {(login || recover) && <button type="button" disabled={busy} className="w-full text-xs text-[var(--color-ink-muted)] hover:underline"
+                {(login || recover) && <button type="button" disabled={busy} className="mx-auto block rounded text-xs text-[var(--color-ink-muted)] underline-offset-2 transition-colors hover:text-[var(--color-ink)] hover:underline"
                     onClick={() => switchMode(login ? "recover" : "login")}>{t(login ? "auth.lutra.recover" : "auth.lutra.login")}</button>}
+                </div>
             </form>
         </Dialog>
     );

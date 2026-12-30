@@ -1,9 +1,15 @@
 import type { ReactNode } from "react";
+import { cn } from "@/lib/utils";
 
-export function Group({ label, children }: { label: string; children: ReactNode }) {
+export function Group({ label, action, children }: { label?: string; action?: ReactNode; children: ReactNode }) {
     return (
-        <section className="space-y-2">
-            <h2 className="px-2 text-[12px] font-medium text-[var(--color-ink-muted)]">{label}</h2>
+        <section>
+            {(label || action) && (
+                <div className="flex min-h-7 items-center justify-between gap-3 border-b border-[var(--color-border-warm)] pb-1.5">
+                    {label && <h3 className="text-xs font-medium text-[var(--color-ink-muted)]">{label}</h3>}
+                    {action}
+                </div>
+            )}
             {children}
         </section>
     );
@@ -11,9 +17,7 @@ export function Group({ label, children }: { label: string; children: ReactNode 
 
 export function Card({ children, className = "" }: { children: ReactNode; className?: string }) {
     return (
-        <div
-            className={`overflow-hidden rounded-2xl border border-[var(--color-border-warm)]/60 bg-[var(--color-card)] shadow-hairline ${className}`}
-        >
+        <div className={cn("divide-y divide-[var(--color-border-warm)]/70", className)}>
             {children}
         </div>
     );
@@ -35,25 +39,23 @@ export function Row({
     className?: string;
 }) {
     return (
-        <div className={`flex items-center gap-3 px-4 py-3.5 sm:px-5 ${className}`}>
-            <div className="flex min-w-0 flex-1 items-center gap-3">
+        <div className={cn("flex min-h-11 flex-wrap items-center gap-x-4 gap-y-2 py-2.5", className)}>
+            <div className="flex min-w-[10rem] flex-1 items-center gap-2.5">
                 {icon && (
-                    <span
-                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-[10px] bg-[var(--color-paper)] text-[var(--color-ink-muted)] ${iconClassName}`}
-                    >
+                    <span aria-hidden className={cn("inline-flex shrink-0 text-[var(--color-ink-muted)] [&>svg]:size-[15px]", iconClassName)}>
                         {icon}
                     </span>
                 )}
                 <div className="min-w-0 flex-1">
                     {title && (
-                        <div className="text-[13.5px] font-medium leading-snug text-[var(--color-ink)]">{title}</div>
+                        <div className="text-[13px] font-medium leading-snug text-[var(--color-ink)]">{title}</div>
                     )}
                     {description && (
-                        <div className="mt-0.5 text-[12px] leading-relaxed text-[var(--color-ink-muted)]">{description}</div>
+                        <div className={cn("text-xs leading-normal text-pretty text-[var(--color-ink-muted)]", title && "mt-0.5")}>{description}</div>
                     )}
                 </div>
             </div>
-            {trailing && <div className="shrink-0">{trailing}</div>}
+            {trailing && <div className="ml-auto max-w-full shrink-0">{trailing}</div>}
         </div>
     );
 }
@@ -68,12 +70,7 @@ export function SecondaryButton({
     disabled?: boolean;
 }) {
     return (
-        <button
-            type="button"
-            onClick={onClick}
-            disabled={disabled}
-            className="inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] px-3.5 py-2 text-[12.5px] font-medium text-[var(--color-ink)] transition-colors hover:bg-[var(--color-sidebar-active)] disabled:cursor-not-allowed disabled:opacity-50"
-        >
+        <button type="button" onClick={onClick} disabled={disabled} className="ui-btn ui-btn-sm ui-btn-secondary">
             {children}
         </button>
     );

@@ -1,7 +1,12 @@
-import { useState, useRef, useEffect, useMemo } from "react";
+import { toast } from "sonner";
+import { openCommandPalette } from "./command-palette";
+import { lazy, Suspense, useState, useRef, useEffect, useMemo } from "react";
+import { useCollaboration } from "@/context/collaboration-context";
+import { NotificationsButton } from "./notifications";
 import { useNavigate, useLocation } from "react-router";
 import {
-    ChevronDown,
+    ArrowDown,
+    ArrowUp,
     ChevronRight,
     Clock3,
     FilePlus,
@@ -12,52 +17,66 @@ import {
     FolderPlus,
     Globe,
     Library,
+    LockKeyhole,
     MoreHorizontal,
     PanelLeft,
     Pencil,
     Search,
     Settings,
+    Settings2,
     Share2,
     SquarePen,
     Star,
     Trash2,
+    UserMinus,
     Users,
 } from "lucide-react";
-import { useFolders, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID, isSystemFolderId } from "@/context/folders-context";
+import { useFolders, FOLDER_COLORS, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID, isSystemFolderId } from "@/context/folders-context";
 import { useNotes } from "@/context/notes-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useAuth } from "@/context/auth-context";
 import { AnimatePresence, motion } from "motion/react";
-import { DarkModeToggle } from "./dark-mode-toggle";
+import { Dialog } from "./dialog";
 import { BrandMark } from "./brand";
 import { FolderIcon } from "./folder-icon";
 import { useContextMenu, type ContextMenuItem } from "./context-menu";
-import { collapse, popover } from "@/lib/motion";
+import { collapse } from "@/lib/motion";
 import { AuthSection } from "./auth-section";
 import { useLayoutControls } from "@/context/layout-context";
 import type { Folder as FolderType, SharedNote } from "@/lib/adapter";
 import { useT } from "@/i18n";
-import { isMac } from "@/lib/hotkeys";
+import { isImeComposing, isMac } from "@/lib/hotkeys";
 import { isDefaultNoteTitle } from "@/lib/note-preview";
+import { draggedNoteId, endNoteDrag, NOTE_DRAG_TYPE, noteDragProps } from "@/lib/note-drag";
 
-const FOLDER_COLORS = [
-    "#EF4444", "#F59E0B", "#10B981", "#3B82F6",
-    "#8B5CF6", "#EC4899", "#F97316", "#06B6D4",
-];
+const ShareDialog = lazy(() => import("./share-dialog").then((m) => ({ default: m.ShareDialog })));
+
+const rowTone = (active: boolean) => active
+    ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium"
+    : "text-[var(--color-ink)]/80 hover:bg-hover hover:text-[var(--color-ink)]";
+
+const FOLDER_DRAG_TYPE = "application/x-lutra-folder";
+const canDrag = typeof window === "undefined" || !window.matchMedia?.("(pointer: coarse)").matches;
+
+const countTone = "min-w-4 shrink-0 text-center text-xs font-medium leading-none tabular-nums tracking-tight text-[var(--color-ink-muted)]";
+
+const dropTone = "bg-pressed text-[var(--color-ink)] ring-1 ring-inset ring-[var(--color-accent)]";
 
 function NavRow({
     icon,
     label,
     active = false,
     expanded,
-    variant = "navigation",
+    count,
+    dot,
     onClick,
 }: {
+    dot?: string;
     icon: React.ReactNode;
     label: string;
     active?: boolean;
     expanded?: boolean;
-    variant?: "navigation" | "create";
+    count?: number;
     onClick: () => void;
 }) {
     return (
@@ -65,17 +84,29 @@ function NavRow({
             onClick={onClick}
             aria-current={active && expanded === undefined ? "page" : undefined}
             aria-expanded={expanded}
-            className={`w-full flex items-center gap-2.5 px-2.5 py-1.5 rounded-lg text-sidebar-row transition-colors duration-150 focus-visible:-outline-offset-2 ${
-                variant === "create"
-                    ? "border border-[var(--color-sidebar-border)] bg-[var(--color-card)] text-[var(--color-ink)] font-medium shadow-hairline hover:bg-[var(--color-sidebar-active)]/50"
-                    : active
-                        ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium"
-                        : "text-[var(--color-ink)]/80 hover:bg-[var(--color-sidebar-active)]/40"
-            }`}
+            className={`group/row flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-100 focus-visible:-outline-offset-2 md:h-8 ${rowTone(active)}`}
         >
-            <span className={`shrink-0 ${active ? "text-[var(--color-ink)]/80" : "text-[var(--color-ink-muted)]/85"}`}>{icon}</span>
-            <span className="flex-1 text-left truncate">{label}</span>
-            {expanded !== undefined && (expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />)}
+            <span className={`inline-flex shrink-0 transition-colors duration-100 ${active ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)] group-hover/row:text-[var(--color-ink)]"}`}>{icon}</span>
+            <span className="flex-1 truncate text-left">{label}</span>
+            {dot ? <span role="img" aria-label={dot} className="mr-1 size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />
+                : !!count && <span className={countTone}>{count}</span>}
+            {expanded !== undefined && (
+                <ChevronRight size={13} aria-hidden className={`shrink-0 text-[var(--color-ink-muted)] motion-safe:transition-transform motion-safe:duration-150 ${expanded ? "rotate-90" : ""}`} />
+            )}
+        </button>
+    );
+}
+
+function FolderToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
+    const t = useT();
+    return (
+        <button
+            onClick={onToggle}
+            className="ml-0.5 flex h-6 w-5 shrink-0 items-center justify-center rounded text-[var(--color-ink-muted)]/70 hover:bg-hover hover:text-[var(--color-ink)] focus-visible:-outline-offset-2"
+            aria-label={open ? t("sidebar.collapseFolder") : t("sidebar.expandFolder")}
+            aria-expanded={open}
+        >
+            <ChevronRight size={12} strokeWidth={2} aria-hidden className={`motion-safe:transition-transform motion-safe:duration-150 ${open ? "rotate-90" : ""}`} />
         </button>
     );
 }
@@ -84,40 +115,50 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const t = useT();
     const navigate = useNavigate();
     const location = useLocation();
-    const { folders, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor } = useFolders();
+    const { folders, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor, moveFolder } = useFolders();
     const { notes, trash, trashStatus, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
     const adapter = useAdapter();
     const { user } = useAuth();
-    const [sharedNotes, setSharedNotes] = useState<SharedNote[]>([]);
+    const { notes: sharedNotes, folders: sharedFolders, refresh: refreshShared } = useCollaboration();
+    const [sharingFolder, setSharingFolder] = useState<FolderType | null>(null);
     const search = new URLSearchParams(location.search);
     const sharedNoteActive = location.pathname.startsWith("/note/") && (!!search.get("share") || search.get("shared") === "1");
-    const sharingActive = sharedNoteActive || location.pathname === "/shared-by-me" || location.pathname === "/published";
+    const sharingActive = location.pathname === "/shared-by-me" || location.pathname === "/published";
     const [sharingOpen, setSharingOpen] = useState(sharingActive);
-    const [incomingOpen, setIncomingOpen] = useState(sharedNoteActive);
+    const incomingActive = sharedNoteActive || location.pathname === "/shared-with-me";
     const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editValue, setEditValue] = useState("");
+    const [pendingDelete, setPendingDelete] = useState<FolderType | null>(null);
+    const [deleteOpen, setDeleteOpen] = useState(false);
+    const [pendingLeave, setPendingLeave] = useState<SharedNote | null>(null);
+    const [leaveOpen, setLeaveOpen] = useState(false);
     const layoutControls = useLayoutControls();
     const setNewFolderOpen = layoutControls?.setNewFolderOpen ?? (() => {});
     const { openMenu, activeId: menuActiveId } = useContextMenu();
     const editRef = useRef<HTMLInputElement>(null);
+    const [dropTarget, setDropTarget] = useState<string | null>(null);
+    const draggedFolder = useRef<string | null>(null);
+    const [reorderAt, setReorderAt] = useState<number | null>(null);
+    const [announcement, setAnnouncement] = useState("");
+
+    const reorderFolder = (folder: FolderType, index: number) => {
+        if (folders[index]?.id === folder.id) return;
+        void moveFolder(folder.id, index);
+        setAnnouncement("");
+        window.setTimeout(() => setAnnouncement(t("sidebar.folderMoved", { name: folder.name, position: index + 1, total: folders.length })), 500);
+    };
 
     useEffect(() => {
-        if (!user) return;
-        let cancelled = false;
-        const refresh = () => {
-            adapter.getSharedWithMe().then((list) => {
-                if (!cancelled) setSharedNotes(list);
-            }).catch(() => {});
-        };
-        const id = window.setTimeout(refresh, 1200);
-        window.addEventListener("kern:shares-changed", refresh);
+        const clear = () => { setDropTarget(null); setReorderAt(null); draggedFolder.current = null; };
+        window.addEventListener("dragend", clear);
+        window.addEventListener("drop", clear);
         return () => {
-            cancelled = true;
-            window.clearTimeout(id);
-            window.removeEventListener("kern:shares-changed", refresh);
+            window.removeEventListener("dragend", clear);
+            window.removeEventListener("drop", clear);
         };
-    }, [user, adapter]);
+    }, []);
+
 
     useEffect(() => {
         if (editingId && editRef.current) editRef.current.focus();
@@ -168,7 +209,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     const createAndNavigate = () => {
         const id = crypto.randomUUID();
-        navigate(`/note/${id}${selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : ""}`);
+        navigate(`/note/${id}${selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : ""}`, { state: { newNoteId: id } });
         closeOnMobile();
     };
 
@@ -188,7 +229,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         {
             type: "action", label: t("sidebar.newNote"), icon: <FilePlus size={14} />, onSelect: () => {
                 const id = crypto.randomUUID();
-                navigate(`/note/${id}?folder=${folder.id}`);
+                navigate(`/note/${id}?folder=${folder.id}`, { state: { newNoteId: id } });
                 closeOnMobile();
             },
         },
@@ -196,10 +237,19 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             type: "swatches", colors: FOLDER_COLORS, activeColor: folder.color,
             onSelectColor: (c) => { void updateFolderColor(folder.id, c); },
         },
+        { type: "action", label: t("collab.shareFolder"), icon: <Share2 size={14} />, onSelect: () => setSharingFolder(folder) },
         { type: "separator" },
         { type: "action", label: t("sidebar.renameFolder"), icon: <Pencil size={14} />, onSelect: () => startRename(folder.id, folder.name) },
+        { type: "action", label: t("sidebar.editFolder"), icon: <Settings2 size={14} />, onSelect: () => layoutControls?.editFolder(folder) },
+        ...(() => {
+            const index = folders.findIndex((f) => f.id === folder.id);
+            const moves: ContextMenuItem[] = [];
+            if (index > 0) moves.push({ type: "action", label: t("sidebar.moveFolderUp"), icon: <ArrowUp size={14} />, onSelect: () => reorderFolder(folder, index - 1) });
+            if (index >= 0 && index < folders.length - 1) moves.push({ type: "action", label: t("sidebar.moveFolderDown"), icon: <ArrowDown size={14} />, onSelect: () => reorderFolder(folder, index + 1) });
+            return moves;
+        })(),
         { type: "separator" },
-        { type: "action", label: t("sidebar.deleteFolder"), icon: <Trash2 size={14} />, danger: true, onSelect: () => { void deleteFolder(folder.id); } },
+        { type: "action", label: t("sidebar.deleteFolder"), icon: <Trash2 size={14} />, danger: true, onSelect: () => { setPendingDelete(folder); setDeleteOpen(true); } },
     ];
 
     const noteMenuItems = (noteId: string, noteFolderId?: string | null): ContextMenuItem[] => {
@@ -213,7 +263,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             ...folders.filter((f) => f.id !== noteFolderId).map((f) => ({
                 type: "action" as const,
                 label: f.name,
-                icon: <Folder size={14} />,
+                icon: <span className="inline-flex" style={{ color: f.color }}><FolderIcon name={f.icon} size={14} /></span>,
                 onSelect: () => moveNoteToFolder(noteId, f.id),
             })),
         ];
@@ -229,8 +279,23 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         if (moveTargets.length > 0) {
             items.push({ type: "submenu", label: t("sidebar.moveTo"), icon: <Folder size={14} />, items: moveTargets });
         }
+        items.push({ type: "separator" });
         items.push({ type: "action", label: t("common.delete"), icon: <Trash2 size={14} />, danger: true, onSelect: () => { void deleteNote(noteId); } });
         return items;
+    };
+
+    const sharedMenuItems = (note: SharedNote): ContextMenuItem[] => [
+        { type: "action", label: t("sidebar.leaveShared"), icon: <UserMinus size={14} />, danger: true, onSelect: () => { setPendingLeave(note); setLeaveOpen(true); } },
+    ];
+    const leaveShared = async (note: SharedNote) => {
+        setLeaveOpen(false);
+        try {
+            if (location.pathname === `/note/${note.id}`) navigate("/");
+            await adapter.leaveSharedNote?.(note.id);
+            refreshShared();
+        } catch {
+            toast.error(t("errors.adapter.deleteShare"));
+        }
     };
 
     const libraryActive = location.pathname === "/" || (location.pathname.startsWith("/note/") && !sharedNoteActive);
@@ -240,243 +305,347 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         closeOnMobile();
     };
 
+    const dropProps = (folderId: string | null) => {
+        const key = folderId ?? UNCATEGORIZED_FOLDER_ID;
+        const accepts = (e: React.DragEvent) => {
+            if (!e.dataTransfer.types.includes(NOTE_DRAG_TYPE)) return false;
+            const note = notes.find((n) => n.id === draggedNoteId());
+            return !!note && (note.folder_id || null) !== folderId;
+        };
+        const reorderSlot = (e: React.DragEvent<HTMLElement>) => {
+            const from = folders.findIndex((f) => f.id === draggedFolder.current);
+            if (folderId === null) return from > 0 ? 0 : null;
+            const index = folders.findIndex((f) => f.id === folderId);
+            const rect = e.currentTarget.getBoundingClientRect();
+            const slot = index + (e.clientY > rect.top + rect.height / 2 ? 1 : 0);
+            return from < 0 || slot === from || slot === from + 1 ? null : slot;
+        };
+        return {
+            onDragOver: (e: React.DragEvent<HTMLElement>) => {
+                if (draggedFolder.current && e.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    const next = reorderSlot(e);
+                    if (reorderAt !== next) setReorderAt(next);
+                    return;
+                }
+                if (!accepts(e)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (dropTarget !== key) setDropTarget(key);
+            },
+            onDragLeave: (e: React.DragEvent<HTMLElement>) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDropTarget((current) => current === key ? null : current);
+            },
+            onDrop: (e: React.DragEvent<HTMLElement>) => {
+                if (draggedFolder.current && e.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) {
+                    e.preventDefault();
+                    const from = folders.findIndex((f) => f.id === draggedFolder.current);
+                    const slot = reorderSlot(e);
+                    if (slot !== null) reorderFolder(folders[from]!, slot > from ? slot - 1 : slot);
+                    draggedFolder.current = null;
+                    setReorderAt(null);
+                    return;
+                }
+                if (!accepts(e)) return;
+                e.preventDefault();
+                setDropTarget(null);
+                const id = draggedNoteId()!;
+                endNoteDrag();
+                moveNoteToFolder(id, folderId);
+            },
+        };
+    };
+
+    const noteRows = (list: typeof notes) => (
+        <div className="relative my-0.5 ml-[20px] space-y-px">
+            {list.map((note) => {
+                const active = location.pathname === `/note/${note.id}`;
+                return (
+                    <button
+                        key={note.id}
+                        {...noteDragProps(note.id)}
+                        onClick={() => { navigate(`/note/${note.id}`); closeOnMobile(); }}
+                        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: noteMenuItems(note.id, note.folder_id) }); }}
+                        aria-current={active ? "page" : undefined}
+                        className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-100 focus-visible:-outline-offset-2 ${rowTone(active || menuActiveId === note.id)}`}
+                    >
+                        <FileText size={14} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />
+                        <span className="truncate">{displayNoteTitle(note.title)}</span>
+                    </button>
+                );
+            })}
+        </div>
+    );
+    const emptyFolder = <p className="my-0.5 ml-[36px] py-1 text-xsss text-[var(--color-ink-muted)]/80">{t("sidebar.emptyFolder")}</p>;
+    const favoriteCount = notes.filter((n) => !!n.favorite).length;
+    const hasUnread = sharedNotes.some((n) => n.unread) || sharedFolders.some((f) => f.unread);
+    const pinnedShared: { key: string; to: string; label: string; icon: React.ReactNode; unread: boolean; note?: SharedNote }[] = [];
+    for (const folder of sharedFolders) {
+        if (!folder.unread) continue;
+        pinnedShared.push({ key: `f:${folder.owner_id}:${folder.id}`, to: `/shared-with-me?folder=${encodeURIComponent(`${folder.owner_id}:${folder.id}`)}`, label: folder.name, unread: true,
+            icon: <span className="inline-flex shrink-0" style={{ color: folder.color }}><FolderIcon name={folder.icon} size={14} /></span> });
+    }
+    for (const note of sharedNotes) {
+        const current = sharedNoteActive && location.pathname === `/note/${note.id}`;
+        if (!current && (!note.unread || note.folder)) continue;
+        pinnedShared.push({ key: note.id, to: `/note/${note.id}?shared=1`, label: displayNoteTitle(note.title), unread: !!note.unread && !current, note,
+            icon: <FileText size={14} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" /> });
+    }
+    pinnedShared.splice(5);
+    const openSearch = () => {
+        closeOnMobile();
+        openCommandPalette();
+    };
+
     return (
         <aside
-            className="sidebar w-[264px] h-dvh flex flex-col shrink-0 select-none overflow-y-auto scrollbar-hide"
+            className="sidebar antialiased flex h-dvh w-[248px] shrink-0 select-none flex-col overflow-y-auto scrollbar-hide"
         >
             {/* Workspace */}
-            <div className="group px-3.5 pt-4 pb-1.5 flex items-center justify-between">
+            <div className="group flex h-12 shrink-0 items-center justify-between px-2.5 pt-1.5">
                 <button
                     onClick={() => browse("/")}
-                    className="flex items-center gap-2.5 min-w-0 -ml-1 px-1.5 py-1 rounded-[8px] hover:bg-[var(--color-sidebar-active)]/40 transition-colors"
+                    className="flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 transition-colors duration-100 hover:bg-hover"
                 >
-                    <BrandMark />
-                    <span className="text-[13px] font-semibold tracking-tight text-[var(--color-ink)] truncate">
+                    <BrandMark size={20} />
+                    <span className="truncate text-[13px] font-semibold tracking-tight text-[var(--color-ink)]">
                         {t("sidebar.workspace")}
                     </span>
                 </button>
+                <div className="flex shrink-0 items-center gap-0.5">
+                {user && <NotificationsButton onNavigate={closeOnMobile} />}
                 <button
                     onClick={onClose}
-                    className="sidebar-icon-button opacity-100 md:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity"
+                    className="sidebar-icon-button md:pointer-fine:opacity-0 md:group-hover:opacity-100 focus-visible:opacity-100!"
                     aria-label={t("sidebar.collapse")}
-                    title={t("sidebar.collapseTitle", { shortcut: isMac ? "⌘\\" : "Ctrl+\\" })}
+                    data-tip={t("sidebar.collapse")}
+                    data-tip-keys={isMac ? "⌘\\" : "Ctrl+\\"}
                 >
-                    <PanelLeft size={17} strokeWidth={1.7} />
+                    <PanelLeft size={15} strokeWidth={1.7} />
+                </button>
+                </div>
+            </div>
+
+            {/* Search + new document */}
+            <div className="flex shrink-0 gap-1.5 px-2.5 pt-1">
+                <button
+                    onClick={openSearch}
+                    aria-label={t("sidebar.search")}
+                    className="ui-btn ui-btn-secondary min-w-0 flex-1 shrink justify-start px-2 font-normal text-[var(--color-ink-muted)]"
+                >
+                    <Search size={14} strokeWidth={1.8} className="shrink-0" />
+                    <span className="flex-1 truncate text-left">{t("sidebar.search")}</span>
+                    <kbd className="ui-kbd hidden md:inline-flex">{isMac ? "⌘K" : "Ctrl K"}</kbd>
+                </button>
+                <button
+                    onClick={createAndNavigate}
+                    aria-label={t("sidebar.newNote")}
+                    data-tip={t("sidebar.newNote")}
+                    data-tip-keys="N"
+                    className="ui-btn ui-btn-secondary w-[30px] px-0 text-[var(--color-ink-muted)] hover:text-[var(--color-ink)] pointer-coarse:w-9"
+                >
+                    <SquarePen size={14} strokeWidth={1.8} />
                 </button>
             </div>
 
-            {/* New document */}
-            <div className="px-3 mt-1.5">
-                <NavRow
-                    variant="create"
-                    icon={<SquarePen size={16} strokeWidth={1.7} />}
-                    label={t("sidebar.newNote")}
-                    onClick={createAndNavigate}
-                />
-            </div>
-
             {/* Primary navigation */}
-            <div className="flex-1 min-h-32 overflow-y-auto scrollbar-hide">
-            <nav className="px-3 mt-3 space-y-0.5">
+            <div className="min-h-32 flex-1 overflow-y-auto scrollbar-hide">
+            <nav className="mt-3 space-y-px px-2.5">
                 <NavRow
-                    icon={<Library size={16} strokeWidth={1.7} />}
+                    icon={<Library size={15} strokeWidth={1.7} />}
                     label={t("sidebar.allNotes")}
+                    count={notes.length}
                     active={libraryActive && selectedFolderId === null}
                     onClick={() => browse("/")}
                 />
                 <NavRow
-                    icon={<Clock3 size={16} strokeWidth={1.7} />}
+                    icon={<Clock3 size={15} strokeWidth={1.7} />}
                     label={t("home.recentlyAccessed")}
                     active={location.pathname === "/recent"}
                     onClick={() => browse("/recent")}
                 />
                 <NavRow
-                    icon={<Star size={16} strokeWidth={1.7} fill={selectedFolderId === FAVORITES_VIEW_ID ? "currentColor" : "none"} />}
+                    icon={<Star size={15} strokeWidth={1.7} fill={selectedFolderId === FAVORITES_VIEW_ID ? "currentColor" : "none"} />}
                     label={t("sidebar.favorites")}
+                    count={favoriteCount}
                     active={libraryActive && selectedFolderId === FAVORITES_VIEW_ID}
                     onClick={() => browse("/", FAVORITES_VIEW_ID)}
                 />
+                {(sharedNotes.length > 0 || sharedFolders.length > 0 || incomingActive) && <>
+                    <NavRow
+                        icon={<Users size={15} strokeWidth={1.7} />}
+                        label={t("sidebar.sharedWithMe")}
+                        count={sharedNotes.length}
+                        dot={hasUnread ? t("collab.unread") : undefined}
+                        active={location.pathname === "/shared-with-me"}
+                        onClick={() => browse("/shared-with-me")}
+                    />
+                    {pinnedShared.length > 0 && (
+                        <div className="relative my-0.5 ml-[20px] space-y-px">
+                            {pinnedShared.map((item) => {
+                                const active = item.note ? sharedNoteActive && location.pathname === `/note/${item.note.id}` : false;
+                                const note = item.note && !item.note.folder ? item.note : null;
+                                return (
+                                    <button key={item.key}
+                                        onClick={() => { navigate(item.to); closeOnMobile(); }}
+                                        onContextMenu={note && adapter.leaveSharedNote ? (e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: sharedMenuItems(note) }); } : undefined}
+                                        aria-current={active ? "page" : undefined}
+                                        className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-100 focus-visible:-outline-offset-2 ${rowTone(active || (!!note && menuActiveId === note.id))}`}>
+                                        {item.icon}
+                                        <span className={`min-w-0 flex-1 truncate text-left ${item.unread ? "font-medium text-[var(--color-ink)]" : ""}`}>{item.label}</span>
+                                        {item.unread && <span role="img" aria-label={t("collab.unread")} className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />}
+                                    </button>
+                                );
+                            })}
+                        </div>
+                    )}
+                </>}
             </nav>
 
             {/* Folders */}
-            <div className="px-3 pt-5 pb-4">
-                <div className="flex items-center justify-between pl-2.5 pr-1 mb-1.5">
-                    <span className="text-[11.5px] font-medium tracking-[0.02em] text-[var(--color-ink-muted)]/90">{t("sidebar.folders")}</span>
+            <div className="px-2.5 pb-3 pt-5">
+                <div className="mb-1 flex h-6 items-center justify-between pl-2 pr-0.5">
+                    <span className="text-xs font-medium text-[var(--color-ink-muted)]">{t("sidebar.folders")}</span>
                     <button
                         onClick={startCreateFolder}
-                        className="sidebar-icon-button h-6 w-6"
+                        className="sidebar-icon-button size-6!"
                         aria-label={t("sidebar.newFolder")}
-                        title={t("sidebar.newFolder")}
+                        data-tip={t("sidebar.newFolder")}
                     >
                         <FolderPlus size={14} strokeWidth={1.7} />
                     </button>
                 </div>
 
-                <div className="space-y-0.5">
-                    {folders.map((folder) => {
+                <p className="sr-only" aria-live="polite">{announcement}</p>
+                <div className="space-y-px" onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setReorderAt(null); }}>
+                    {(() => {
+                        const isOpen = expandedFolders.has(UNCATEGORIZED_FOLDER_ID);
+                        const isSelected = selectedFolderId === UNCATEGORIZED_FOLDER_ID;
+                        return (
+                            <div className="relative" {...dropProps(null)}>
+                                <div className={`group relative flex h-8 items-center rounded-lg transition-colors duration-100 md:h-8 ${dropTarget === UNCATEGORIZED_FOLDER_ID ? dropTone : rowTone(isSelected)}`}>
+                                    <FolderToggle open={isOpen} onToggle={() => toggleFolder(UNCATEGORIZED_FOLDER_ID)} />
+                                    <button
+                                        onClick={() => browse("/", UNCATEGORIZED_FOLDER_ID)}
+                                        data-tip={t("sidebar.uncategorizedHint")}
+                                        aria-description={t("sidebar.uncategorizedHint")}
+                                        className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg pl-0.5 pr-2 text-left text-sm focus-visible:-outline-offset-2"
+                                    >
+                                        <span className="flex size-4 shrink-0 items-center justify-center text-[var(--color-ink-muted)]">
+                                            <FolderOpen size={15} strokeWidth={1.7} />
+                                        </span>
+                                        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+                                            <span className="truncate font-medium">{t("sidebar.uncategorized")}</span>
+                                            <LockKeyhole aria-hidden size={12} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />
+                                        </span>
+                                        {uncategorizedNotes.length > 0 && (
+                                            <span className={countTone}>{uncategorizedNotes.length}</span>
+                                        )}
+                                    </button>
+                                </div>
+                                <AnimatePresence initial={false}>
+                                    {isOpen && uncategorizedNotes.length > 0 && (
+                                        <motion.div key="uncategorized-notes" variants={collapse} initial="hidden" animate="show" exit="exit" className="overflow-hidden">
+                                            {noteRows(uncategorizedNotes)}
+                                        </motion.div>
+                                    )}
+                                </AnimatePresence>
+                                {isOpen && uncategorizedNotes.length === 0 && emptyFolder}
+                            </div>
+                        );
+                    })()}
+
+                    {folders.map((folder, folderIndex) => {
                         const folderNotes = notesByFolder.get(folder.id) ?? [];
                         const isOpen = expandedFolders.has(folder.id);
                         const isSelected = selectedFolderId === folder.id;
+                        const menuOpen = menuActiveId === folder.id;
                         return (
-                            <div key={folder.id} className="relative">
+                            <div key={folder.id} className="relative" {...dropProps(folder.id)}>
+                                {reorderAt === folderIndex && <span aria-hidden className="pointer-events-none absolute inset-x-1 -top-px z-10 h-0.5 rounded-full bg-[var(--color-accent)] forced-colors:bg-[Highlight]" />}
+                                {reorderAt === folders.length && folderIndex === folders.length - 1 && <span aria-hidden className="pointer-events-none absolute inset-x-1 -bottom-px z-10 h-0.5 rounded-full bg-[var(--color-accent)] forced-colors:bg-[Highlight]" />}
                                 <div
+                                    draggable={folders.length > 1 && editingId !== folder.id && canDrag}
+                                    onDragStart={(e) => {
+                                        draggedFolder.current = folder.id;
+                                        e.dataTransfer.effectAllowed = "move";
+                                        e.dataTransfer.setData(FOLDER_DRAG_TYPE, folder.id);
+                                        e.currentTarget.dataset.dragging = "";
+                                    }}
+                                    onDragEnd={(e) => { delete e.currentTarget.dataset.dragging; }}
                                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: folder.id, items: folderMenuItems(folder) }); }}
-                                    className={`group relative flex items-center pl-1.5 rounded-[8px] transition-colors ${
-                                        isSelected ? "bg-[var(--color-sidebar-active)]/70" : "hover:bg-[var(--color-sidebar-active)]/40"
-                                    }`}
+                                    className={`group relative flex h-8 items-center rounded-lg transition-colors duration-100 md:h-8 ${dropTarget === folder.id ? dropTone : rowTone(isSelected || menuOpen)}`}
                                 >
-                                    <button
-                                        onClick={() => toggleFolder(folder.id)}
-                                        className="w-4 h-8 flex items-center justify-center text-[var(--color-ink-muted)]/70 shrink-0"
-                                        aria-label={isOpen ? t("sidebar.collapseFolder") : t("sidebar.expandFolder")}
-                                        aria-expanded={isOpen}
-                                    >
-                                        {isOpen ? <ChevronDown size={12} strokeWidth={2} /> : <ChevronRight size={12} strokeWidth={2} />}
-                                    </button>
-                                    <button
-                                        onClick={() => browse("/", folder.id)}
-                                        className={`flex-1 min-w-0 flex items-center gap-2 py-[6px] text-[13px] text-left ${isSelected ? "text-[var(--color-ink)]" : "text-[var(--color-ink)]/85"}`}
-                                    >
-                                        <span
-                                            className="w-[18px] h-[18px] flex items-center justify-center shrink-0"
-                                            style={{ color: folder.color }}
-                                        >
-                                            <FolderIcon name={folder.icon} size={16} />
-                                        </span>
-                                        {editingId === folder.id ? (
+                                    <FolderToggle open={isOpen} onToggle={() => toggleFolder(folder.id)} />
+                                    {/* The rename field replaces the row button: inside it, Space would click the button. */}
+                                    {editingId === folder.id ? (
+                                        <div className="flex min-w-0 flex-1 items-center gap-2 pl-0.5 pr-1 text-sm">
+                                            <span className="flex size-4 shrink-0 items-center justify-center" style={{ color: folder.color }}>
+                                                <FolderIcon name={folder.icon} size={15} />
+                                            </span>
                                             <input
                                                 ref={editRef}
                                                 value={editValue}
+                                                aria-label={t("sidebar.renameFolder")}
                                                 onChange={(e) => setEditValue(e.target.value)}
                                                 onBlur={commitRename}
-                                                onKeyDown={(e) => { if (e.key === "Enter") commitRename(); if (e.key === "Escape") setEditingId(null); }}
-                                                onClick={(e) => e.stopPropagation()}
-                                                className="flex-1 min-w-0 bg-[var(--color-card)] border border-[var(--color-border-warm)] rounded-[6px] px-1.5 py-0.5 outline-none text-[13px] text-[var(--color-ink)] focus:border-[var(--color-accent)]"
+                                                onKeyDown={(e) => {
+                                                    if (isImeComposing(e)) return;
+                                                    if (e.key !== "Enter" && e.key !== "Escape") return;
+                                                    e.preventDefault(); // keep page shortcuts from also handling it
+                                                    if (e.key === "Enter") commitRename();
+                                                    else setEditingId(null);
+                                                }}
+                                                className="ui-input -ml-1.5 min-h-0 min-w-0 flex-1 rounded px-1.5 py-0 font-normal"
                                             />
-                                        ) : (
-                                            <span className={`truncate ${isSelected ? "font-medium" : ""}`}>{folder.name}</span>
-                                        )}
-                                    </button>
-                                    <span className={`flex items-center pr-1 transition-opacity ${menuActiveId === folder.id ? "opacity-100" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}`}>
-                                        <button
-                                            onClick={(e) => {
-                                                e.stopPropagation();
-                                                const rect = e.currentTarget.getBoundingClientRect();
-                                                openMenu({ x: rect.right - 208, y: rect.bottom + 4, id: folder.id, items: folderMenuItems(folder) });
-                                            }}
-                                            className="sidebar-icon-button"
-                                            aria-label={t("sidebar.moreActions")}
-                                            title={t("sidebar.moreActions")}
-                                            aria-expanded={menuActiveId === folder.id}
-                                        >
-                                            <MoreHorizontal size={15} strokeWidth={1.7} />
-                                        </button>
-                                    </span>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <button
+                                                onClick={() => browse("/", folder.id)}
+                                                onDoubleClick={() => startRename(folder.id, folder.name)}
+                                                className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg pl-0.5 pr-2 text-left text-sm focus-visible:-outline-offset-2"
+                                            >
+                                                <span className="flex size-4 shrink-0 items-center justify-center" style={{ color: folder.color }}>
+                                                    <FolderIcon name={folder.icon} size={15} />
+                                                </span>
+                                                <span className="flex-1 truncate font-medium">{folder.name}</span>
+                                                {folderNotes.length > 0 && (
+                                                    <span className={`${countTone} pointer-coarse:hidden group-hover:invisible group-focus-within:invisible ${menuOpen ? "invisible" : ""}`}>{folderNotes.length}</span>
+                                                )}
+                                            </button>
+                                            <button
+                                                onClick={(e) => {
+                                                    e.stopPropagation();
+                                                    const rect = e.currentTarget.getBoundingClientRect();
+                                                    openMenu({ x: rect.right - 208, y: rect.bottom + 4, id: folder.id, items: folderMenuItems(folder) });
+                                                }}
+                                                className={`sidebar-icon-button mr-1 size-6! pointer-fine:absolute pointer-fine:right-0 ${menuOpen ? "" : "pointer-fine:opacity-0 group-hover:opacity-100 group-focus-within:opacity-100"}`}
+                                                aria-label={t("sidebar.moreActions")}
+                                                aria-expanded={menuOpen}
+                                            >
+                                                <MoreHorizontal size={14} strokeWidth={1.7} />
+                                            </button>
+                                        </>
+                                    )}
                                 </div>
 
                                 <AnimatePresence initial={false}>
                                     {isOpen && folderNotes.length > 0 && (
-                                        <motion.div
-                                            key="folder-notes"
-                                            variants={collapse}
-                                            initial="hidden"
-                                            animate="show"
-                                            exit="exit"
-                                            className="overflow-hidden"
-                                        >
-                                            <div className="mt-0.5 mb-1 space-y-px">
-                                                {folderNotes.map((note) => (
-                                                    <button
-                                                        key={note.id}
-                                                        onClick={() => { navigate(`/note/${note.id}`); closeOnMobile(); }}
-                                                        onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: noteMenuItems(note.id, note.folder_id) }); }}
-                                                        className={`w-full flex items-center gap-2 pl-8 pr-2.5 py-[5px] rounded-[8px] text-[13px] transition-colors ${
-                                                            location.pathname === `/note/${note.id}`
-                                                                ? "bg-[var(--color-sidebar-active)] text-[var(--color-ink)] font-medium"
-                                                                : "text-[var(--color-ink)]/85 hover:bg-[var(--color-sidebar-active)]/60"
-                                                        }`}
-                                                    >
-                                                        <FileText size={14} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />
-                                                        <span className="truncate">{displayNoteTitle(note.title)}</span>
-                                                    </button>
-                                                ))}
-                                            </div>
+                                        <motion.div key="folder-notes" variants={collapse} initial="hidden" animate="show" exit="exit" className="overflow-hidden">
+                                            {noteRows(folderNotes)}
                                         </motion.div>
                                     )}
                                 </AnimatePresence>
-                                {isOpen && folderNotes.length === 0 && (
-                                    <p className="pl-8 my-1 text-[12px] text-[var(--color-ink-muted)]/70">{t("sidebar.emptyFolder")}</p>
-                                )}
+                                {isOpen && folderNotes.length === 0 && emptyFolder}
                             </div>
                         );
                     })}
                 </div>
 
-                {(() => {
-                    const isOpen = expandedFolders.has(UNCATEGORIZED_FOLDER_ID);
-                    const isSelected = selectedFolderId === UNCATEGORIZED_FOLDER_ID;
-                    return (
-                        <div className="relative">
-                            <div className={`group relative flex items-center pl-1.5 rounded-[8px] transition-colors ${
-                                isSelected ? "bg-[var(--color-sidebar-active)]/70" : "hover:bg-[var(--color-sidebar-active)]/40"
-                            }`}>
-                                <button
-                                    onClick={() => toggleFolder(UNCATEGORIZED_FOLDER_ID)}
-                                    className="w-4 h-8 flex items-center justify-center text-[var(--color-ink-muted)]/70 shrink-0"
-                                    aria-label={isOpen ? t("sidebar.collapseFolder") : t("sidebar.expandFolder")}
-                                    aria-expanded={isOpen}
-                                >
-                                    {isOpen ? <ChevronDown size={12} strokeWidth={2} /> : <ChevronRight size={12} strokeWidth={2} />}
-                                </button>
-                                <button
-                                    onClick={() => browse("/", UNCATEGORIZED_FOLDER_ID)}
-                                    className={`flex-1 min-w-0 flex items-center gap-2 py-[6px] text-[13px] text-left ${isSelected ? "text-[var(--color-ink)]" : "text-[var(--color-ink)]/85"}`}
-                                >
-                                    <span className="w-[18px] h-[18px] flex items-center justify-center shrink-0 text-[var(--color-ink-muted)]">
-                                        <FolderOpen size={16} strokeWidth={1.7} />
-                                    </span>
-                                    <span className={`truncate ${isSelected ? "font-medium" : ""}`}>{t("sidebar.uncategorized")}</span>
-                                </button>
-                            </div>
-                            <AnimatePresence initial={false}>
-                                {isOpen && uncategorizedNotes.length > 0 && (
-                                    <motion.div
-                                        key="uncategorized-notes"
-                                        variants={collapse}
-                                        initial="hidden"
-                                        animate="show"
-                                        exit="exit"
-                                        className="overflow-hidden"
-                                    >
-                                        <div className="mt-0.5 mb-1 space-y-px">
-                                            {uncategorizedNotes.map((note) => (
-                                                <button
-                                                    key={note.id}
-                                                    onClick={() => { navigate(`/note/${note.id}`); closeOnMobile(); }}
-                                                    onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: noteMenuItems(note.id, note.folder_id) }); }}
-                                                    className={`w-full flex items-center gap-2 pl-8 pr-2.5 py-[5px] rounded-[8px] text-[13px] transition-colors ${
-                                                        location.pathname === `/note/${note.id}`
-                                                            ? "bg-[var(--color-sidebar-active)] text-[var(--color-ink)] font-medium"
-                                                            : "text-[var(--color-ink)]/85 hover:bg-[var(--color-sidebar-active)]/60"
-                                                    }`}
-                                                >
-                                                    <FileText size={14} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />
-                                                    <span className="truncate">{displayNoteTitle(note.title)}</span>
-                                                </button>
-                                            ))}
-                                        </div>
-                                    </motion.div>
-                                )}
-                            </AnimatePresence>
-                            {isOpen && uncategorizedNotes.length === 0 && (
-                                <p className="pl-8 my-1 text-[12px] text-[var(--color-ink-muted)]/70">{t("sidebar.emptyFolder")}</p>
-                            )}
-                        </div>
-                    );
-                })()}
-
                 {folders.length === 0 && (
-                    <p className="px-2.5 text-[13px] leading-relaxed text-[var(--color-ink-muted)]/80">
+                    <p className="px-2 pt-1 text-xsss leading-relaxed text-[var(--color-ink-muted)]/80">
                         {t("sidebar.foldersHint")}
                     </p>
                 )}
@@ -485,81 +654,81 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             </div>
             {/* Account + footer */}
             <div className="shrink-0">
-                <div className="sidebar-divider" />
-                <div className="px-3 pb-2 space-y-0.5">
-                    {(adapter.getSharedByMe || sharedNotes.length > 0) && <>
+                <div className="space-y-px px-2.5 pb-1">
+                    {adapter.getSharedByMe && <>
                         <NavRow
-                            icon={<Share2 size={16} strokeWidth={1.7} />}
+                            icon={<Share2 size={15} strokeWidth={1.7} />}
                             label={t("sidebar.sharing")}
                             active={sharingActive && !sharingOpen}
                             expanded={sharingOpen}
                             onClick={() => setSharingOpen((open) => !open)}
                         />
                         {sharingOpen && (
-                            <div className="pl-5 space-y-0.5">
-                                {sharedNotes.length > 0 && <>
-                                    <NavRow
-                                        icon={<Users size={16} strokeWidth={1.7} />}
-                                        label={t("sidebar.sharedWithMe")}
-                                        active={sharedNoteActive && !incomingOpen}
-                                        expanded={incomingOpen}
-                                        onClick={() => setIncomingOpen((open) => !open)}
-                                    />
-                                    {incomingOpen && (
-                                        <div className="pl-5 max-h-32 overflow-y-auto scrollbar-hide space-y-px">
-                                            {sharedNotes.map((note) => (
-                                                <NavRow
-                                                    key={note.id}
-                                                    icon={<FileText size={14} strokeWidth={1.7} />}
-                                                    label={displayNoteTitle(note.title)}
-                                                    active={sharedNoteActive && location.pathname === `/note/${note.id}`}
-                                                    onClick={() => {
-                                                        navigate(`/note/${note.id}?shared=1`);
-                                                        closeOnMobile();
-                                                    }}
-                                                />
-                                            ))}
-                                        </div>
-                                    )}
-                                </>}
-                                {adapter.getSharedByMe && <>
-                                    <NavRow icon={<Share2 size={16} strokeWidth={1.7} />} label={t("sidebar.sharedByMe")}
+                            <div className="ml-[24px] space-y-px">
+                                    <NavRow icon={<Share2 size={15} strokeWidth={1.7} />} label={t("sidebar.sharedByMe")}
                                         active={location.pathname === "/shared-by-me"} onClick={() => browse("/shared-by-me")} />
-                                    <NavRow icon={<Globe size={16} strokeWidth={1.7} />} label={t("sidebar.published")}
+                                    <NavRow icon={<Globe size={15} strokeWidth={1.7} />} label={t("sidebar.published")}
                                         active={location.pathname === "/published"} onClick={() => browse("/published")} />
-                                </>}
                             </div>
                         )}
                     </>}
-                    <NavRow icon={<Trash2 size={16} strokeWidth={1.7} />}
-                        label={trashStatus === "ready" && trash.length ? t("sidebar.trashCount", { count: trash.length }) : t("sidebar.trash")}
+                    <NavRow icon={<Trash2 size={15} strokeWidth={1.7} />}
+                        label={t("sidebar.trash")}
+                        count={trashStatus === "ready" ? trash.length : 0}
                         active={location.pathname === "/trash"} onClick={() => browse("/trash")} />
                 </div>
-                <div className="flex flex-wrap items-center justify-between border-t border-[var(--color-border-warm)]/50">
+                <div className="sidebar-divider" />
+                <div className="flex flex-wrap items-center justify-between px-2.5 pb-2.5">
                     <AuthSection hasNotes={notes.length > 0} />
-                    <div className="pr-3 pb-3 pt-2 flex items-center gap-1">
+                    {user && (
                         <button
-                            onClick={() => window.dispatchEvent(new KeyboardEvent("keydown", { key: "k", metaKey: true }))}
+                            onClick={() => navigate("/settings")}
                             className="sidebar-icon-button"
-                            aria-label={t("sidebar.search")}
-                            title={t("sidebar.searchCommands", { shortcut: isMac ? "⌘K" : "Ctrl+K" })}
+                            aria-label={t("sidebar.settings")}
+                            data-tip={t("sidebar.settings")}
                         >
-                            <Search size={18} strokeWidth={1.7} />
+                            <Settings size={15} strokeWidth={1.7} />
                         </button>
-                        <DarkModeToggle />
-                        {user && !user.isAnonymous && (
-                            <button
-                                onClick={() => navigate("/settings")}
-                                className="sidebar-icon-button"
-                                aria-label={t("sidebar.settings")}
-                                title={t("sidebar.settings")}
-                            >
-                                <Settings size={18} strokeWidth={1.7} />
-                            </button>
-                        )}
-                    </div>
+                    )}
                 </div>
             </div>
+            <AnimatePresence>{sharingFolder && (
+                <Suspense key={sharingFolder.id} fallback={null}>
+                    <ShareDialog noteId={`folder:${sharingFolder.id}`} documentTitle={sharingFolder.name} showDocumentTitle onClose={() => setSharingFolder(null)} />
+                </Suspense>
+            )}</AnimatePresence>
+            <Dialog open={deleteOpen} onClose={() => setDeleteOpen(false)} title={t("sidebar.deleteFolder")} panelClassName="w-full max-w-[340px] overflow-hidden">
+                {pendingDelete && (
+                    <>
+                        <div className="space-y-1 p-3.5">
+                            <h2 className="text-[14px] font-semibold text-[var(--color-ink)] wrap-anywhere">{t("sidebar.deleteFolderQuestion", { name: pendingDelete.name })}</h2>
+                            <p className="text-[13px] leading-relaxed text-xssretty text-[var(--color-ink-muted)]">
+                                {notesByFolder.get(pendingDelete.id)?.length
+                                    ? t("sidebar.deleteFolderWithNotes", { count: notesByFolder.get(pendingDelete.id)!.length })
+                                    : t("sidebar.deleteFolderEmpty")}
+                            </p>
+                        </div>
+                        <div className="ui-dialog-foot">
+                            <button type="button" autoFocus onClick={() => setDeleteOpen(false)} className="ui-btn ui-btn-ghost">{t("common.cancel")}</button>
+                            <button type="button" onClick={() => { setDeleteOpen(false); void deleteFolder(pendingDelete.id); }} className="ui-btn ui-btn-danger">{t("common.delete")}</button>
+                        </div>
+                    </>
+                )}
+            </Dialog>
+            <Dialog open={leaveOpen} onClose={() => setLeaveOpen(false)} title={t("sidebar.leaveShared")} panelClassName="w-full max-w-[340px] overflow-hidden">
+                {pendingLeave && (
+                    <>
+                        <div className="space-y-1 p-3.5">
+                            <h2 className="text-[14px] font-semibold text-[var(--color-ink)] wrap-anywhere">{t("sidebar.leaveSharedQuestion", { name: displayNoteTitle(pendingLeave.title) })}</h2>
+                            <p className="text-[13px] leading-relaxed text-xssretty text-[var(--color-ink-muted)]">{t("sidebar.leaveSharedHint")}</p>
+                        </div>
+                        <div className="ui-dialog-foot">
+                            <button type="button" autoFocus onClick={() => setLeaveOpen(false)} className="ui-btn ui-btn-ghost">{t("common.cancel")}</button>
+                            <button type="button" onClick={() => void leaveShared(pendingLeave)} className="ui-btn ui-btn-danger">{t("sidebar.leaveSharedConfirm")}</button>
+                        </div>
+                    </>
+                )}
+            </Dialog>
         </aside>
     );
 }

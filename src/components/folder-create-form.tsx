@@ -1,37 +1,31 @@
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { createPortal } from "react-dom";
+import { lazy, Suspense, useLayoutEffect, useRef, useState } from "react";
+import { Dialog as RadixDialog } from "radix-ui";
 import { AnimatePresence, motion } from "motion/react";
 import { Check, ChevronRight, X } from "lucide-react";
 import { toast } from "sonner";
-import { useFolders } from "@/context/folders-context";
+import { DEFAULT_FOLDER_COLOR, FOLDER_COLORS, useFolders } from "@/context/folders-context";
 import { useT } from "@/i18n";
 import { sidePanel } from "@/lib/motion";
+import type { Folder } from "@/lib/adapter";
 import { FolderIcon } from "./folder-icon";
 
 const FolderIconPicker = lazy(() => import("./folder-icon-picker"));
 
-const colors = ["#EF4444", "#F59E0B", "#10B981", "#3B82F6", "#8B5CF6", "#EC4899", "#F97316", "#06B6D4"];
+const labelClassName = "ui-label";
+const inputClassName = "ui-input";
 
-const labelClassName = "block text-xs font-medium text-[var(--color-ink-muted)] mb-1.5";
-const inputClassName = "w-full rounded-lg border border-transparent bg-[var(--color-paper)] px-3 py-1.5 text-[13px] leading-5 text-[var(--color-ink)] placeholder:text-[var(--color-ink-muted)]/80 transition-[background-color,border-color,box-shadow] duration-150 hover:bg-[var(--color-sidebar-active)]/60 focus:bg-[var(--color-card)] focus:border-[var(--color-border-warm)] focus:outline-none focus:ring-2 focus:ring-[var(--color-ink)]/5";
-
-export function FolderCreateForm({ onClose }: { onClose: () => void }) {
+export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose: () => void }) {
     const t = useT();
-    const { createFolder } = useFolders();
-    const [name, setName] = useState("");
-    const [description, setDescription] = useState("");
-    const [icon, setIcon] = useState("folder");
+    const { createFolder, editFolder } = useFolders();
+    const [name, setName] = useState(folder?.name ?? "");
+    const [description, setDescription] = useState(folder?.description ?? "");
+    const [icon, setIcon] = useState(folder?.icon || "folder");
     const [iconPickerOpen, setIconPickerOpen] = useState(false);
     const iconButtonRef = useRef<HTMLButtonElement>(null);
     const panelRef = useRef<HTMLDivElement>(null);
     const [panelPosition, setPanelPosition] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
-    const [color, setColor] = useState(colors[0]);
+    const [color, setColor] = useState(folder?.color || DEFAULT_FOLDER_COLOR);
     const [busy, setBusy] = useState(false);
-
-    const closeIconPicker = useCallback(() => {
-        setIconPickerOpen(false);
-        iconButtonRef.current?.focus();
-    }, []);
 
     useLayoutEffect(() => {
         if (!iconPickerOpen) return;
@@ -50,12 +44,13 @@ export function FolderCreateForm({ onClose }: { onClose: () => void }) {
         return () => window.removeEventListener("resize", updatePosition);
     }, [iconPickerOpen]);
 
-    useEffect(() => {
-        if (iconPickerOpen) panelRef.current?.focus();
-    }, [iconPickerOpen]);
-
     async function submit() {
         if (!name.trim() || busy) return;
+        if (folder) {
+            void editFolder(folder.id, { name: name.trim(), color, description: description.trim(), icon });
+            onClose();
+            return;
+        }
         setBusy(true);
         try {
             await createFolder(name.trim(), color, description.trim(), icon);
@@ -67,7 +62,8 @@ export function FolderCreateForm({ onClose }: { onClose: () => void }) {
     }
 
     return (
-        <form onSubmit={(event) => { event.preventDefault(); void submit(); }} className="space-y-3">
+        <form onSubmit={(event) => { event.preventDefault(); void submit(); }} >
+            <div className="space-y-3 p-3.5">
             <label className="block">
                 <span className={labelClassName}>{t("sidebar.folderName")}</span>
                 <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder={t("sidebar.folderName")} className={inputClassName} />
@@ -75,63 +71,67 @@ export function FolderCreateForm({ onClose }: { onClose: () => void }) {
             <label className="block">
                 <span className={labelClassName}>{t("sidebar.folderDescription")}</span>
                 <textarea value={description} onChange={(event) => setDescription(event.target.value)} placeholder={t("sidebar.folderDescriptionPlaceholder")} rows={2}
-                    className={`${inputClassName} resize-none`} />
+                    className={`${inputClassName} block resize-none field-sizing-content min-h-[52px] max-h-32`} />
             </label>
             <fieldset>
                 <legend className={labelClassName}>{t("sidebar.folderIcon")}</legend>
-                <button ref={iconButtonRef} type="button" onClick={() => (iconPickerOpen ? closeIconPicker() : setIconPickerOpen(true))} aria-expanded={iconPickerOpen} aria-label={t("sidebar.selectedIcon", { name: icon })}
-                    className="group flex w-full items-center gap-2 rounded-lg border border-transparent bg-[var(--color-paper)] px-3 py-1.5 text-[13px] leading-5 text-[var(--color-ink)] transition-colors hover:bg-[var(--color-sidebar-active)]/60">
-                    <FolderIcon name={icon} size={16} />
+                <button ref={iconButtonRef} type="button" onClick={() => setIconPickerOpen(true)} aria-haspopup="dialog" aria-expanded={iconPickerOpen} aria-label={t("sidebar.selectedIcon", { name: icon })}
+                    className="ui-btn ui-btn-secondary group h-8 w-full justify-start gap-2 px-1.5 font-normal aria-expanded:border-[var(--color-accent)]">
+                    <span className="ui-tile size-5 rounded-[5px]" style={{ color, background: `color-mix(in srgb, ${color} 12%, transparent)` }}><FolderIcon name={icon} size={13} /></span>
                     <span className="flex-1 truncate text-left">{t("sidebar.chooseIcon")}</span>
-                    <ChevronRight size={14} aria-hidden="true" className="text-[var(--color-ink-muted)] transition-transform group-hover:translate-x-0.5" />
+                    <ChevronRight size={14} aria-hidden="true" className="text-[var(--color-ink-muted)] motion-safe:transition-transform group-hover:translate-x-0.5" />
                 </button>
-                {createPortal(
+                <RadixDialog.Root open={iconPickerOpen} onOpenChange={(open) => { if (!open) setIconPickerOpen(false); }}>
                     <AnimatePresence>
                         {iconPickerOpen && panelPosition && (
-                            <div className="fixed inset-0 z-[60]"
-                                onKeyDown={(event) => { if (event.key === "Escape") { event.stopPropagation(); closeIconPicker(); } }}>
-                                <div className="absolute inset-0" onClick={(event) => { event.stopPropagation(); closeIconPicker(); }} />
-                                <motion.div ref={panelRef} tabIndex={-1}
-                                    variants={sidePanel} initial="hidden" animate="show" exit="exit"
-                                    style={{ ...panelPosition, transformOrigin: "left top" }}
-                                    className="fixed flex flex-col rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] shadow-[var(--shadow-floating)] outline-none overflow-hidden"
-                                    onClick={(event) => event.stopPropagation()}>
-                                    <div className="flex items-center justify-between px-3 pt-2 pb-0.5">
-                                        <span className="text-xs font-medium text-[var(--color-ink-muted)]">{t("sidebar.folderIcon")}</span>
-                                        <button type="button" onClick={closeIconPicker} aria-label={t("common.close")}
-                                            className="p-1 -mr-1 rounded-[6px] text-[var(--color-ink-muted)] hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)] transition-colors">
-                                            <X size={14} strokeWidth={1.7} />
-                                        </button>
-                                    </div>
-                                    <Suspense fallback={<p className="px-3 py-6 text-sm text-[var(--color-ink-muted)]" role="status">{t("sidebar.iconsLoading")}</p>}>
-                                        <FolderIconPicker selected={icon} onSelect={(item) => { setIcon(item); closeIconPicker(); }} />
-                                    </Suspense>
-                                </motion.div>
-                            </div>
+                            <RadixDialog.Portal forceMount>
+                                <RadixDialog.Overlay asChild forceMount>
+                                    <div key="icon-overlay" className="fixed inset-0 z-[60]" />
+                                </RadixDialog.Overlay>
+                                <RadixDialog.Content asChild forceMount aria-describedby={undefined}
+                                    onOpenAutoFocus={(event) => { event.preventDefault(); panelRef.current?.focus(); }}
+                                    onCloseAutoFocus={(event) => { event.preventDefault(); iconButtonRef.current?.focus(); }}>
+                                    <motion.div key="icon-panel" ref={panelRef}
+                                        variants={sidePanel} initial="hidden" animate="show" exit="exit"
+                                        style={{ ...panelPosition, transformOrigin: "left top" }}
+                                        className="fixed z-[60] flex flex-col overflow-hidden rounded-[10px] border border-line bg-[var(--color-card)] shadow-[var(--shadow-floating)] outline-none">
+                                        <div className="flex h-9 shrink-0 items-center justify-between border-b border-[var(--color-border-warm)] pl-3 pr-1">
+                                            <RadixDialog.Title className="text-xs font-medium text-[var(--color-ink-muted)]">{t("sidebar.folderIcon")}</RadixDialog.Title>
+                                            <button type="button" onClick={() => setIconPickerOpen(false)} aria-label={t("common.close")}
+                                                className="ui-icon-btn size-6">
+                                                <X size={14} strokeWidth={1.7} />
+                                            </button>
+                                        </div>
+                                        <Suspense fallback={<p className="px-3 py-6 text-center text-xs text-[var(--color-ink-muted)]" role="status">{t("sidebar.iconsLoading")}</p>}>
+                                            <FolderIconPicker selected={icon} onSelect={(item) => { setIcon(item); setIconPickerOpen(false); }} />
+                                        </Suspense>
+                                    </motion.div>
+                                </RadixDialog.Content>
+                            </RadixDialog.Portal>
                         )}
-                    </AnimatePresence>,
-                    document.body
-                )}
+                    </AnimatePresence>
+                </RadixDialog.Root>
             </fieldset>
             <fieldset>
                 <legend className={labelClassName}>{t("sidebar.folderColor")}</legend>
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                    {colors.map((item) => {
+                    {FOLDER_COLORS.map((item) => {
                         const active = color === item;
                         return (
-                            <button key={item} type="button" onClick={() => setColor(item)} aria-label={t("sidebar.chooseColor", { color: item })} aria-pressed={active}
-                                className={`flex h-6 w-6 items-center justify-center rounded-full transition-all duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[var(--color-ink)] ${active ? "scale-110" : "opacity-85 hover:scale-105 hover:opacity-100"}`}
-                                style={{ backgroundColor: item }}>
+                            <button key={item} type="button" onClick={() => setColor(item)} aria-label={item === DEFAULT_FOLDER_COLOR ? t("sidebar.defaultColor") : t("sidebar.chooseColor", { color: item })} aria-pressed={active}
+                                className={`flex size-6 items-center justify-center rounded-full transition-[scale,box-shadow] duration-150 focus-visible:outline-offset-4 motion-safe:active:scale-90 ${active ? "" : "motion-safe:hover:scale-110"}`}
+                                style={{ backgroundColor: item, boxShadow: active ? `0 0 0 2px var(--color-card), 0 0 0 3.5px ${item}` : "inset 0 0 0 1px rgba(0,0,0,0.1)" }}>
                                 {active && <Check size={12} strokeWidth={3} className="text-white drop-shadow-[0_1px_1px_rgba(0,0,0,0.2)]" aria-hidden="true" />}
                             </button>
                         );
                     })}
                 </div>
             </fieldset>
-            <div className="flex justify-end gap-1.5 pt-1">
-                <button type="button" onClick={onClose} className="rounded-lg px-3 py-1.5 text-[13px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]">{t("common.cancel")}</button>
+            </div>
+            <div className="ui-dialog-foot">
+                <button type="button" onClick={onClose} className="ui-btn ui-btn-ghost">{t("common.cancel")}</button>
                 <button type="submit" disabled={!name.trim() || busy}
-                    className="rounded-lg bg-[var(--color-ink)] px-3.5 py-1.5 text-[13px] font-medium text-[var(--color-paper)] transition-all hover:opacity-90 active:scale-[0.98] disabled:cursor-not-allowed disabled:bg-[var(--color-sidebar-active)] disabled:text-[var(--color-ink-muted)] disabled:opacity-100">{t("sidebar.create")}</button>
+                    className="ui-btn ui-btn-primary">{t(folder ? "common.save" : "sidebar.create")}</button>
             </div>
         </form>
     );

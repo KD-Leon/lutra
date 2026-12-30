@@ -1,7 +1,10 @@
-import { createContext, useContext, useEffect, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
+import { toast } from "sonner";
 import { useAdapter } from "./adapter-context";
 import { useAuth } from "./auth-context";
+import { useNotesActions } from "./notes-context";
 import type { Folder } from "@/lib/adapter";
+import { t } from "@/i18n";
 
 /** Virtual views stored in `selectedFolderId` alongside real folder ids. */
 export const FAVORITES_VIEW_ID = "__favorites__";
@@ -11,16 +14,24 @@ export function isSystemFolderId(id: string | null | undefined): boolean {
     return id === FAVORITES_VIEW_ID || id === UNCATEGORIZED_FOLDER_ID;
 }
 
+export const DEFAULT_FOLDER_COLOR = "#8A8F98";
+export const FOLDER_COLORS = [DEFAULT_FOLDER_COLOR, "#EF4444", "#F59E0B", "#10B981", "#3B82F6", "#8B5CF6", "#EC4899", "#F97316", "#06B6D4"];
+
+export type FolderEdit = Partial<Pick<Folder, "name" | "description" | "color" | "icon">>;
+
 type FoldersContextType = {
     folders: Folder[];
     selectedFolderId: string | null;
     loading: boolean;
+    deletedFolderIds: ReadonlySet<string>;
     selectFolder: (id: string | null) => void;
-    createFolder: (name: string, color: string, description?: string, icon?: string) => Promise<void>;
+    createFolder: (name: string, color: string, description?: string, icon?: string) => Promise<Folder>;
     deleteFolder: (id: string) => Promise<void>;
     renameFolder: (id: string, name: string) => Promise<void>;
     updateFolderDescription: (id: string, description: string) => Promise<void>;
     updateFolderColor: (id: string, color: string) => Promise<void>;
+    editFolder: (id: string, changes: FolderEdit) => Promise<void>;
+    moveFolder: (id: string, index: number) => Promise<void>;
 };
 
 const FoldersContext = createContext<FoldersContextType | null>(null);
@@ -28,15 +39,23 @@ const FoldersContext = createContext<FoldersContextType | null>(null);
 export function FoldersProvider({ children }: { children: ReactNode }) {
     const { user, loading: authLoading } = useAuth();
     const adapter = useAdapter();
+    const { releaseFolder } = useNotesActions();
+    const [deletedFolderIds, setDeletedFolderIds] = useState<ReadonlySet<string>>(new Set());
     const [folders, setFolders] = useState<Folder[]>([]);
+    // Saves read the latest folders from here: a state updater may run too late to supply them.
+    const foldersRef = useRef<Folder[]>(folders);
+    const applyFolders = useCallback((next: Folder[]) => {
+        foldersRef.current = next;
+        setFolders(next);
+    }, []);
     const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
 
     const fetchFolders = useCallback(async () => {
         const data = await adapter.getFolders();
-        setFolders(data);
+        applyFolders(data);
         setLoading(false);
-    }, [adapter]);
+    }, [adapter, applyFolders]);
 
     useEffect(() => {
         if (!user) {
@@ -49,7 +68,7 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
             if (adapter.getCachedFolders) {
                 const cached = await adapter.getCachedFolders();
                 if (!cancelled && cached.length > 0) {
-                    setFolders(cached);
+                    applyFolders(cached);
                     setLoading(false);
                 }
             }
@@ -57,64 +76,134 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
         })();
 
         return () => { cancelled = true; };
-    }, [user, authLoading, fetchFolders, adapter]);
+    }, [user, authLoading, fetchFolders, adapter, applyFolders]);
+
+    // Live refreshes wait for local writes so a stale list cannot undo them.
+    const writes = useRef(0);
+    const stale = useRef(false);
+    const refreshRef = useRef<() => void>(() => {});
+    const track = useCallback(async <T,>(write: Promise<T>): Promise<T> => {
+        writes.current++;
+        try {
+            return await write;
+        } finally {
+            writes.current--;
+            if (!writes.current && stale.current) refreshRef.current();
+        }
+    }, []);
+
+    useEffect(() => {
+        if (!user) return;
+        let cancelled = false;
+        let seq = 0;
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const refresh = async () => {
+            if (writes.current) { stale.current = true; return; }
+            stale.current = false;
+            const mine = ++seq;
+            const before = foldersRef.current;
+            const data = await adapter.getFolders({ strict: true }).catch(() => null);
+            if (cancelled || !data || mine !== seq) return;
+            if (writes.current || foldersRef.current !== before) {
+                if (writes.current) stale.current = true;
+                else schedule();
+                return;
+            }
+            applyFolders(data);
+            setLoading(false);
+            const kept = new Set(data.map((f) => f.id));
+            const gone = before.filter((f) => !kept.has(f.id)).map((f) => f.id);
+            if (gone.length) {
+                setDeletedFolderIds((prev) => new Set([...prev, ...gone]));
+                setSelectedFolderId((id) => id && gone.includes(id) ? null : id);
+                for (const id of gone) void releaseFolder(id);
+            }
+        };
+        const schedule = () => {
+            clearTimeout(timer);
+            timer = setTimeout(() => { void refresh(); }, 150);
+        };
+        refreshRef.current = schedule;
+        window.addEventListener("kern:folders-changed", schedule);
+        return () => {
+            cancelled = true;
+            clearTimeout(timer);
+            refreshRef.current = () => {};
+            window.removeEventListener("kern:folders-changed", schedule);
+        };
+    }, [user, adapter, applyFolders, releaseFolder]);
 
     const createFolder = useCallback(async (name: string, color: string, description = "", icon = "folder") => {
         const folder: Folder = {
             id: crypto.randomUUID(),
             name, color, description, icon,
-            sort_order: folders.length,
+            sort_order: foldersRef.current.reduce((max, f) => Math.max(max, (f.sort_order ?? 0) + 1), 0),
             created_at: Date.now(), updated_at: Date.now(),
         };
-        await adapter.saveFolder(folder);
-        setFolders((prev) => [...prev, folder]);
-    }, [adapter, folders.length]);
+        await track(adapter.saveFolder(folder));
+        applyFolders([...foldersRef.current.filter((f) => f.id !== folder.id), folder]);
+        return folder;
+    }, [adapter, applyFolders, track]);
 
     const deleteFolder = useCallback(async (id: string) => {
         if (isSystemFolderId(id)) return;
-        setFolders((prev) => prev.filter((f) => f.id !== id));
+        const index = foldersRef.current.findIndex((f) => f.id === id);
+        const removed = foldersRef.current[index];
+        applyFolders(foldersRef.current.filter((f) => f.id !== id));
         if (selectedFolderId === id) setSelectedFolderId(null);
-        await adapter.deleteFolder(id);
-    }, [adapter, selectedFolderId]);
+        try {
+            await track(adapter.deleteFolder(id));
+        } catch {
+            toast.error(t("errors.adapter.deleteFolder"));
+            if (removed && !foldersRef.current.some((f) => f.id === id)) applyFolders([...foldersRef.current.slice(0, index), removed, ...foldersRef.current.slice(index)]);
+            return;
+        }
+        // The server moved this folder's notes to uncategorized.
+        setDeletedFolderIds((prev) => new Set(prev).add(id));
+        await releaseFolder(id);
+    }, [adapter, applyFolders, selectedFolderId, releaseFolder, track]);
 
-    const renameFolder = useCallback(async (id: string, name: string) => {
-        let updated: Folder | undefined;
-        setFolders((prev) =>
-            prev.map((f) => {
-                if (f.id === id) { updated = { ...f, name, updated_at: Date.now() }; return updated; }
-                return f;
-            })
-        );
-        if (updated) await adapter.saveFolder(updated);
-    }, [adapter]);
+    const updateFolder = useCallback(async (id: string, changes: FolderEdit) => {
+        const current = foldersRef.current.find((f) => f.id === id);
+        if (!current) return;
+        const updated: Folder = { ...current, ...changes, updated_at: Date.now() };
+        applyFolders(foldersRef.current.map((f) => (f.id === id ? updated : f)));
+        try {
+            await track(adapter.saveFolder(updated));
+        } catch {
+            toast.error(t("errors.adapter.saveFolder"));
+            // Only undo our own edit; a newer one may have replaced it meanwhile.
+            applyFolders(foldersRef.current.map((f) => (f === updated ? current : f)));
+        }
+    }, [adapter, applyFolders, track]);
 
-    const updateFolderDescription = useCallback(async (id: string, description: string) => {
-        let updated: Folder | undefined;
-        setFolders((prev) =>
-            prev.map((f) => {
-                if (f.id === id) { updated = { ...f, description, updated_at: Date.now() }; return updated; }
-                return f;
-            })
-        );
-        if (updated) await adapter.saveFolder(updated);
-    }, [adapter]);
+    const renameFolder = useCallback((id: string, name: string) => updateFolder(id, { name }), [updateFolder]);
+    const updateFolderDescription = useCallback((id: string, description: string) => updateFolder(id, { description }), [updateFolder]);
+    const updateFolderColor = useCallback((id: string, color: string) => updateFolder(id, { color }), [updateFolder]);
 
-    const updateFolderColor = useCallback(async (id: string, color: string) => {
-        let updated: Folder | undefined;
-        setFolders((prev) =>
-            prev.map((f) => {
-                if (f.id === id) { updated = { ...f, color, updated_at: Date.now() }; return updated; }
-                return f;
-            })
-        );
-        if (updated) await adapter.saveFolder(updated);
-    }, [adapter]);
+    const moveFolder = useCallback(async (id: string, index: number) => {
+        const before = foldersRef.current;
+        const from = before.findIndex((f) => f.id === id);
+        const to = Math.max(0, Math.min(index, before.length - 1));
+        if (from < 0 || from === to) return;
+        const next = before.filter((f) => f.id !== id);
+        next.splice(to, 0, before[from]!);
+        const ordered = next.map((f, i) => ({ ...f, sort_order: i }));
+        applyFolders(ordered);
+        try {
+            await track(adapter.reorderFolders(ordered.map((f) => f.id)));
+        } catch {
+            toast.error(t("errors.adapter.saveFolder"));
+            if (foldersRef.current === ordered) applyFolders(before);
+        }
+    }, [adapter, applyFolders, track]);
 
     return (
         <FoldersContext.Provider value={{
-            folders, selectedFolderId, loading,
+            folders, selectedFolderId, loading, deletedFolderIds,
             selectFolder: setSelectedFolderId,
             createFolder, deleteFolder, renameFolder, updateFolderDescription, updateFolderColor,
+            editFolder: updateFolder, moveFolder,
         }}>
             {children}
         </FoldersContext.Provider>

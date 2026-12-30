@@ -46,7 +46,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { BrandMark } from "@/components/brand";
-import { AiProviderDialog, CopyLine } from "@/components/ai-provider-dialog";
+import { AiProviderDialog, BridgeAppLink, CopyLine } from "@/components/ai-provider-dialog";
 import { NoteProposalCard } from "@/components/note-proposal-card";
 import { Select } from "@/components/select";
 import type { NoteReviewHandle } from "@/components/note-review";
@@ -67,7 +67,8 @@ import {
 	type AiProviderConfig,
 	type AiProviderConfigResult,
 } from "@/lib/ai-provider-config";
-import { BRIDGE_ADDRESS, connectLocal, pickAgent, type LocalAgent, type LocalConnection } from "@/lib/local-ai";
+import { BRIDGE_ADDRESS, pickAgent, type LocalAgent, type LocalConnection } from "@/lib/local-ai";
+import { useLocalConnection } from "@/lib/use-local-connection";
 import type { NoteProposal } from "@/lib/note-edits";
 import type { AgentStep } from "@/lib/ai-agent-tools";
 
@@ -716,28 +717,6 @@ function ConfiguredChat({
 	);
 }
 
-/** Finds the agents on this computer, and keeps looking until they answer. */
-function useLocalAgents(enabled: boolean): LocalConnection | null {
-	const [connection, setConnection] = useState<LocalConnection | null>(null);
-	useEffect(() => {
-		if (!enabled) return;
-		let stopped = false;
-		let timer: ReturnType<typeof setTimeout>;
-		const look = async () => {
-			const result = await connectLocal();
-			if (stopped) return;
-			setConnection(result);
-			if (result.status === "problem") timer = setTimeout(look, 3000);
-		};
-		void look();
-		return () => {
-			stopped = true;
-			clearTimeout(timer);
-		};
-	}, [enabled]);
-	return connection;
-}
-
 function SetupState({
 	connection,
 	onOpenSettings,
@@ -764,6 +743,7 @@ function SetupState({
 							<CopyLine
 								text={`curl -fsSL --create-dirs ${origin}/lutra-bridge.mjs -o ~/.lutra-bridge/lutra-bridge.mjs && node ~/.lutra-bridge/lutra-bridge.mjs ${origin}`}
 							/>
+							{problem !== "browser_blocked" && problem !== "no_models" && <BridgeAppLink className="mt-3" />}
 							<p aria-live="polite" className="mt-3 text-xs leading-relaxed text-[var(--color-ink-muted)]">
 								{t(problem === "not_running" ? "ai.setup.waiting" : `ai.bridge.problems.${problem}`)}
 							</p>
@@ -792,11 +772,13 @@ export function AiAssistant({
 	noteTitle,
 	editorContext,
 	onClose,
+	active,
 }: {
 	userId: string;
 	noteTitle?: string;
 	editorContext: RefObject<EditorAiContext | null>;
 	onClose: () => void;
+	active: boolean;
 }) {
 	const t = useT();
 	const [configState, setConfigState] = useState<AiProviderConfigResult>(() =>
@@ -808,7 +790,8 @@ export function AiAssistant({
 
 	const saved = configState.status === "configured" ? configState.config : null;
 	const usesAgents = !saved || Boolean(saved.via);
-	const connection = useLocalAgents(usesAgents);
+	// The settings dialog looks for the bridge itself, so only one of them polls.
+	const connection = useLocalConnection(usesAgents && active && settings === null);
 	const agents = usesAgents && connection?.status === "connected" ? connection.agents : null;
 	const config = usesAgents
 		? (agentConfigFrom(agents, saved?.model ?? "") ?? (saved?.via ? saved : null))

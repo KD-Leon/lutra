@@ -1,4 +1,5 @@
 import { createContext, useContext } from "react";
+import type { Folder } from "@/lib/adapter";
 
 export interface LayoutControls {
     sidebarVisible: boolean;
@@ -6,6 +7,7 @@ export interface LayoutControls {
     closeSidebar: () => void;
     newFolderOpen: boolean;
     setNewFolderOpen: (open: boolean) => void;
+    editFolder: (folder: Folder) => void;
 }
 
 export const LayoutContext = createContext<LayoutControls | null>(null);

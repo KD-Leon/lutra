@@ -27,7 +27,7 @@ export function SaveIndicator({ saveState }: { saveState: SaveState }) {
     }
 
     return (
-        <div className="flex items-center gap-1.5 text-[11px] text-[var(--color-ink-muted)] transition-opacity duration-300">
+        <div className="flex items-center gap-1.5 rounded-md bg-[var(--color-card)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-muted)] transition-opacity duration-300">
             <span className={`w-1.5 h-1.5 rounded-full ${dotColor} ${saveState === "saving" ? "animate-pulse" : ""}`} />
             <span>{label}</span>
             {sublabel && (
@@ -44,8 +44,8 @@ export function OfflineBanner() {
     if (online) return null;
 
     return (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--color-card)] border border-[var(--color-border-warm)] shadow-lg text-[12px] text-[var(--color-ink-muted)] animate-in-up">
-            <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+        <div role="status" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-[10px] border border-line bg-[var(--color-card)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] shadow-floating animate-in-up">
+            <span className="size-1.5 rounded-full bg-amber-500 motion-safe:animate-pulse" />
             <span>{t("editor.save.offlineBanner")}</span>
         </div>
     );
@@ -57,7 +57,7 @@ export function StorageBadge({ syncMode }: { syncMode?: "cloud" | "local" }) {
 
     if (!online) {
         return (
-            <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600">
+            <span className="ui-badge mr-1 bg-amber-500/10 text-amber-700 dark:text-amber-400">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <path d="M1 1l22 22M16.72 11.06A10.94 10.94 0 0 1 19 12.55M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.56 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M8.53 16.11a6 6 0 0 1 6.95 0M12 20h.01" />
                 </svg>
@@ -68,7 +68,7 @@ export function StorageBadge({ syncMode }: { syncMode?: "cloud" | "local" }) {
 
     if (syncMode === "local") {
         return (
-            <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-[var(--color-sidebar-active)] text-[var(--color-ink-muted)]">
+            <span className="ui-badge mr-1">
                 <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
                     <rect x="2" y="2" width="20" height="8" rx="2" /><rect x="2" y="14" width="20" height="8" rx="2" />
                 </svg>

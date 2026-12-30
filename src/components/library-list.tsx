@@ -1,10 +1,14 @@
 import { useState, type ReactNode } from "react";
-import { FileText, Loader2, type LucideIcon } from "lucide-react";
+import { Loader2, type LucideIcon } from "lucide-react";
 import { useT } from "@/i18n";
+import { usePageTitle } from "@/lib/use-page-title";
+import { noteDragProps } from "@/lib/note-drag";
 import { Dialog } from "./dialog";
 
-export function LibraryList({ title, status, count, empty, icon: Icon, retry, action, children }: {
+export function LibraryList({ title, description, status, count, empty, icon: Icon, retry, action, children, emptyHint }: {
+    emptyHint?: string;
     title: string;
+    description?: string;
     status: "loading" | "error" | "ready";
     count: number;
     empty: string;
@@ -14,68 +18,108 @@ export function LibraryList({ title, status, count, empty, icon: Icon, retry, ac
     children: ReactNode;
 }) {
     const t = useT();
+    usePageTitle(title);
     return (
-        <section className="mx-auto max-w-[1080px] px-5 py-7 sm:px-10 sm:py-9">
-            <header className="flex items-center justify-between gap-3 mb-6">
-                <div className="flex-1">
-                    <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-ink)]">{title}</h1>
-                    {status === "ready" && <p className="mt-1.5 text-xs text-[var(--color-ink-muted)]">{t(count === 1 ? "home.mobile.noteCount.one" : "home.mobile.noteCount.other", { count })}</p>}
+        <section className="ui-page library-page">
+            <header className="mb-4 flex min-h-[30px] flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 flex-auto items-center gap-2">
+                    <h1 className="ui-page-title truncate">{title}</h1>
+                    {status === "ready" && <>
+                        <span className="ui-count" aria-hidden>{count}</span>
+                        <span className="sr-only">{t(count === 1 ? "home.mobile.noteCount.one" : "home.mobile.noteCount.other", { count })}</span>
+                    </>}
                 </div>
                 {status === "ready" && action}
             </header>
+            {description && <p className="-mt-2 mb-4 text-xs text-[var(--color-ink-muted)]">{description}</p>}
             {status === "loading" ? (
-                <p role="status" className="flex items-center justify-center gap-2 py-24 text-sm text-[var(--color-ink-muted)]"><Loader2 size={16} className="animate-spin" />{t("common.loading")}</p>
+                <p role="status" className="flex items-center justify-center gap-2 py-24 text-[13px] text-[var(--color-ink-muted)]"><Loader2 size={14} className="motion-safe:animate-spin" />{t("common.loading")}</p>
             ) : status === "error" ? (
-                <div role="alert" className="py-24 text-center text-sm">
+                <div role="alert" className="py-24 text-center text-[13px]">
                     <p className="mb-3 text-[var(--color-ink-muted)]">{t("home.loadFailed")}</p>
                     <ListAction label={t("common.retry")} onClick={retry} />
                 </div>
             ) : count === 0 ? (
-                <div className="py-24 text-center text-[var(--color-ink-muted)]">
-                    <Icon size={32} strokeWidth={1.4} className="mx-auto mb-4" />
-                    <p className="text-sm">{empty}</p>
-                </div>
+                <LibraryEmpty icon={Icon} title={empty} hint={emptyHint} />
             ) : (
-                <ul className="divide-y divide-[var(--color-border-warm)] rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-card)] px-4 sm:px-5 shadow-[var(--shadow-hairline)]">{children}</ul>
+                <ul className="library-list">{children}</ul>
             )}
         </section>
     );
 }
 
-export function LibraryRow({ title, detail, date, onOpen, children }: {
-    title: string; detail?: string; date?: string; onOpen?: () => void; children?: ReactNode;
+export function LibraryEmpty({ icon: Icon, title, hint }: { icon: LucideIcon; title: string; hint?: ReactNode }) {
+    return (
+        <div className="flex flex-col items-center py-24 text-center">
+            <span className="library-empty-icon"><Icon size={18} strokeWidth={1.6} /></span>
+            <p className="text-sm font-medium text-[var(--color-ink)]">{title}</p>
+            {hint && <p className="mt-1 text-sm text-[var(--color-ink-muted)]">{hint}</p>}
+        </div>
+    );
+}
+
+export function LibraryRow({ title, detail, date, icon, unread, metadata, onOpen, children, noteId, index, selected }: {
+    title: string;
+    detail?: string;
+    date?: string;
+    icon?: ReactNode;
+    unread?: boolean;
+    metadata?: ReactNode;
+    onOpen?: () => void;
+    children?: ReactNode;
+    noteId?: string;
+    index?: number;
+    selected?: boolean;
 }) {
+    const t = useT();
     const content = <>
-        <FileText size={19} strokeWidth={1.6} className="shrink-0 text-[var(--color-ink-muted)]" />
+        {icon ?? <span className="library-sheet" aria-hidden />}
         <span className="min-w-0 flex-1">
-            <span className="block truncate text-sm font-medium group-hover:underline underline-offset-4" title={title}>{title}</span>
-            {detail && <span className="block truncate mt-1 text-xs text-[var(--color-ink-muted)]" title={detail}>{detail}</span>}
-            {date && <span className="block mt-1 text-xs text-[var(--color-ink-muted)] sm:hidden">{date}</span>}
+            <span className="flex items-center gap-2">
+                <span className="truncate text-sm font-semibold" title={title}>{title}</span>
+                {unread && <span role="img" aria-label={t("collab.unread")} className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />}
+            </span>
+            {(date || detail) && <span className="library-meta mt-1 text-xs text-[var(--color-ink-muted)]">
+                {date && <span className="shrink-0 tabular-nums">{date}</span>}
+                {detail && <span className="truncate" title={detail}>{detail}</span>}
+            </span>}
+            {metadata && <span className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-[var(--color-ink-muted)]">{metadata}</span>}
         </span>
     </>;
-    const layout = "flex items-center gap-3 min-w-0 flex-1 text-left";
+    const layout = "flex min-w-0 flex-1 items-center gap-[inherit] text-left";
     return (
-        <li className="flex flex-wrap items-center gap-3 py-4 sm:gap-5">
-            {onOpen ? <button className={`${layout} group`} onClick={onOpen}>{content}</button> : <div className={layout}>{content}</div>}
-            {date && <span className="hidden sm:block text-xs tabular-nums text-[var(--color-ink-muted)]">{date}</span>}
-            {children && <div className="flex gap-2 max-sm:w-full max-sm:pl-8">{children}</div>}
+        <li className="library-row relative" data-note-id={noteId} data-note-index={index} data-selected={selected || undefined}>
+            {onOpen
+                ? <button type="button" {...(noteId && noteDragProps(noteId))} className={`library-open ${layout} outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-[var(--color-accent)]`} onClick={onOpen}>{content}</button>
+                : <div className={layout}>{content}</div>}
+            {children && <div className="relative flex items-center gap-1">{children}</div>}
         </li>
     );
 }
 
-export function ListAction({ label, onClick, confirm, disabled, danger }: {
-    label: string; onClick: () => void; confirm?: string; disabled?: boolean; danger?: boolean;
+export function ListAction({ label, onClick, confirm, disabled, danger, icon, leading, variant }: {
+    variant?: "quiet" | "soft";
+    leading?: ReactNode;
+    label: string; onClick: () => void; confirm?: string; disabled?: boolean; danger?: boolean; icon?: ReactNode;
 }) {
     const t = useT();
     const [open, setOpen] = useState(false);
-    const style = `rounded-lg border border-[var(--color-border-warm)] px-3 py-2 text-xs font-medium hover:bg-[var(--color-sidebar-active)]/60 disabled:opacity-50 ${danger ? "text-[var(--color-danger)]" : "text-[var(--color-ink)]"}`;
+    const buttonStyle = {
+        soft: "ui-btn ui-btn-soft",
+        quiet: "ui-btn ui-btn-ghost",
+        default: `ui-btn ui-btn-sm ui-btn-secondary ${danger ? "text-[var(--color-danger)]" : ""}`,
+    };
     return <>
-        <button className={style} disabled={disabled} onClick={() => confirm ? setOpen(true) : onClick()}>{label}</button>
-        {open && <Dialog open onClose={() => setOpen(false)} title={label} panelClassName="max-w-sm w-full p-5">
-            <p className="text-sm break-words">{confirm}</p>
-            <div className="flex gap-2 justify-end mt-5">
-                <button className="text-sm px-3 text-[var(--color-ink-muted)]" onClick={() => setOpen(false)}>{t("common.cancel")}</button>
-                <button className={style} disabled={disabled} onClick={() => { setOpen(false); onClick(); }}>{label}</button>
+        <button type="button" className={icon ? "ui-icon-btn" : buttonStyle[variant ?? "default"]}
+            aria-label={icon ? label : undefined} data-tip={icon ? label : undefined} data-danger={danger && variant !== "quiet" && icon ? "" : undefined}
+            disabled={disabled} onClick={() => confirm ? setOpen(true) : onClick()}>
+            {icon ?? <>{leading}{label}</>}
+        </button>
+        {open && <Dialog open onClose={() => setOpen(false)} title={label} panelClassName="w-full max-w-[340px] overflow-hidden">
+            <p className="p-3.5 text-[13px] leading-relaxed break-words text-[var(--color-ink)]">{confirm}</p>
+            <div className="ui-dialog-foot">
+                <button className="ui-btn ui-btn-ghost" onClick={() => setOpen(false)}>{t("common.cancel")}</button>
+                <button className={`ui-btn ${danger ? "ui-btn-danger" : "ui-btn-primary"}`} disabled={disabled} onClick={() => { setOpen(false); onClick(); }}>{label}</button>
             </div>
         </Dialog>}
     </>;

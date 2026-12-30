@@ -1,30 +1,27 @@
 import { AiToolsSection } from "@/components/ai-tools-section";
-import { AI_ENABLED } from "@/lib/ai-enabled";
+import { DataSection } from "@/components/data-section";
 import { Card, Group, Row, SecondaryButton } from "@/components/settings-ui";
 import { LutraDialog } from "@/components/lutra-credentials";
 import { lutraAvatar, lutraNumber } from "@/lib/lutra-account";
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useNavigate } from "react-router";
 import {
-    ArrowLeft,
     Bot,
     Check,
+    Database,
     ExternalLink,
+    Fingerprint,
     Globe,
-    KeyRound,
-    Languages,
     Loader2,
-    LogOut,
+    Monitor,
     Moon,
     Palette,
     Plus,
     RotateCw,
-    Rows3,
     Sun,
     Trash2,
-    Type,
     UserRound,
-    UserX,
+    X,
 } from "lucide-react";
 import { toast } from "sonner";
 import { Dialog } from "@/components/dialog";
@@ -32,12 +29,14 @@ import { authClient } from "@/lib/auth-client";
 import { useAuth } from "@/context/auth-context";
 import { useAdapter } from "@/context/adapter-context";
 import type { Profile } from "@/lib/adapter";
-import { setDarkMode, useIsDark } from "@/lib/dark-mode";
+import { setTheme, useThemeMode, type ThemeMode } from "@/lib/dark-mode";
 import { setLanguage, useLanguage, useT } from "@/i18n";
 import type { Language } from "@/i18n";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { WallpaperPicker } from "@/components/note-style-panel";
+import { EDITOR_FONT_KEY, EDITOR_WALLPAPER_KEY, SYNC_WALLPAPER_KEY, syncedWallpaper, readEditorFont, readEditorWallpaper, type EditorFont, type EditorWallpaper } from "@/lib/editor-style";
 
-type SectionKey = "account" | "appearance" | "public" | "ai";
+type SectionKey = "account" | "appearance" | "public" | "ai" | "data";
 
 type PasskeyRecord = {
     id: string;
@@ -54,9 +53,15 @@ const FONT_OPTIONS = [
 const USERNAME_PATTERN = /^[a-z0-9][a-z0-9-]{1,28}[a-z0-9]$/;
 const RULED_LINES_KEY = "kern-show-lines";
 
+const EDITOR_FONT_OPTIONS: { value: EditorFont; labelKey: "settings.editorFontSystem" | "settings.editorFontSerif" | "settings.editorFontMono"; sample: string }[] = [
+    { value: "system", labelKey: "settings.editorFontSystem", sample: "Aa" },
+    { value: "serif", labelKey: "settings.editorFontSerif", sample: "Aa" },
+    { value: "mono", labelKey: "settings.editorFontMono", sample: "00" },
+];
+
+
 function readSection(section: string | undefined): SectionKey {
-    if (section === "ai" && AI_ENABLED) return "ai";
-    if (section === "appearance" || section === "public") return section;
+    if (section === "appearance" || section === "public" || section === "ai" || section === "data") return section;
     return "account";
 }
 
@@ -79,66 +84,94 @@ function formatPasskeyDate(value: string | Date | null | undefined, language: La
     }).format(date);
 }
 
-export function SettingsPage() {
+export function SettingsPage({ open, section: sectionParam, onClose }: { open: boolean; section: string | undefined; onClose: () => void }) {
     const t = useT();
     const navigate = useNavigate();
-    const { section: sectionParam } = useParams();
     const { loading: authLoading } = useAuth();
     const section = readSection(sectionParam);
+    const scroller = useRef<HTMLDivElement>(null);
 
     const sections: { key: SectionKey; label: string; icon: typeof UserRound }[] = [
         { key: "account", label: t("settings.nav.account"), icon: UserRound },
         { key: "appearance", label: t("settings.nav.appearance"), icon: Palette },
         { key: "public", label: t("settings.nav.publicPage"), icon: Globe },
-        ...(AI_ENABLED ? [{ key: "ai" as const, label: t("settings.nav.ai"), icon: Bot }] : []),
+        { key: "ai", label: t("settings.nav.ai"), icon: Bot },
+        { key: "data", label: t("settings.nav.data"), icon: Database },
     ];
+    const current = sections.find(({ key }) => key === section) ?? sections[0];
+
+    const nav = useRef<HTMLElement>(null);
+
+    useEffect(() => {
+        scroller.current?.scrollTo({ top: 0 });
+        const list = nav.current;
+        const active = list?.querySelector<HTMLElement>('[aria-current="page"]');
+        if (!list || !active || list.scrollWidth <= list.clientWidth) return;
+        const box = list.getBoundingClientRect();
+        const item = active.getBoundingClientRect();
+        if (item.right > box.right) list.scrollLeft += item.right - box.right + 8;
+        else if (item.left < box.left) list.scrollLeft -= box.left - item.left + 8;
+    }, [section, open]);
+
+    const moveFocus = (event: KeyboardEvent<HTMLElement>) => {
+        const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
+        if (!step) return;
+        const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
+        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        if (index < 0) return;
+        event.preventDefault();
+        buttons[(index + step + buttons.length) % buttons.length].focus();
+    };
 
     return (
-        <div className="min-h-screen bg-[var(--color-paper)]">
-            <div className="sticky top-0 z-20 border-b border-[var(--color-border-warm)]/60 bg-[var(--color-paper)]/85 backdrop-blur-xl">
-                <div className="mx-auto w-full max-w-2xl px-4 pb-2.5 pt-3 sm:px-6 sm:pb-3 sm:pt-3.5">
-                    <header className="relative flex h-9 items-center justify-center">
-                        <button
-                            type="button"
-                            onClick={() => navigate("/")}
-                            aria-label={t("common.back")}
-                            className="absolute left-0 flex h-9 w-9 items-center justify-center rounded-full border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] text-[var(--color-ink-muted)] shadow-hairline transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]"
-                        >
-                            <ArrowLeft size={16} />
-                        </button>
-                        <h1 className="text-[16px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">
-                            {t("settings.title")}
-                        </h1>
-                    </header>
-
-                    <nav aria-label={t("settings.title")} className="mt-2.5 flex justify-center">
-                        <div className="flex max-w-full gap-1 overflow-x-auto rounded-full border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] p-1 shadow-hairline">
-                            {sections.map(({ key, label, icon: Icon }) => {
-                                const active = section === key;
-                                return (
-                                    <button
-                                        key={key}
-                                        type="button"
-                                        onClick={() => navigate(`/settings/${key}`)}
-                                        aria-current={active ? "page" : undefined}
-                                        className={`flex shrink-0 items-center gap-1.5 rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors ${
-                                            active
-                                                ? "bg-[var(--color-sidebar-active)] text-[var(--color-ink)]"
-                                                : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
-                                        }`}
-                                    >
-                                        <Icon size={14} strokeWidth={1.8} />
-                                        {label}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    </nav>
-                </div>
+        <Dialog
+            open={open}
+            onClose={onClose}
+            title={t("settings.title")}
+            panelClassName="relative flex h-[min(560px,calc(100dvh-32px))] w-full max-w-[760px] flex-col overflow-hidden overscroll-contain sm:flex-row"
+        >
+            <div data-settings-dialog className="flex shrink-0 flex-col border-b border-[var(--color-border-warm)] bg-[var(--color-sidebar)] sm:w-[168px] sm:border-r sm:border-b-0">
+                <p aria-hidden className="px-4 pt-3.5 pb-2 text-[13px] font-semibold text-[var(--color-ink)] max-sm:hidden">{t("settings.title")}</p>
+                <nav
+                    ref={nav}
+                    aria-label={t("settings.title")}
+                    onKeyDown={moveFocus}
+                    className="scrollbar-hide flex gap-0.5 overflow-x-auto p-2 max-sm:mr-11 sm:flex-col sm:pt-0"
+                >
+                    {sections.map(({ key, label, icon: Icon }) => {
+                        const active = section === key;
+                        return (
+                            <button
+                                key={key}
+                                type="button"
+                                autoFocus={active}
+                                onClick={() => navigate(`/settings/${key}`, { replace: true })}
+                                aria-current={active ? "page" : undefined}
+                                className="group flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 text-[13px] text-[var(--color-ink)]/75 transition-colors duration-100 hover:bg-hover hover:text-[var(--color-ink)] focus-visible:-outline-offset-2 aria-[current=page]:bg-pressed aria-[current=page]:font-medium aria-[current=page]:text-[var(--color-ink)] forced-colors:aria-[current=page]:outline"
+                            >
+                                <Icon size={15} strokeWidth={1.7} aria-hidden className="shrink-0 text-[var(--color-ink-muted)] group-hover:text-[var(--color-ink)] group-aria-[current=page]:text-[var(--color-ink)]" />
+                                {label}
+                            </button>
+                        );
+                    })}
+                </nav>
             </div>
 
-            <div className="mx-auto flex min-h-screen w-full max-w-2xl flex-col px-4 pb-20 pt-6 sm:px-6">
-                <main className="min-w-0">
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+                <div className="flex h-12 shrink-0 items-center px-5">
+                    <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">{current.label}</h2>
+                </div>
+                <button
+                    type="button"
+                    onClick={onClose}
+                    aria-label={t("common.close")}
+                    data-tip={t("common.close")}
+                    data-tip-keys="Esc"
+                    className="ui-icon-btn absolute top-1.5 right-2 z-10 sm:top-2.5 sm:right-2.5"
+                >
+                    <X size={15} strokeWidth={1.7} />
+                </button>
+                <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 pb-5">
                     {authLoading ? (
                         <div className="flex items-center justify-center gap-2 py-20 text-[13px] text-[var(--color-ink-muted)]">
                             <Loader2 size={15} className="animate-spin" />
@@ -148,14 +181,16 @@ export function SettingsPage() {
                         <AccountSection />
                     ) : section === "appearance" ? (
                         <AppearanceSection />
-                    ) : section === "ai" && AI_ENABLED ? (
+                    ) : section === "ai" ? (
                         <AiToolsSection />
+                    ) : section === "data" ? (
+                        <DataSection />
                     ) : (
                         <PublicPageSection />
                     )}
-                </main>
+                </div>
             </div>
-        </div>
+        </Dialog>
     );
 }
 
@@ -177,6 +212,7 @@ function AccountSection() {
     const [pendingDeletePasskey, setPendingDeletePasskey] = useState<PasskeyRecord | null>(null);
     const [deletingPasskey, setDeletingPasskey] = useState(false);
     const [confirmDeleteAccount, setConfirmDeleteAccount] = useState(false);
+    const [failedPhoto, setFailedPhoto] = useState<string | null>(null);
     const [deletingAccount, setDeletingAccount] = useState(false);
 
     const loadPasskeys = useCallback(async () => {
@@ -231,7 +267,7 @@ function AccountSection() {
     const handleSignOut = async () => {
         try {
             await signOut();
-            navigate("/");
+            navigate("/", { replace: true });
         } catch {
             toast.error(t("settings.signOutFailed"));
         }
@@ -252,26 +288,21 @@ function AccountSection() {
 
     if (isAnonymous) {
         return (
-            <div className="space-y-6">
+            <div>
                 {dialog}
-                <Group label={t("settings.nav.account")}>
+                <Group>
                     {user?.isAnonymous ? <Card>
-                        <Row icon={<KeyRound size={16} />} title={lutraNumber(user.email) ?? t("auth.lutra.pending")}
+                        <Row title={lutraNumber(user.email) ?? t("auth.lutra.pending")}
                             description={t("auth.lutra.expiry")}
                             trailing={<SecondaryButton onClick={() => setCredentialDialog("claim")}>{t("auth.lutra.claim")}</SecondaryButton>} />
-                        <Row icon={<UserRound size={16} />} title={t("auth.lutra.switch")}
+                        <Row title={t("auth.lutra.switch")}
                             trailing={<SecondaryButton onClick={() => setCredentialDialog("login")}>{t("auth.lutra.login")}</SecondaryButton>} />
                     </Card> :
                     <Card>
                         <Row
-                            icon={<UserRound size={16} />}
-                            description={
-                                <span className="text-[13px] leading-relaxed text-[var(--color-ink-muted)]">
-                                    {t("settings.account.signInRequired")}
-                                </span>
-                            }
+                            description={t("settings.account.signInRequired")}
                             trailing={
-                                <SecondaryButton onClick={() => navigate("/")}>
+                                <SecondaryButton onClick={() => navigate("/", { replace: true })}>
                                     {t("settings.publicSection.backToNotes")}
                                 </SecondaryButton>
                             }
@@ -286,136 +317,104 @@ function AccountSection() {
     const initial = lutraAvatar(user?.image) ?? (displayName.trim().charAt(0).toUpperCase() || "?");
     const deletingPasskeyName = pendingDeletePasskey?.name || t("settings.account.unnamedPasskey");
 
+    const lutraId = lutraNumber(user.email);
+    const photo = user.image?.startsWith("https://") && user.image !== failedPhoto ? user.image : null;
+
     return (
         <div className="space-y-6">
             {dialog}
-            <Group label={t("settings.groups.profile")}>
-                <Card>
-                    <div className="flex items-center gap-4 px-4 py-4 sm:px-5">
-                        <div
-                            aria-hidden
-                            className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full bg-[var(--color-ink)] text-[16px] font-medium text-[var(--color-paper)]"
-                        >
-                            {initial}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                            <p className="truncate text-[14.5px] font-semibold text-[var(--color-ink)]">{displayName}</p>
-                            {user?.email && (
-                                <p className="mt-0.5 truncate text-[12.5px] text-[var(--color-ink-muted)]">{lutraNumber(user.email) ?? user.email}</p>
-                            )}
-                        </div>
-                        <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-[var(--color-paper)] px-2.5 py-1 text-[11px] text-[var(--color-ink-muted)]">
-                            <span aria-hidden className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
-                            {t("settings.account.signedIn")}
-                        </span>
-                    </div>
-                </Card>
-            </Group>
+            <div className="flex items-center gap-3 pt-1">
+                <div
+                    aria-hidden
+                    className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-full bg-[var(--color-ink)] text-[15px] font-medium text-[var(--color-paper)]"
+                >
+                    {photo ? <img src={photo} alt="" referrerPolicy="no-referrer" className="size-full object-cover" onError={() => setFailedPhoto(photo)} /> : initial}
+                </div>
+                <div className="min-w-0 flex-1">
+                    <p className="truncate text-[14px] font-semibold text-[var(--color-ink)]">{displayName}</p>
+                    {user?.email && (
+                        <p className="truncate text-xs tabular-nums text-[var(--color-ink-muted)]">{lutraId ?? user.email}</p>
+                    )}
+                </div>
+                <SecondaryButton onClick={() => setCredentialDialog("edit")}>{t("auth.lutra.edit")}</SecondaryButton>
+            </div>
 
             <Group label={t("settings.groups.security")}>
-                <Card className="divide-y divide-[var(--color-border-warm)]/60">
-                    {lutraNumber(user.email) && <>
-                        <Row icon={<UserRound size={16} />} title={t("auth.lutra.nickname")}
-                            trailing={<SecondaryButton onClick={() => setCredentialDialog("edit")}>{t("auth.lutra.edit")}</SecondaryButton>} />
-                        <Row icon={<KeyRound size={16} />} title={t("auth.lutra.password")}
+                <Card>
+                    {lutraId && (
+                        <Row title={t("auth.lutra.password")}
                             trailing={<SecondaryButton onClick={() => setCredentialDialog("change")}>{t("auth.lutra.change")}</SecondaryButton>} />
-                    </>}
-                    <Row
-                        icon={<KeyRound size={16} />}
-                        title={t("settings.account.passkeys")}
-                        description={t("settings.account.passkeysDescription")}
-                    />
-
-                    {passkeysLoading ? (
+                    )}
+                    <div>
                         <Row
-                            description={
-                                <span className="flex items-center gap-2 text-[12.5px] text-[var(--color-ink-muted)]">
-                                    <Loader2 size={14} className="animate-spin" />
-                                    {t("settings.account.passkeysLoading")}
-                                </span>
-                            }
-                        />
-                    ) : passkeysLoadFailed ? (
-                        <Row
-                            description={<span className="text-[12.5px] text-red-500">{t("settings.account.passkeysLoadFailed")}</span>}
-                            trailing={
-                                <SecondaryButton onClick={() => void loadPasskeys()}>
-                                    <RotateCw size={13} />
-                                    {t("settings.publicSection.retry")}
-                                </SecondaryButton>
-                            }
-                        />
-                    ) : passkeys.length === 0 ? (
-                        <Row
-                            description={<span className="text-[12.5px] text-[var(--color-ink-muted)]">{t("settings.account.noPasskeys")}</span>}
+                            title={t("settings.account.passkeys")}
+                            description={t("settings.account.passkeysDescription")}
                             trailing={
                                 <SecondaryButton onClick={handleAddPasskey} disabled={addingPasskey}>
-                                    {addingPasskey ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
+                                    {addingPasskey ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
                                     {t("settings.account.addPasskey")}
                                 </SecondaryButton>
                             }
                         />
-                    ) : (
-                        <>
-                            {passkeys.map((passkey) => {
-                                const addedOn = formatPasskeyDate(passkey.createdAt, language);
-                                const passkeyLabel = passkey.name || t("settings.account.unnamedPasskey");
-                                return (
-                                    <Row
-                                        key={passkey.id}
-                                        icon={<KeyRound size={15} />}
-                                        title={passkeyLabel}
-                                        description={addedOn ? t("settings.account.addedOn", { date: addedOn }) : undefined}
-                                        trailing={
+                        {passkeysLoading ? (
+                            <p className="flex items-center gap-2 pb-2.5 text-xs text-[var(--color-ink-muted)]">
+                                <Loader2 size={13} className="animate-spin" />
+                                {t("settings.account.passkeysLoading")}
+                            </p>
+                        ) : passkeysLoadFailed ? (
+                            <div className="flex items-center justify-between gap-3 pb-2.5">
+                                <span className="text-xs text-[var(--color-danger)]">{t("settings.account.passkeysLoadFailed")}</span>
+                                <SecondaryButton onClick={() => void loadPasskeys()}>
+                                    <RotateCw size={13} />
+                                    {t("settings.publicSection.retry")}
+                                </SecondaryButton>
+                            </div>
+                        ) : passkeys.length > 0 && (
+                            <ul className="mb-2.5 divide-y divide-[var(--color-border-warm)] rounded-lg border border-[var(--color-border-warm)] bg-hover/40">
+                                {passkeys.map((passkey) => {
+                                    const addedOn = formatPasskeyDate(passkey.createdAt, language);
+                                    const passkeyLabel = passkey.name || t("settings.account.unnamedPasskey");
+                                    return (
+                                        <li key={passkey.id} className="flex h-10 items-center gap-2.5 pr-1.5 pl-2.5">
+                                            <Fingerprint size={15} strokeWidth={1.7} aria-hidden className="shrink-0 text-[var(--color-ink-muted)]" />
+                                            <span className="min-w-0 truncate text-[13px] text-[var(--color-ink)]">{passkeyLabel}</span>
+                                            <span className="min-w-0 flex-1 truncate text-xs text-[var(--color-ink-muted)]">
+                                                {addedOn ? t("settings.account.addedOn", { date: addedOn }) : ""}
+                                            </span>
                                             <button
                                                 type="button"
                                                 onClick={() => setPendingDeletePasskey(passkey)}
                                                 aria-label={`${t("settings.account.deletePasskey")}: ${passkeyLabel}`}
-                                                title={t("settings.account.deletePasskey")}
-                                                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-ink-muted)] transition-colors hover:bg-red-500/10 hover:text-red-500"
+                                                data-tip={t("settings.account.deletePasskey")}
+                                                data-danger
+                                                className="ui-icon-btn"
                                             >
-                                                <Trash2 size={15} />
+                                                <Trash2 size={14} strokeWidth={1.7} />
                                             </button>
-                                        }
-                                    />
-                                );
-                            })}
-                            <button
-                                type="button"
-                                onClick={handleAddPasskey}
-                                disabled={addingPasskey}
-                                className="flex w-full items-center gap-2 px-4 py-3 text-left text-[12.5px] font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-paper)]/50 hover:text-[var(--color-ink)] disabled:opacity-50 sm:px-5"
-                            >
-                                {addingPasskey ? <Loader2 size={14} className="animate-spin" /> : <Plus size={14} />}
-                                {t("settings.account.addAnotherPasskey")}
-                            </button>
-                        </>
-                    )}
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        )}
+                    </div>
                 </Card>
             </Group>
+
             <Group label={t("settings.groups.session")}>
                 <Card>
                     <Row
-                        icon={<LogOut size={16} />}
                         title={t("settings.account.session")}
                         description={t("settings.account.signOutHint")}
                         trailing={<SecondaryButton onClick={() => void handleSignOut()}>{t("settings.signOut")}</SecondaryButton>}
                     />
-                </Card>
-            </Group>
-
-            <Group label={t("settings.groups.danger")}>
-                <Card className="border-red-500/15">
                     <Row
-                        icon={<UserX size={16} />}
-                        iconClassName="bg-red-500/10 text-red-500"
-                        title={<span className="text-red-500">{t("settings.mobile.deleteAccount")}</span>}
+                        title={t("settings.mobile.deleteAccount")}
                         description={t("settings.account.deleteAccountHint")}
                         trailing={
                             <button
                                 type="button"
                                 onClick={() => setConfirmDeleteAccount(true)}
-                                className="inline-flex items-center justify-center rounded-xl border border-red-500/25 px-3.5 py-2 text-[12.5px] font-medium text-red-500 transition-colors hover:bg-red-500/10"
+                                className="ui-btn ui-btn-sm ui-btn-secondary text-[var(--color-danger)]"
                             >
                                 {t("settings.mobile.deleteAccount")}
                             </button>
@@ -430,18 +429,18 @@ function AccountSection() {
                     if (!deletingAccount) setConfirmDeleteAccount(false);
                 }}
                 title={t("settings.deleteQuestion")}
-                panelClassName="w-full max-w-sm p-5 space-y-4"
+                panelClassName="w-full max-w-[360px] overflow-hidden"
             >
-                <div className="space-y-1.5">
-                    <h2 className="font-serif text-lg text-[var(--color-ink)]">{t("settings.deleteQuestion")}</h2>
+                <div className="space-y-1 p-3.5">
+                    <h2 className="text-[14px] font-semibold text-[var(--color-ink)]">{t("settings.deleteQuestion")}</h2>
                     <p className="text-[13px] leading-relaxed text-[var(--color-ink-muted)]">{t("settings.deleteDescription")}</p>
                 </div>
-                <div className="flex gap-2">
+                <div className="ui-dialog-foot">
                     <button
                         type="button"
                         onClick={() => setConfirmDeleteAccount(false)}
                         disabled={deletingAccount}
-                        className="flex-1 rounded-xl bg-[var(--color-sidebar-active)] py-2.5 text-[14px] font-medium text-[var(--color-ink)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                        className="ui-btn ui-btn-ghost"
                     >
                         {t("settings.cancel")}
                     </button>
@@ -449,7 +448,7 @@ function AccountSection() {
                         type="button"
                         onClick={() => void handleDeleteAccount()}
                         disabled={deletingAccount}
-                        className="flex-1 rounded-xl bg-red-500 py-2.5 text-[14px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                        className="ui-btn ui-btn-danger"
                     >
                         {deletingAccount ? t("settings.deleting") : t("settings.delete")}
                     </button>
@@ -462,20 +461,20 @@ function AccountSection() {
                     if (!deletingPasskey) setPendingDeletePasskey(null);
                 }}
                 title={t("settings.account.deletePasskeyQuestion")}
-                panelClassName="w-full max-w-sm p-5 space-y-4"
+                panelClassName="w-full max-w-[360px] overflow-hidden"
             >
-                <div className="space-y-1.5">
-                    <h2 className="font-serif text-lg text-[var(--color-ink)]">{t("settings.account.deletePasskeyQuestion")}</h2>
+                <div className="space-y-1 p-3.5">
+                    <h2 className="text-[14px] font-semibold text-[var(--color-ink)]">{t("settings.account.deletePasskeyQuestion")}</h2>
                     <p className="text-[13px] leading-relaxed text-[var(--color-ink-muted)]">
                         {deletingPasskeyName} · {t("settings.account.deletePasskeyDescription")}
                     </p>
                 </div>
-                <div className="flex gap-2">
+                <div className="ui-dialog-foot">
                     <button
                         type="button"
                         onClick={() => setPendingDeletePasskey(null)}
                         disabled={deletingPasskey}
-                        className="flex-1 rounded-xl bg-[var(--color-sidebar-active)] py-2.5 text-[14px] font-medium text-[var(--color-ink)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                        className="ui-btn ui-btn-ghost"
                     >
                         {t("settings.cancel")}
                     </button>
@@ -483,7 +482,7 @@ function AccountSection() {
                         type="button"
                         onClick={() => void handleDeletePasskey()}
                         disabled={deletingPasskey}
-                        className="flex-1 rounded-xl bg-red-500 py-2.5 text-[14px] font-medium text-white transition-opacity hover:opacity-90 disabled:opacity-60"
+                        className="ui-btn ui-btn-danger"
                     >
                         {t("settings.account.deletePasskey")}
                     </button>
@@ -496,8 +495,10 @@ function AccountSection() {
 function AppearanceSection() {
     const t = useT();
     const language = useLanguage();
-    const dark = useIsDark();
+    const theme = useThemeMode();
     const [ruledLines, setRuledLines] = useState(readRuledLines);
+    const [editorFont, setEditorFont] = useState<EditorFont>(readEditorFont);
+    const [editorWallpaper, setEditorWallpaper] = useState<EditorWallpaper>(readEditorWallpaper);
 
     const toggleRuledLines = () => {
         const next = !ruledLines;
@@ -508,57 +509,145 @@ function AppearanceSection() {
         window.dispatchEvent(new CustomEvent("kern:toggle-ruled-lines"));
     };
 
+    const updateEditorStyle = (key: typeof EDITOR_FONT_KEY | typeof EDITOR_WALLPAPER_KEY, value: string) => {
+        try {
+            localStorage.setItem(key === EDITOR_WALLPAPER_KEY && syncedWallpaper() ? SYNC_WALLPAPER_KEY : key, value);
+        } catch {
+            toast.error(t("settings.styleSaveFailed"));
+            return;
+        }
+        window.dispatchEvent(new CustomEvent("kern:editor-style-change"));
+    };
+
     return (
-        <div className="space-y-6">
-            <Group label={t("settings.nav.appearance")}>
-                <Card className="divide-y divide-[var(--color-border-warm)]/60">
-                    <Row
-                        icon={dark ? <Moon size={16} /> : <Sun size={16} />}
-                        title={t("settings.theme")}
-                        description={t("settings.appearance.themeDescription")}
-                        trailing={
-                            <SegmentedControl
-                                label={t("settings.theme")}
-                                value={dark ? "dark" : "light"}
-                                onChange={(value) => setDarkMode(value === "dark")}
-                                options={[
-                                    { value: "light", label: t("settings.light"), icon: <Sun size={13} /> },
-                                    { value: "dark", label: t("settings.dark"), icon: <Moon size={13} /> },
-                                ]}
-                            />
-                        }
-                    />
-                    <Row
-                        icon={<Languages size={16} />}
-                        title={t("settings.interfaceLanguage")}
-                        description={t("settings.appearance.languageDescription")}
-                        trailing={
-                            <SegmentedControl
-                                label={t("settings.interfaceLanguage")}
-                                value={language}
-                                onChange={(value) => setLanguage(value as Language)}
-                                options={[
-                                    { value: "en", label: t("settings.english") },
-                                    { value: "zh", label: t("settings.chinese") },
-                                ]}
-                            />
-                        }
-                    />
-                    <Row
-                        icon={<Rows3 size={16} />}
-                        title={t("settings.appearance.ruledLines")}
-                        description={t("settings.appearance.ruledLinesDescription")}
-                        trailing={
-                            <ToggleSwitch
-                                checked={ruledLines}
-                                onChange={toggleRuledLines}
-                                label={t("settings.appearance.ruledLines")}
-                            />
-                        }
-                    />
-                </Card>
-            </Group>
+        <div className="space-y-5">
+            <div>
+                <p className="mb-2 text-[13px] font-medium text-[var(--color-ink)]">{t("settings.theme")}</p>
+                <div role="radiogroup" aria-label={t("settings.theme")} className="grid max-w-[480px] grid-cols-3 gap-2.5 sm:gap-3">
+                    {THEME_OPTIONS.map(({ mode, Icon }, index) => {
+                        const selected = theme === mode;
+                        return (
+                            <button
+                                key={mode}
+                                type="button"
+                                role="radio"
+                                aria-checked={selected}
+                                tabIndex={selected ? 0 : -1}
+                                onClick={() => setTheme(mode)}
+                                onKeyDown={(e) => {
+                                    const step = e.key === "ArrowRight" || e.key === "ArrowDown" ? 1 : e.key === "ArrowLeft" || e.key === "ArrowUp" ? -1 : 0;
+                                    if (!step) return;
+                                    e.preventDefault();
+                                    const next = (index + step + THEME_OPTIONS.length) % THEME_OPTIONS.length;
+                                    setTheme(THEME_OPTIONS[next]!.mode);
+                                    (e.currentTarget.parentElement?.children[next] as HTMLElement | undefined)?.focus();
+                                }}
+                                className="group min-w-0 rounded-lg text-left"
+                            >
+                                <ThemePreview mode={mode} selected={selected} />
+                                <span className={`mt-1.5 flex items-center gap-1.5 text-xs ${selected ? "font-medium text-[var(--color-ink)]" : "text-[var(--color-ink-muted)]"}`}>
+                                    <Icon size={12} aria-hidden className="shrink-0" />
+                                    <span className="truncate">{t(`settings.${mode}`)}</span>
+                                    {selected && <Check size={12} aria-hidden className="ml-auto shrink-0" />}
+                                </span>
+                            </button>
+                        );
+                    })}
+                </div>
+            </div>
+            <Card className="border-t border-[var(--color-border-warm)]">
+                <Row
+                    title={t("settings.interfaceLanguage")}
+                    description={t("settings.appearance.languageDescription")}
+                    trailing={
+                        <SegmentedControl
+                            label={t("settings.interfaceLanguage")}
+                            value={language}
+                            onChange={(value) => setLanguage(value as Language)}
+                            options={[
+                                { value: "en", label: t("settings.english") },
+                                { value: "zh", label: t("settings.chinese") },
+                            ]}
+                        />
+                    }
+                />
+                <Row
+                    title={t("settings.appearance.ruledLines")}
+                    description={t("settings.appearance.ruledLinesDescription")}
+                    trailing={
+                        <ToggleSwitch
+                            checked={ruledLines}
+                            onChange={toggleRuledLines}
+                            label={t("settings.appearance.ruledLines")}
+                        />
+                    }
+                />
+                <div className="border-t border-[var(--color-border-warm)] px-3 py-3.5 sm:px-4">
+                    <WallpaperPicker font={editorFont} value={editorWallpaper} onChange={value => {
+                        setEditorWallpaper(value);
+                        updateEditorStyle(EDITOR_WALLPAPER_KEY, value);
+                    }} />
+                </div>
+                <div className="border-t border-[var(--color-border-warm)] px-3 py-3.5 sm:px-4">
+                    <p className="mb-2 text-[13px] font-medium text-[var(--color-ink)]">{t("settings.editorFont")}</p>
+                    <div role="radiogroup" aria-label={t("settings.editorFont")} className="flex flex-wrap gap-2">
+                        {EDITOR_FONT_OPTIONS.map((option) => {
+                            const selected = editorFont === option.value;
+                            return (
+                                <button
+                                    key={option.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={selected}
+                                    onClick={() => { setEditorFont(option.value); updateEditorStyle(EDITOR_FONT_KEY, option.value); }}
+                                    className={`editor-font-option editor-font-${option.value} ${selected ? "is-selected" : ""}`}
+                                >
+                                    <span aria-hidden>{option.sample}</span>
+                                    <span>{t(option.labelKey)}</span>
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            </Card>
         </div>
+    );
+}
+
+const THEME_OPTIONS: { mode: ThemeMode; Icon: typeof Sun }[] = [
+    { mode: "system", Icon: Monitor },
+    { mode: "light", Icon: Sun },
+    { mode: "dark", Icon: Moon },
+];
+
+function ThemePreview({ mode, selected }: { mode: ThemeMode; selected: boolean }) {
+    return (
+        <span
+            aria-hidden
+            className={`relative block aspect-[16/10] overflow-hidden rounded-lg border transition-[border-color,box-shadow] duration-150 ${selected ? "border-[var(--color-ink)] ring-1 ring-[var(--color-ink)]" : "border-line group-hover:border-[var(--color-ink-muted)]"}`}
+        >
+            <ThemeScene dark={mode === "dark"} />
+            {mode === "system" && <span className="absolute inset-0 [clip-path:polygon(62%_0,100%_0,100%_100%,38%_100%)]"><ThemeScene dark /></span>}
+        </span>
+    );
+}
+
+function ThemeScene({ dark }: { dark: boolean }) {
+    const line = dark ? "bg-white/15" : "bg-black/10";
+    return (
+        <span className={`flex size-full p-1 ${dark ? "bg-[#141517]" : "bg-[#F3F4F5]"}`}>
+            <span className="flex w-[28%] flex-col gap-1 px-1 pt-1">
+                <span className={`h-1 w-3/4 rounded-full ${line}`} />
+                <span className={`h-1 w-full rounded-full ${line}`} />
+                <span className={`h-1 w-2/3 rounded-full ${line}`} />
+            </span>
+            <span className={`flex flex-1 flex-col gap-1.5 rounded-[4px] p-2 ${dark ? "bg-[#1B1C1F]" : "bg-white"}`}>
+                <span className={`h-1.5 w-1/2 rounded-full ${dark ? "bg-white/40" : "bg-black/30"}`} />
+                <span className={`h-1 w-full rounded-full ${line}`} />
+                <span className={`h-1 w-5/6 rounded-full ${line}`} />
+                <span className={`h-1 w-2/3 rounded-full ${line}`} />
+            </span>
+        </span>
     );
 }
 
@@ -603,61 +692,42 @@ function PublicPageSection() {
 
     if (isAnonymous) {
         return (
-            <div className="space-y-6">
-                <Group label={t("settings.nav.publicPage")}>
-                    <Card>
-                        <Row
-                            icon={<Globe size={16} />}
-                            title={t("settings.publicSection.signInTitle")}
-                            description={t("settings.publicSection.signInBody")}
-                            trailing={
-                                <SecondaryButton onClick={() => navigate("/")}>
-                                    {t("settings.publicSection.backToNotes")}
-                                </SecondaryButton>
-                            }
-                        />
-                    </Card>
-                </Group>
-            </div>
+            <Row
+                title={t("settings.publicSection.signInTitle")}
+                description={t("settings.publicSection.signInBody")}
+                trailing={
+                    <SecondaryButton onClick={() => navigate("/", { replace: true })}>
+                        {t("settings.publicSection.backToNotes")}
+                    </SecondaryButton>
+                }
+            />
         );
     }
 
     if (loadFailed) {
         return (
-            <div className="space-y-6">
-                <Group label={t("settings.publicSection.pageDetails")}>
-                    <Card>
-                        <Row
-                            description={<span className="text-[12.5px] text-red-500">{t("settings.publicSection.loadFailed")}</span>}
-                            trailing={
-                                <SecondaryButton onClick={() => void loadProfile()}>
-                                    <RotateCw size={13} />
-                                    {t("settings.publicSection.retry")}
-                                </SecondaryButton>
-                            }
-                        />
-                    </Card>
-                </Group>
-            </div>
+            <Row
+                description={<span className="text-[var(--color-danger)]">{t("settings.publicSection.loadFailed")}</span>}
+                trailing={
+                    <SecondaryButton onClick={() => void loadProfile()}>
+                        <RotateCw size={13} />
+                        {t("settings.publicSection.retry")}
+                    </SecondaryButton>
+                }
+            />
         );
     }
 
     if (!profile || !savedProfile) {
         return (
-            <div className="space-y-6">
-                <Group label={t("settings.publicSection.pageDetails")}>
-                    <Card>
-                        <Row
-                            description={
-                                <span className="flex items-center gap-2 text-[12.5px] text-[var(--color-ink-muted)]">
-                                    <Loader2 size={14} className="animate-spin" />
-                                    {t("common.loading")}
-                                </span>
-                            }
-                        />
-                    </Card>
-                </Group>
-            </div>
+            <Row
+                description={
+                    <span className="flex items-center gap-2">
+                        <Loader2 size={13} className="animate-spin" />
+                        {t("common.loading")}
+                    </span>
+                }
+            />
         );
     }
 
@@ -669,12 +739,6 @@ function PublicPageSection() {
         || profile.font !== savedProfile.font
         || profile.colorMode !== savedProfile.colorMode;
     const publicUrl = savedProfile.username ? adapter.getPublicPageUrl(savedProfile.username) : null;
-
-    const reveal = (delay: number) => ({
-        initial: reduced ? false : { opacity: 0, y: 10 },
-        animate: { opacity: 1, y: 0 },
-        transition: { duration: 0.38, delay, ease: [0.22, 1, 0.36, 1] as const },
-    });
 
     const updateDraft = (patch: Partial<Profile>) => {
         setProfile((current) => (current ? { ...current, ...patch } : current));
@@ -710,192 +774,153 @@ function PublicPageSection() {
         }
     };
 
-    const inputClassName = "w-full rounded-xl border border-[var(--color-border-warm)] bg-[var(--color-paper)] px-3.5 py-2.5 text-[13.5px] text-[var(--color-ink)] outline-none transition-[border-color,box-shadow,background-color] duration-200 placeholder:text-[var(--color-ink-muted)]/60 focus:border-[var(--color-accent)] focus:bg-[var(--color-card)] focus:shadow-[0_0_0_4px_var(--color-sidebar-active)]";
+    const inputClassName = "ui-input";
+
+    const previewDark = profile.colorMode === "dark";
+    const previewFont = FONT_OPTIONS.find((option) => option.value === profile.font)?.fontFamily;
 
     return (
-        <div className="space-y-6">
-            <motion.div {...reveal(0)} className="relative overflow-hidden rounded-2xl border border-[var(--color-border-warm)]/70 bg-[var(--color-card)] px-4 py-4 shadow-card sm:px-5 sm:py-5">
-                <div className="absolute inset-x-0 top-0 h-px bg-[var(--color-ink)]/10" />
-                <div className="flex items-start gap-3">
-                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[12px] bg-[var(--color-paper)] text-[var(--color-ink-muted)] shadow-hairline">
-                        <Globe size={17} strokeWidth={1.7} />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                        <p className="text-[11px] font-medium uppercase tracking-[0.12em] text-[var(--color-ink-muted)]">{t("settings.nav.publicPage")}</p>
-                        <h2 className="mt-1 truncate text-[17px] font-semibold tracking-[-0.02em] text-[var(--color-ink)]">
-                            {profile.pageTitle || t("settings.publicSection.pageDetails")}
-                        </h2>
-                        <p className="mt-1 line-clamp-2 text-[12.5px] leading-relaxed text-[var(--color-ink-muted)]">
+        <div className="flex flex-1 flex-col">
+            <div className="flex-1 space-y-5 pb-5">
+                <div className="overflow-hidden rounded-lg border border-[var(--color-border-warm)]">
+                    <div
+                        className={`px-4 py-3.5 transition-colors duration-150 ${previewDark ? "bg-[#141517] text-[#E7E8EB]" : "bg-white text-[#1F2125]"}`}
+                        style={{ fontFamily: previewFont }}
+                    >
+                        <p className="truncate text-[17px] font-semibold tracking-[-0.01em]">
+                            {profile.pageTitle || t("settings.pageTitlePlaceholder")}
+                        </p>
+                        <p className="mt-0.5 line-clamp-2 text-xs leading-normal opacity-60">
                             {profile.pageDescription || t("settings.publicSection.description")}
                         </p>
                     </div>
+                    <div className="flex h-8 min-w-0 items-center gap-2 border-t border-[var(--color-border-warm)] bg-[var(--color-sidebar)] px-3">
+                        <span aria-hidden className={`size-1.5 shrink-0 rounded-full ${publicUrl ? "bg-emerald-500" : "bg-[var(--color-ink-muted)]/40"}`} />
+                        {publicUrl ? (
+                            <a href={publicUrl} target="_blank" rel="noopener noreferrer" title={t("settings.viewPublicPage")} className="inline-flex min-w-0 items-center gap-1.5 text-xs text-[var(--color-ink-muted)] transition-colors hover:text-[var(--color-ink)]">
+                                <span className="truncate">{publicUrl}</span>
+                                <ExternalLink size={12} aria-hidden className="shrink-0" />
+                            </a>
+                        ) : (
+                            <span className="text-xs text-[var(--color-ink-muted)]">{t("settings.publicSection.noPublicLink")}</span>
+                        )}
+                    </div>
                 </div>
-                <div className="mt-4 flex min-w-0 items-center gap-2 border-t border-[var(--color-border-warm)]/60 pt-3">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${publicUrl ? "bg-emerald-500" : "bg-[var(--color-ink-muted)]/40"}`} />
-                    {publicUrl ? (
-                        <a href={publicUrl} target="_blank" rel="noopener noreferrer" className="group inline-flex min-w-0 items-center gap-1.5 text-[12px] text-[var(--color-accent)] transition-opacity hover:opacity-70">
-                            <span className="truncate">{publicUrl}</span>
-                            <ExternalLink size={12} className="shrink-0 transition-transform duration-200 group-hover:translate-x-0.5" />
-                        </a>
-                    ) : (
-                        <span className="text-[12px] text-[var(--color-ink-muted)]">{t("settings.publicSection.noPublicLink")}</span>
-                    )}
-                </div>
-            </motion.div>
 
-            <motion.div {...reveal(0.06)}>
-            <Group label={t("settings.publicSection.pageDetails")}>
-                <Card className="divide-y divide-[var(--color-border-warm)]/60">
-                    <div className="space-y-2 px-4 py-4 sm:px-5">
-                        <label htmlFor="settings-username" className="block text-[13px] font-medium text-[var(--color-ink)]">
-                            {t("settings.username")}
-                        </label>
-                        <div
-                            className={`flex items-center overflow-hidden rounded-xl border bg-[var(--color-paper)] transition-[border-color,box-shadow,background-color] duration-200 focus-within:border-[var(--color-accent)] focus-within:bg-[var(--color-card)] focus-within:shadow-[0_0_0_4px_var(--color-sidebar-active)] ${
-                                usernameInvalid ? "border-red-500/60" : "border-[var(--color-border-warm)]"
-                            }`}
-                        >
-                            <span className="border-r border-[var(--color-border-warm)] px-3 py-2.5 font-mono text-[12px] text-[var(--color-ink-muted)]">
-                                /u/
-                            </span>
+                <Group label={t("settings.publicSection.pageDetails")}>
+                    <div className="space-y-3 pt-3">
+                        <Field id="settings-username" label={t("settings.username")}>
+                            <div className="ui-input flex items-center overflow-hidden p-0">
+                                <span className="flex h-[30px] items-center border-r border-[var(--color-border-warm)] bg-hover px-2.5 font-mono text-xs text-[var(--color-ink-muted)]">
+                                    /u/
+                                </span>
+                                <input
+                                    id="settings-username"
+                                    value={username}
+                                    maxLength={30}
+                                    onChange={(event) => updateDraft({ username: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })}
+                                    placeholder={t("settings.usernamePlaceholder")}
+                                    aria-invalid={usernameInvalid}
+                                    aria-describedby="settings-username-hint"
+                                    className="min-w-0 flex-1 bg-transparent px-2.5 py-1 outline-none placeholder:text-[var(--color-ink-muted)]/70"
+                                />
+                            </div>
+                            <p
+                                id="settings-username-hint"
+                                className={`mt-1.5 text-xs leading-normal ${usernameInvalid ? "text-[var(--color-danger)]" : "text-[var(--color-ink-muted)]"}`}
+                            >
+                                {usernameInvalid ? t("settings.publicSection.usernameInvalid") : t("settings.publicSection.usernameHint")}
+                            </p>
+                        </Field>
+                        <Field id="settings-page-title" label={t("settings.pageTitle")}>
                             <input
-                                id="settings-username"
-                                value={username}
-                                maxLength={30}
-                                onChange={(event) => updateDraft({ username: event.target.value.toLowerCase().replace(/[^a-z0-9-]/g, "") })}
-                                placeholder={t("settings.usernamePlaceholder")}
-                                aria-invalid={usernameInvalid}
-                                aria-describedby="settings-username-hint"
-                                className="min-w-0 flex-1 bg-transparent px-3.5 py-2.5 text-[13.5px] text-[var(--color-ink)] outline-none placeholder:text-[var(--color-ink-muted)]/60"
+                                id="settings-page-title"
+                                value={profile.pageTitle}
+                                onChange={(event) => updateDraft({ pageTitle: event.target.value })}
+                                placeholder={t("settings.pageTitlePlaceholder")}
+                                className={inputClassName}
                             />
-                        </div>
-                        <p
-                            id="settings-username-hint"
-                            className={`text-[12px] leading-relaxed ${usernameInvalid ? "text-red-500" : "text-[var(--color-ink-muted)]"}`}
-                        >
-                            {usernameInvalid ? t("settings.publicSection.usernameInvalid") : t("settings.publicSection.usernameHint")}
-                        </p>
-                        <div className="flex min-w-0 items-center gap-2 rounded-xl bg-[var(--color-paper)]/60 px-3.5 py-2.5">
-                            {publicUrl ? (
-                                <a
-                                    href={publicUrl}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="inline-flex min-w-0 items-center gap-1.5 text-[12.5px] text-[var(--color-accent)] hover:underline"
-                                >
-                                    <span className="truncate">{publicUrl}</span>
-                                    <ExternalLink size={13} className="shrink-0" />
-                                </a>
-                            ) : (
-                                <span className="text-[12.5px] text-[var(--color-ink-muted)]">{t("settings.publicSection.noPublicLink")}</span>
-                            )}
-                        </div>
+                        </Field>
+                        <Field id="settings-description" label={t("settings.description")}>
+                            <textarea
+                                id="settings-description"
+                                value={profile.pageDescription}
+                                onChange={(event) => updateDraft({ pageDescription: event.target.value })}
+                                placeholder={t("settings.descriptionPlaceholder")}
+                                rows={2}
+                                className={`${inputClassName} block min-h-16 resize-y`}
+                            />
+                        </Field>
                     </div>
+                </Group>
 
-                    <div className="space-y-2 px-4 py-4 sm:px-5">
-                        <label htmlFor="settings-page-title" className="block text-[13px] font-medium text-[var(--color-ink)]">
-                            {t("settings.pageTitle")}
-                        </label>
-                        <input
-                            id="settings-page-title"
-                            value={profile.pageTitle}
-                            onChange={(event) => updateDraft({ pageTitle: event.target.value })}
-                            placeholder={t("settings.pageTitlePlaceholder")}
-                            className={inputClassName}
+                <Group label={t("settings.publicSection.pageStyle")}>
+                    <Card>
+                        <Row
+                            title={t("settings.font")}
+                            trailing={
+                                <SegmentedControl
+                                    label={t("settings.font")}
+                                    value={profile.font}
+                                    onChange={(value) => updateDraft({ font: value as Profile["font"] })}
+                                    options={FONT_OPTIONS.map((option) => ({
+                                        value: option.value,
+                                        label: <span style={{ fontFamily: option.fontFamily }}>{t(option.labelKey)}</span>,
+                                    }))}
+                                />
+                            }
                         />
-                    </div>
-
-                    <div className="space-y-2 px-4 py-4 sm:px-5">
-                        <label htmlFor="settings-description" className="block text-[13px] font-medium text-[var(--color-ink)]">
-                            {t("settings.description")}
-                        </label>
-                        <textarea
-                            id="settings-description"
-                            value={profile.pageDescription}
-                            onChange={(event) => updateDraft({ pageDescription: event.target.value })}
-                            placeholder={t("settings.descriptionPlaceholder")}
-                            rows={4}
-                            className={`${inputClassName} resize-none`}
+                        <Row
+                            title={t("settings.theme")}
+                            trailing={
+                                <SegmentedControl
+                                    label={t("settings.theme")}
+                                    value={profile.colorMode}
+                                    onChange={(value) => updateDraft({ colorMode: value as Profile["colorMode"] })}
+                                    options={[
+                                        { value: "light", label: t("settings.light"), icon: <Sun size={13} /> },
+                                        { value: "dark", label: t("settings.dark"), icon: <Moon size={13} /> },
+                                    ]}
+                                />
+                            }
                         />
-                    </div>
-                </Card>
-            </Group>
-            </motion.div>
+                    </Card>
+                </Group>
+            </div>
 
-            <motion.div {...reveal(0.12)}>
-            <Group label={t("settings.publicSection.pageStyle")}>
-                <Card className="divide-y divide-[var(--color-border-warm)]/60">
-                    <Row
-                        icon={<Type size={16} />}
-                        title={t("settings.font")}
-                        trailing={
-                            <SegmentedControl
-                                label={t("settings.font")}
-                                value={profile.font}
-                                onChange={(value) => updateDraft({ font: value as Profile["font"] })}
-                                options={FONT_OPTIONS.map((option) => ({
-                                    value: option.value,
-                                    label: <span style={{ fontFamily: option.fontFamily }}>{t(option.labelKey)}</span>,
-                                }))}
-                            />
-                        }
-                    />
-                    <Row
-                        icon={profile.colorMode === "dark" ? <Moon size={16} /> : <Sun size={16} />}
-                        title={t("settings.theme")}
-                        trailing={
-                            <SegmentedControl
-                                label={t("settings.theme")}
-                                value={profile.colorMode}
-                                onChange={(value) => updateDraft({ colorMode: value as Profile["colorMode"] })}
-                                options={[
-                                    { value: "light", label: t("settings.light"), icon: <Sun size={13} /> },
-                                    { value: "dark", label: t("settings.dark"), icon: <Moon size={13} /> },
-                                ]}
-                            />
-                        }
-                    />
-                </Card>
-            </Group>
-            </motion.div>
-
-            <motion.div layout transition={{ duration: 0.28, ease: [0.22, 1, 0.36, 1] }} className="sticky bottom-4 z-10 flex flex-col gap-3 rounded-2xl border border-[var(--color-border-warm)]/70 bg-[var(--color-card)]/95 px-4 py-3 shadow-card backdrop-blur sm:flex-row sm:items-center sm:justify-between sm:px-5">
+            <div className="sticky -bottom-5 z-10 -mx-5 -mb-5 flex items-center justify-between gap-3 border-t border-[var(--color-border-warm)] bg-[var(--color-card)] px-5 py-2.5">
                 <div className="min-w-0 flex-1">
                     <AnimatePresence initial={false} mode="wait">
                         {saveError ? (
-                            <motion.p key="save-error" role="alert" className="text-[13px] text-red-500" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
+                            <motion.p key="save-error" role="alert" className="text-xs text-[var(--color-danger)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
                                 {saveError}
                             </motion.p>
                         ) : saved ? (
-                            <motion.p key="saved" className="flex items-center gap-1.5 text-[13px] text-[var(--color-ink)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
-                                <Check size={14} />
+                            <motion.p key="saved" className="flex items-center gap-1.5 text-xs text-[var(--color-ink)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
+                                <Check size={13} />
                                 {t("settings.saved")}
                             </motion.p>
                         ) : (
-                            <motion.p key={dirty ? "dirty" : "clean"} className="text-[13px] text-[var(--color-ink-muted)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
+                            <motion.p key={dirty ? "dirty" : "clean"} className="text-xs text-[var(--color-ink-muted)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
                                 {dirty ? t("settings.publicSection.unsaved") : t("settings.publicSection.allSaved")}
                             </motion.p>
                         )}
                     </AnimatePresence>
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                    {publicUrl && (
-                        <a
-                            href={publicUrl}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 text-[12.5px] text-[var(--color-accent)] hover:underline"
-                        >
-                            <ExternalLink size={13} />
-                            {t("settings.viewPublicPage")}
-                        </a>
-                    )}
-                    <PrimaryButton onClick={() => void handleSave()} disabled={saving || !dirty || usernameInvalid}>
-                        {saving ? <Loader2 size={14} className="animate-spin" /> : null}
-                        {saved ? t("settings.saved") : saving ? t("settings.saving") : t("settings.save")}
-                    </PrimaryButton>
-                </div>
-            </motion.div>
+                <PrimaryButton onClick={() => void handleSave()} disabled={saving || !dirty || usernameInvalid}>
+                    {saving ? <Loader2 size={14} className="animate-spin" /> : null}
+                    {saved ? t("settings.saved") : saving ? t("settings.saving") : t("settings.save")}
+                </PrimaryButton>
+            </div>
+        </div>
+    );
+}
+
+function Field({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+    return (
+        <div className="grid gap-1.5 sm:grid-cols-[96px_minmax(0,1fr)] sm:gap-3">
+            <label htmlFor={id} className="text-[13px] font-medium text-[var(--color-ink)] sm:pt-1.5">{label}</label>
+            <div className="min-w-0">{children}</div>
         </div>
     );
 }
@@ -912,7 +937,7 @@ function SegmentedControl({
     onChange: (value: string) => void;
 }) {
     return (
-        <div role="radiogroup" aria-label={label} className="inline-flex rounded-xl bg-[var(--color-paper)] p-1">
+        <div role="radiogroup" aria-label={label} className="ui-segmented">
             {options.map((option) => {
                 const selected = option.value === value;
                 return (
@@ -922,11 +947,6 @@ function SegmentedControl({
                         role="radio"
                         aria-checked={selected}
                         onClick={() => onChange(option.value)}
-                        className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-[12.5px] font-medium transition-all ${
-                            selected
-                                ? "bg-[var(--color-card)] text-[var(--color-ink)] shadow-hairline dark:bg-[var(--color-sidebar-active)]"
-                                : "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]"
-                        }`}
                     >
                         {option.icon}
                         {option.label}
@@ -945,16 +965,9 @@ function ToggleSwitch({ checked, onChange, label }: { checked: boolean; onChange
             aria-checked={checked}
             aria-label={label}
             onClick={onChange}
-            className={`relative inline-flex h-6 w-11 shrink-0 items-center rounded-full transition-colors ${
-                checked ? "bg-[var(--color-accent)]" : "bg-[var(--color-border-warm)]"
-            }`}
+            className="ui-switch"
         >
-            <span
-                aria-hidden
-                className={`inline-block h-5 w-5 rounded-full bg-[var(--color-paper)] shadow-sm transition-transform ${
-                    checked ? "translate-x-[22px]" : "translate-x-0.5"
-                }`}
-            />
+            <span aria-hidden />
         </button>
     );
 }
@@ -973,7 +986,7 @@ function PrimaryButton({
             type="button"
             onClick={onClick}
             disabled={disabled}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-[var(--color-ink)] px-4 py-2 text-[13px] font-medium text-[var(--color-paper)] transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+            className="ui-btn ui-btn-primary"
         >
             {children}
         </button>

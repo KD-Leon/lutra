@@ -98,14 +98,14 @@ function AuthErrorBanner({ onRetry }: { onRetry: () => void }) {
     return (
         <div
             role="alert"
-            className="fixed top-3 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-3 px-4 py-2.5 rounded-lg border border-red-500/30 bg-[var(--color-card)] text-sm text-[var(--color-ink)] shadow-lg max-w-[92vw]"
+            className="fixed top-3 left-1/2 -translate-x-1/2 z-[100] flex items-center gap-3 py-1.5 pl-3 pr-1.5 rounded-[10px] border border-line bg-[var(--color-card)] text-[13px] text-[var(--color-ink)] shadow-floating max-w-[92vw]"
         >
             <span className="text-[var(--color-ink-muted)]">
                 {t("auth.banner.message")}
             </span>
             <button
                 onClick={onRetry}
-                className="font-medium text-[var(--color-ink)] underline underline-offset-2 hover:opacity-80"
+                className="ui-btn ui-btn-sm ui-btn-secondary shrink-0"
             >
                 {t("auth.banner.retry")}
             </button>

@@ -4,7 +4,7 @@ import { useAuth } from "./auth-context";
 import { toast } from "sonner";
 import type { Note } from "@/lib/adapter";
 import { sortNotesByUpdated } from "@/lib/note-file-utils";
-import { t } from "@/i18n";
+import { t, type TranslationKey } from "@/i18n";
 import { DEFAULT_NOTE_TITLE, isDefaultNoteTitle } from "@/lib/note-preview";
 
 export type { Note };
@@ -27,12 +27,13 @@ type NotesContextType = {
     setNoteFavorite: (noteId: string, favorite: boolean) => void;
     loadTrash: () => void;
     revalidate: () => Promise<void>;
+    releaseFolder: (folderId: string) => Promise<void>;
 };
 
 type NotesActionsType = Pick<NotesContextType,
     "createNote" | "deleteNote" | "restoreNote" | "permanentlyDeleteNote" | "emptyTrash" |
     "updateNote" | "patchNote" | "saveNote" | "moveNoteToFolder" | "setNoteSyncMode" | "setNoteFavorite" |
-    "loadTrash" | "revalidate"
+    "loadTrash" | "revalidate" | "releaseFolder"
 >;
 
 const NotesContext = createContext<NotesContextType | null>(null);
@@ -171,11 +172,20 @@ export function NotesProvider({ children }: { children: ReactNode }) {
                     const next = [...prev];
                     next[index] = merged;
                     return sortNotesByUpdated(next);
-                    next[index] = merged;
-                    return sortNotesByUpdated(next);
                 });
             } else if (evt.type === "media-added" || evt.type === "media-deleted") {
                 try { window.dispatchEvent(new CustomEvent("kern:media-event", { detail: evt })); } catch {}
+            } else if (evt.type === "shares-changed") {
+                window.dispatchEvent(new Event("kern:shares-changed"));
+            } else if (evt.type === "notification" || evt.type === "notifications-changed") {
+                window.dispatchEvent(new CustomEvent("kern:notifications", { detail: evt.type === "notification" ? evt.id : null }));
+            } else if (evt.type === "folders-changed" || evt.type === "reconnected") {
+                window.dispatchEvent(new Event("kern:folders-changed"));
+                if (evt.type === "reconnected") {
+                    scheduleRevalidate();
+                    window.dispatchEvent(new Event("kern:shares-changed"));
+                    window.dispatchEvent(new CustomEvent("kern:notifications", { detail: null }));
+                }
             }
         });
         return () => { clearTimeout(debounceTimer); unsub(); };
@@ -322,29 +332,49 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         );
     }, []);
 
+    const releaseFolder = useCallback((folderId: string) => {
+        for (const [id, note] of localEditsRef.current) {
+            if (note.folder_id === folderId) localEditsRef.current.set(id, { ...note, folder_id: null });
+        }
+        const release = (list: Note[]) => list.map((n) => (n.folder_id === folderId ? { ...n, folder_id: null } : n));
+        setNotes(release);
+        setTrash(release);
+        return fetchNotes();
+    }, [fetchNotes]);
+
+    const notesRef = useRef(notes);
+    notesRef.current = notes;
+
+    const optimisticUpdate = useCallback(<K extends "folder_id" | "sync_mode" | "favorite">(
+        id: string, key: K, value: Note[K], save: () => Promise<void> | undefined, errorKey: TranslationKey,
+    ) => {
+        const before = notesRef.current.find((n) => n.id === id);
+        const updatedAt = key === "favorite" ? before?.updated_at : Math.floor(Date.now() / 1000);
+        patchNote(id, { [key]: value, ...(updatedAt !== undefined && { updated_at: updatedAt }) });
+        save()?.catch(() => {
+            toast.error(t(errorKey));
+            if (!before) return;
+            setNotes((prev) => prev.map((n) => (n.id === id && n[key] === value
+                ? { ...n, [key]: before[key], updated_at: before.updated_at } : n)));
+        });
+    }, [patchNote]);
+
     const moveNoteToFolder = useCallback((noteId: string, folderId: string | null) => {
-        setNotes((prev) =>
-            prev.map((n) => (n.id === noteId ? { ...n, folder_id: folderId, updated_at: Date.now() } : n))
-        );
-        adapter.moveNoteToFolder(noteId, folderId).catch(console.error);
-    }, [adapter]);
+        optimisticUpdate(noteId, "folder_id", folderId, () => adapter.moveNoteToFolder(noteId, folderId), "errors.adapter.moveNote");
+    }, [adapter, optimisticUpdate]);
 
     const setNoteSyncMode = useCallback((noteId: string, mode: "cloud" | "local") => {
-        setNotes((prev) =>
-            prev.map((n) => (n.id === noteId ? { ...n, sync_mode: mode, updated_at: Date.now() } : n))
-        );
-        adapter.setNoteSyncMode(noteId, mode).catch(console.error);
-    }, [adapter]);
+        optimisticUpdate(noteId, "sync_mode", mode, () => adapter.setNoteSyncMode(noteId, mode), "errors.adapter.setSyncMode");
+    }, [adapter, optimisticUpdate]);
 
     const setNoteFavorite = useCallback((noteId: string, favorite: boolean) => {
-        patchNote(noteId, { favorite: favorite ? 1 : 0 });
-        adapter.setNoteFavorite?.(noteId, favorite).catch(console.error);
-    }, [adapter, patchNote]);
+        optimisticUpdate(noteId, "favorite", favorite ? 1 : 0, () => adapter.setNoteFavorite?.(noteId, favorite), "errors.adapter.setFavorite");
+    }, [adapter, optimisticUpdate]);
 
     const actions = useMemo<NotesActionsType>(() => ({
         createNote, deleteNote, restoreNote, permanentlyDeleteNote, emptyTrash,
-        updateNote, patchNote, saveNote, moveNoteToFolder, setNoteSyncMode, setNoteFavorite, loadTrash, revalidate: fetchNotes,
-    }), [createNote, deleteNote, restoreNote, permanentlyDeleteNote, emptyTrash, updateNote, patchNote, saveNote, moveNoteToFolder, setNoteSyncMode, setNoteFavorite, loadTrash, fetchNotes]);
+        updateNote, patchNote, saveNote, moveNoteToFolder, setNoteSyncMode, setNoteFavorite, loadTrash, revalidate: fetchNotes, releaseFolder,
+    }), [releaseFolder, createNote, deleteNote, restoreNote, permanentlyDeleteNote, emptyTrash, updateNote, patchNote, saveNote, moveNoteToFolder, setNoteSyncMode, setNoteFavorite, loadTrash, fetchNotes]);
 
     const value = useMemo<NotesContextType>(() => ({ notes, trash, trashStatus, loading, ...actions }), [notes, trash, trashStatus, loading, actions]);
 

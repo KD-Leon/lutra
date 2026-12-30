@@ -6,6 +6,10 @@ import type { NoteVersion } from "@/lib/adapter";
 import { languageLocales, useLanguage, useT, type TranslationKey, type TranslationParams } from "@/i18n";
 import { motion } from "motion/react";
 import { popover } from "@/lib/motion";
+import { useAuth } from "@/context/auth-context";
+import { PersonAvatar } from "./collaborator-avatar";
+
+const seconds = (ts: number) => ts > 1e12 ? ts / 1000 : ts;
 
 function formatTime(
     ts: number,
@@ -44,6 +48,7 @@ function createdByLabel(
     v: NoteVersion,
     t: (key: TranslationKey, params?: TranslationParams) => string,
 ): string | null {
+    if (v.summary === "Auto-backup before AI edit") return t("editor.history.autoBackupAiEdit");
     if (v.summary === "Auto-backup before restore") return t("editor.history.autoBackupRestore");
     if (v.summary === "Restored version") return t("editor.history.restoredVersion");
     if (v.kind === "session") return t("editor.history.editingSession");
@@ -56,8 +61,12 @@ function createdByLabel(
     return v.created_by;
 }
 
-export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
+export function NoteHistory({ noteId, shareToken, canRestore = true, since, onShowChanges, saveGuardRef, onContentReset, onClose }: {
     noteId: string;
+    shareToken?: string;
+    canRestore?: boolean;
+    since?: number | null;
+    onShowChanges?: () => void;
     saveGuardRef: React.MutableRefObject<boolean>;
     onContentReset: () => Promise<void>;
     onClose: () => void;
@@ -65,6 +74,7 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
     const t = useT();
     const language = useLanguage();
     const adapter = useAdapter();
+    const { user } = useAuth();
     const [versions, setVersions] = useState<NoteVersion[]>([]);
     const [status, setStatus] = useState<"loading" | "ready" | "failed">("loading");
     const [restoringId, setRestoringId] = useState<string | null>(null);
@@ -74,7 +84,7 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
     useEffect(() => {
         let active = true;
         setStatus("loading");
-        adapter.getNoteHistory(noteId).then((items) => {
+        adapter.getNoteHistory(noteId, shareToken).then((items) => {
             if (!active) return;
             setVersions(items);
             setStatus("ready");
@@ -82,7 +92,7 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
             if (active) setStatus("failed");
         });
         return () => { active = false; };
-    }, [noteId, adapter]);
+    }, [noteId, shareToken, adapter]);
 
     useEffect(() => {
         const onPointerDown = (e: MouseEvent) => {
@@ -129,6 +139,12 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
         const todayStart = startOfDay(now);
         const yesterdayStart = todayStart - 86400000;
         for (const v of versions) {
+            if (since && seconds(v.created_at) > since) {
+                const label = t("collab.sinceLastVisit");
+                if (!groups.has("new")) groups.set("new", { label, items: [] });
+                groups.get("new")!.items.push(v);
+                continue;
+            }
             const d = new Date(v.created_at > 1e12 ? v.created_at : v.created_at * 1000);
             const key = `${d.getFullYear()}-${d.getMonth()}-${d.getDate()}`;
             const dayStart = startOfDay(d);
@@ -143,8 +159,14 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
             if (!groups.has(key)) groups.set(key, { label, items: [] });
             groups.get(key)!.items.push(v);
         }
-        return [...groups.values()];
-    }, [versions, language, t]);
+        return [...groups.entries()].map(([key, group]) => ({ ...group, fresh: key === "new" }));
+    }, [versions, language, t, since]);
+
+    const authorNames = (v: NoteVersion) => {
+        const names = (v.authors ?? []).map((a) => a.id === user?.id ? t("collab.you") : a.name || t("share.visitor"));
+        if (names.length > 2) return t("collab.andMore", { name: names[0]!, count: language === "zh" ? names.length : names.length - 1 });
+        return names.join(language === "zh" ? "、" : ", ");
+    };
 
     return (
         <motion.div
@@ -154,60 +176,65 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
             variants={popover}
             initial="hidden"
             animate="show"
-            className="fixed z-50 top-[3.25rem] right-3 sm:right-5 w-[336px] max-w-[calc(100vw-1.5rem)] rounded-[12px] border border-[var(--color-border-warm)] bg-[var(--color-card)] shadow-[0_8px_24px_rgba(0,0,0,0.08)] origin-top-right flex flex-col overflow-hidden"
+            className="fixed z-50 top-14 right-3 sm:right-5 flex w-[320px] max-w-[calc(100vw-1.5rem)] origin-top-right flex-col overflow-hidden rounded-[12px] border border-line bg-[var(--color-card)] shadow-floating"
         >
             {/* Header */}
-            <div className="flex items-center justify-between gap-2 px-4 pt-4 pb-2">
+            <div className="ui-dialog-head min-h-10 pl-3 pr-1.5">
                 <div className="flex items-center gap-1.5 min-w-0">
-                    <History size={15} strokeWidth={1.7} className="text-[var(--color-ink-muted)] shrink-0" />
-                    <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">
+                    <History size={14} strokeWidth={1.7} className="text-[var(--color-ink-muted)] shrink-0" />
+                    <h2 className="text-[13px]">
                         {t("editor.history.title")}
                     </h2>
                 </div>
                 <button
                     onClick={onClose}
                     aria-label={t("common.close")}
-                    className="flex h-6 w-6 items-center justify-center rounded-[5px] text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-paper)] hover:text-[var(--color-ink)] shrink-0"
+                    className="ui-icon-btn"
                 >
                     <X size={15} strokeWidth={1.7} />
                 </button>
             </div>
 
             {/* Version timeline */}
-            <div className="max-h-[320px] overflow-y-auto px-3 pb-3 pt-2.5">
-                {restoreFailed && <p role="alert">{t("errors.adapter.restoreVersion")}</p>}
+            <div className="max-h-[340px] overflow-y-auto overscroll-contain p-1.5">
+                {restoreFailed && <p role="alert" className="px-2 py-1.5 text-xs text-[var(--color-danger)]">{t("errors.adapter.restoreVersion")}</p>}
                 {status === "failed" ? (
-                    <p role="alert">{t("errors.adapter.fetchHistory")}</p>
+                    <p role="alert" className="px-2 py-4 text-xs text-[var(--color-danger)]">{t("errors.adapter.fetchHistory")}</p>
                 ) : status === "loading" ? (
                     <div className="py-8 flex items-center justify-center gap-2 text-[12px] text-[var(--color-ink-muted)]">
                         <Loader2 size={13} className="animate-spin" />
                         {t("editor.history.loading")}
                     </div>
                 ) : versions.length === 0 ? (
-                    <div className="px-1 py-5">
-                        <p className="text-[13px] text-[var(--color-ink)]/80">{t("editor.history.noHistory")}</p>
+                    <div className="px-3 py-6 text-center">
+                        <p className="text-[13px] font-medium text-[var(--color-ink)]">{t("editor.history.noHistory")}</p>
                         <p className="mt-1 text-[11.5px] text-[var(--color-ink-muted)]">{t("editor.history.emptyHint")}</p>
                     </div>
                 ) : (
                     dateGroups.map((group) => (
                         <div key={group.label} className="mb-2 last:mb-0">
-                            <div className="px-1 mb-1 text-[11px] font-medium text-[var(--color-ink-muted)]">
-                                {group.label}
+                            <div className={`flex items-center gap-1.5 px-2 pb-1 pt-1.5 text-[11.5px] font-medium ${group.fresh ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)]"}`}>
+                                {group.fresh && <span aria-hidden className="size-1.5 rounded-full bg-amber-500" />}
+                                <span className="flex-1">{group.label}</span>
+                                {group.fresh && onShowChanges && (
+                                    <button type="button" onClick={onShowChanges} className="rounded px-1 text-[var(--color-accent)] hover:bg-hover">{t("collab.showChanges")}</button>
+                                )}
                             </div>
                             <div className="relative">
-                                <div className="absolute left-[6px] top-[12px] bottom-[12px] w-px bg-[var(--color-border-warm)]" />
+                                <div className="absolute bottom-4 left-[11px] top-4 w-px bg-line" />
                                 {group.items.map((v) => {
-                                    const tag = createdByLabel(v, t);
+                                    const authors = v.authors ?? [];
+                                    const tag = authors.length && v.kind === "session" ? null : createdByLabel(v, t);
                                     const isRestoring = restoringId === v.id;
-                                    const secondary = [formatTime(v.created_at, t, language), tag]
+                                    const secondary = [authorNames(v), formatTime(v.created_at, t, language), tag]
                                         .filter(Boolean)
                                         .join(" · ");
                                     return (
                                         <div
                                             key={v.id}
-                                            className="group relative flex items-start pl-[19px] pr-1 py-2 rounded-[6px] transition-colors hover:bg-[var(--color-paper)]/60"
+                                            className="group relative flex items-start rounded-md py-1.5 pl-6 pr-2 transition-colors duration-100 hover:bg-hover focus-within:bg-hover"
                                         >
-                                            <span className="absolute left-[3px] top-[13px] h-[7px] w-[7px] rounded-full bg-[var(--color-ink-muted)]" />
+                                            <span className={`absolute left-2 top-[11px] size-[7px] rounded-full border ${group.fresh ? "border-amber-500 bg-amber-500" : "border-[var(--color-ink-muted)] bg-[var(--color-card)] group-hover:bg-[var(--color-ink)]"}`} />
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex items-center justify-between gap-2">
                                                     <span className="text-[13px] font-medium text-[var(--color-ink)] truncate">
@@ -218,20 +245,25 @@ export function NoteHistory({ noteId, saveGuardRef, onContentReset, onClose }: {
                                                     </span>
                                                 </div>
                                                 <div className="mt-0.5 flex items-center justify-between gap-2 min-h-[18px]">
-                                                    <span className="text-[11.5px] text-[var(--color-ink-muted)] truncate">
-                                                        {secondary}
+                                                    <span className="flex min-w-0 items-center gap-1.5 text-[11.5px] text-[var(--color-ink-muted)]">
+                                                        {authors.length > 0 && (
+                                                            <span className="flex shrink-0 -space-x-1">
+                                                                {authors.slice(0, 3).map((a) => <PersonAvatar key={a.id} id={a.id} name={a.name} image={a.image} size={14} />)}
+                                                            </span>
+                                                        )}
+                                                        <span className="truncate">{secondary}</span>
                                                     </span>
-                                                    <button
+                                                    {canRestore && <button
                                                         onClick={() => handleRestore(v)}
                                                         disabled={!!restoringId}
-                                                        title={t("editor.history.restore")}
+                                                        data-tip={t("editor.history.restore")}
                                                         aria-label={t("editor.history.restore")}
-                                                        className="flex h-5 w-5 items-center justify-center rounded-[4px] text-[var(--color-ink-muted)] sm:opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-all hover:bg-[var(--color-paper)] hover:text-[var(--color-ink)] disabled:opacity-40 shrink-0"
+                                                        className={`ui-icon-btn size-5 rounded hover:bg-pressed ${isRestoring ? "" : "pointer-fine:opacity-0 group-hover:opacity-100 focus-visible:opacity-100"}`}
                                                     >
                                                         {isRestoring
-                                                            ? <Loader2 size={11} className="animate-spin" />
-                                                            : <RotateCcw size={11} />}
-                                                    </button>
+                                                            ? <Loader2 size={12} className="animate-spin" />
+                                                             : <RotateCcw size={12} />}
+                                                    </button>}
                                                 </div>
                                             </div>
                                         </div>

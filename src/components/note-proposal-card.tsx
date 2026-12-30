@@ -6,7 +6,7 @@ import type { NoteProposal } from "@/lib/note-edits";
 
 const GONE: ReviewResult = { pending: 0, accepted: 0, rejected: 0, outdated: 1 };
 const quietButtonClass =
-	"rounded-lg px-2.5 py-1.5 text-xs font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]";
+	"ui-btn ui-btn-sm ui-btn-ghost";
 
 function ReviewSummary({ review, reviewId }: { review: NoteReviewHandle; reviewId: number }) {
 	const t = useT();
@@ -36,7 +36,7 @@ function ReviewSummary({ review, reviewId }: { review: NoteReviewHandle; reviewI
 					<button
 						type="button"
 						onClick={() => review.resolveAll(true)}
-						className="rounded-lg bg-[var(--color-ink)] px-3 py-1.5 text-xs font-medium text-[var(--color-paper)] transition-opacity hover:opacity-90"
+						className="ui-btn ui-btn-sm ui-btn-primary"
 					>
 						{t("ai.proposal.acceptAll")}
 					</button>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import {
 	AnimatePresence,
 	motion,
@@ -29,18 +29,19 @@ import {
 	type AiProviderConfigIssue,
 	type AiProviderConfigResult,
 } from "@/lib/ai-provider-config";
+import { isMac } from "@/lib/hotkeys";
 import {
-	connectLocal,
+	bridgeAppLink,
 	pickAgent,
 	type LocalAgent,
 	type LocalConnection,
 	type LocalProblem,
 } from "@/lib/local-ai";
+import { useLocalConnection } from "@/lib/use-local-connection";
 
 type View = "agents" | "api";
 
-const inputClass =
-	"w-full rounded-[9px] border border-[var(--color-border-warm)] bg-[var(--color-card)] px-3 py-2 text-[13px] text-[var(--color-ink)] outline-none transition-colors placeholder:text-[var(--color-ink-muted)]/45 hover:border-[var(--color-ink-muted)]/40 focus:border-[var(--color-ink)]/50 focus-visible:outline-none";
+const inputClass = "ui-input";
 
 export function CopyLine({ text }: { text: string }) {
 	const t = useT();
@@ -69,6 +70,20 @@ export function CopyLine({ text }: { text: string }) {
 				{copied ? <Check size={13} className="text-[var(--color-ink)]" /> : <Copy size={13} />}
 			</button>
 		</div>
+	);
+}
+
+/** For people who installed the macOS app: it can allow this site without a terminal. */
+export function BridgeAppLink({ className }: { className?: string }) {
+	const t = useT();
+	if (!isMac) return null;
+	return (
+		<p className={cn("text-xs leading-relaxed text-[var(--color-ink-muted)]", className)}>
+			{t("ai.bridge.app.installed")}{" "}
+			<a href={bridgeAppLink(window.location.origin)} className="font-medium text-[var(--color-ink)] underline underline-offset-4 hover:opacity-70">
+				{t("ai.bridge.app.connect")}
+			</a>
+		</p>
 	);
 }
 
@@ -273,31 +288,6 @@ function activeLocalChoice(current: AiProviderConfigResult, agents: LocalAgent[]
 	return picked ? `${picked.agent.id}:${picked.model.id}` : null;
 }
 
-function useLocalProbe() {
-	const [connection, setConnection] = useState<LocalConnection | null>(null);
-	const [attempt, setAttempt] = useState(0);
-	const retry = useCallback(() => setAttempt((value) => value + 1), []);
-
-	useEffect(() => {
-		let stopped = false;
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const look = async () => {
-			const result = await connectLocal();
-			if (stopped) return;
-			setConnection(result);
-			if (result.status === "problem" && result.problem !== "no_models") {
-				timer = setTimeout(look, 3000);
-			}
-		};
-		void look();
-		return () => {
-			stopped = true;
-			if (timer !== undefined) clearTimeout(timer);
-		};
-	}, [attempt]);
-
-	return { connection, retry };
-}
 
 function LocalPanel({
 	current,
@@ -349,7 +339,10 @@ function LocalPanel({
 						{t(`ai.bridge.problems.${problem}`)}
 					</p>
 					{showCommand && (
-						<CopyLine text={bridgeRestartCommand(window.location.origin, problem === "not_running")} />
+						<>
+							<CopyLine text={bridgeRestartCommand(window.location.origin, problem === "not_running")} />
+							<BridgeAppLink />
+						</>
 					)}
 				</div>
 				<p className="text-xs leading-relaxed text-[var(--color-ink-muted)]">{t("ai.bridge.localHint")}</p>
@@ -448,6 +441,7 @@ function LocalPanel({
 							<div className="space-y-2 pt-2">
 								<p className="text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">{t("ai.bridge.uninstall")}</p>
 								<CopyLine text="node ~/.lutra-bridge/lutra-bridge.mjs remove" />
+								{isMac && <p className="text-[11.5px] leading-relaxed text-[var(--color-ink-muted)]">{t("ai.bridge.app.stop")}</p>}
 							</div>
 						</motion.div>
 					)}
@@ -477,7 +471,9 @@ export function AiProviderDialog({
 	const t = useT();
 	const [view, setView] = useState<View>(initialView);
 	const [savedApi, setSavedApi] = useState(() => loadSavedApiConfig(userId));
-	const probe = useLocalProbe();
+	const [attempt, setAttempt] = useState(0);
+	const connection = useLocalConnection(view === "agents", attempt);
+	const retry = () => setAttempt((value) => value + 1);
 
 	const handleSave = (config: AiProviderConfig, remember: boolean) => {
 		if (!saveAiProviderConfig(userId, config, remember)) {
@@ -569,8 +565,8 @@ export function AiProviderDialog({
 				) : (
 					<LocalPanel
 						current={current}
-						connection={probe.connection}
-						onRetry={probe.retry}
+						connection={connection}
+						onRetry={retry}
 						onUseLocalAgent={onUseLocalAgent}
 					/>
 				)}

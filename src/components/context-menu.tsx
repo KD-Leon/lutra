@@ -1,6 +1,6 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from "react";
 import { DropdownMenu } from "radix-ui";
-import { ChevronRight } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 
 export type ContextMenuItem =
     | { type: "action"; label: string; icon?: ReactNode; shortcut?: string; danger?: boolean; onSelect: () => void }
@@ -24,26 +24,28 @@ export function useContextMenu() {
     return ctx;
 }
 
-const itemClass = "flex w-full cursor-pointer select-none items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[13px] text-left outline-none transition-colors data-[highlighted]:bg-[var(--color-sidebar-active)]";
+export const menuClass = "ui-menu ui-pop";
+const itemClass = "ui-menu-item";
 
 export function MenuItems({ items, onClose }: { items: ContextMenuItem[]; onClose?: () => void }) {
     return (
         <>
             {items.map((item, index) => {
                 if (item.type === "separator") {
-                    return <DropdownMenu.Separator key={index} className="my-1 mx-1.5 h-px bg-[var(--color-border-warm)]" />;
+                    return <DropdownMenu.Separator key={index} className="ui-menu-sep" />;
                 }
                 if (item.type === "swatches") {
                     return (
-                        <div key={index} className="flex flex-wrap gap-1.5 px-2.5 py-1.5">
+                        <div key={index} className="flex justify-between gap-0.5 px-1.5 py-1.5">
                             {item.colors.map((color) => (
                                 <DropdownMenu.Item
                                     key={color}
                                     onSelect={() => { onClose?.(); item.onSelectColor(color); }}
                                     aria-label={color}
-                                    className={`p-0.5 cursor-pointer rounded-full outline-none transition-transform data-[highlighted]:ring-2 data-[highlighted]:ring-[var(--color-ink-muted)] data-[highlighted]:ring-offset-1 data-[highlighted]:ring-offset-[var(--color-card)] ${item.activeColor === color ? "ring-2 ring-[var(--color-ink-muted)] ring-offset-1 ring-offset-[var(--color-card)]" : ""}`}
+                                    className="grid size-4 shrink-0 cursor-pointer place-items-center rounded-full text-white shadow-[inset_0_0_0_1px_rgba(0,0,0,0.1)] outline-none transition-[scale] duration-150 data-[highlighted]:ring-2 data-[highlighted]:ring-[var(--color-accent)] data-[highlighted]:ring-offset-2 data-[highlighted]:ring-offset-[var(--color-card)] motion-safe:data-[highlighted]:scale-110"
+                                    style={{ backgroundColor: color }}
                                 >
-                                    <span className="block h-[18px] w-[18px] rounded-full" style={{ backgroundColor: color }} />
+                                    {item.activeColor === color && <Check size={10} strokeWidth={3} aria-hidden />}
                                 </DropdownMenu.Item>
                             ))}
                         </div>
@@ -52,17 +54,17 @@ export function MenuItems({ items, onClose }: { items: ContextMenuItem[]; onClos
                 if (item.type === "submenu") {
                     return (
                         <DropdownMenu.Sub key={index}>
-                            <DropdownMenu.SubTrigger className={`${itemClass} text-[var(--color-ink)] data-[state=open]:bg-[var(--color-sidebar-active)]`}>
+                            <DropdownMenu.SubTrigger className={itemClass}>
                                 {item.icon && <span className="shrink-0 text-[var(--color-ink-muted)]">{item.icon}</span>}
                                 <span className="flex-1 truncate">{item.label}</span>
                                 <ChevronRight size={13} className="shrink-0 text-[var(--color-ink-muted)]" />
                             </DropdownMenu.SubTrigger>
                             <DropdownMenu.Portal>
                                 <DropdownMenu.SubContent
-                                    sideOffset={4}
-                                    alignOffset={-4}
+                                    sideOffset={6}
+                                    alignOffset={-5}
                                     collisionPadding={8}
-                                    className="z-[85] w-[208px] rounded-[10px] border border-[var(--color-border-warm)] bg-[var(--color-card)] p-1 shadow-[var(--shadow-floating)] outline-none"
+                                    className={`${menuClass} z-[85] w-[208px] max-h-[min(320px,var(--radix-dropdown-menu-content-available-height))] overflow-y-auto`}
                                 >
                                     <MenuItems items={item.items} onClose={onClose} />
                                 </DropdownMenu.SubContent>
@@ -74,13 +76,14 @@ export function MenuItems({ items, onClose }: { items: ContextMenuItem[]; onClos
                     <DropdownMenu.Item
                         key={index}
                         onSelect={() => { onClose?.(); item.onSelect(); }}
-                        className={`${itemClass} ${item.danger ? "text-red-500" : "text-[var(--color-ink)]"}`}
+                        className={itemClass}
+                        data-danger={item.danger || undefined}
                     >
                         {item.icon && (
-                            <span className={item.danger ? "shrink-0 text-red-500" : "shrink-0 text-[var(--color-ink-muted)]"}>{item.icon}</span>
+                            <span className={item.danger ? "shrink-0" : "shrink-0 text-[var(--color-ink-muted)]"}>{item.icon}</span>
                         )}
                         <span className="flex-1 truncate">{item.label}</span>
-                        {item.shortcut && <span className="ml-auto text-[11px] text-[var(--color-ink-muted)]">{item.shortcut}</span>}
+                        {item.shortcut && <kbd className="ui-kbd ml-auto">{item.shortcut}</kbd>}
                     </DropdownMenu.Item>
                 );
             })}
@@ -120,7 +123,7 @@ export function ContextMenuProvider({ children }: { children: ReactNode }) {
                             sideOffset={0}
                             collisionPadding={8}
                             onCloseAutoFocus={(e) => e.preventDefault()}
-                            className="z-[80] w-[208px] rounded-[10px] border border-[var(--color-border-warm)] bg-[var(--color-card)] p-1 shadow-[var(--shadow-floating)] outline-none"
+                            className={`${menuClass} z-[80] w-[208px]`}
                         >
                             <MenuItems items={menu.items} onClose={closeMenu} />
                         </DropdownMenu.Content>
