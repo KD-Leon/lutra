@@ -12,6 +12,7 @@
 </p>
 
 <p align="center">
+  <a href="https://www.lutra.stream/welcome">Try Lutra</a> ·
   <a href="README.zh-CN.md">简体中文</a> ·
   <a href="#quick-start">Quick start</a> ·
   <a href="#version-history">Version history</a> ·

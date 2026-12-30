@@ -12,6 +12,7 @@
 </p>
 
 <p align="center">
+  <a href="https://www.lutra.stream/welcome">体验 Lutra</a> ·
   <a href="README.md">English</a> ·
   <a href="#快速开始">快速开始</a> ·
   <a href="#版本历史">版本历史</a> ·
