@@ -3,7 +3,7 @@
 // on the user's computer. It never exposes a network listener beyond loopback.
 
 import { spawn, execFile } from "node:child_process";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
@@ -112,6 +112,18 @@ function readSites() {
     } catch {
         return [];
     }
+}
+
+function allowSites(addresses) {
+    const added = addresses.map((address) => {
+        const url = new URL(address);
+        if (!["http:", "https:"].includes(url.protocol)) throw new Error(`Not a website address: ${address}`);
+        return url.origin;
+    });
+    for (const folder of [HOME, WORK]) mkdirSync(folder, { recursive: true });
+    chmodSync(HOME, 0o700);
+    writeFileSync(SITES, JSON.stringify([...new Set([...readSites(), ...added])]), { mode: 0o600 });
+    return added;
 }
 
 function sendJson(res, status, body) {
@@ -274,9 +286,19 @@ const stopLoginItem = () => run("launchctl", ["bootout", `${domain()}/${LOGIN_IT
 const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 function answers(site) { return fetch(`http://127.0.0.1:${PORT}/`, { headers: { Origin: site } }).then((response) => response.status === 404, () => false); }
 
+/** Resolves to false once nothing answers, or true if something still does after three seconds. */
+async function keepsAnswering(site) {
+    for (let attempt = 0; attempt < 12; attempt += 1) { if (!(await answers(site))) return false; await wait(250); }
+    return answers(site);
+}
+
 async function startAtLogin(site) {
+    const hadLoginItem = existsSync(LOGIN_FILE);
     await stopLoginItem();
-    if (await answers(site)) await wait(1000);
+    // The app is already serving, and there is no login item whose exit we need to wait for.
+    if (!hadLoginItem && await answers(site)) return "app";
+    // Still answering after the login item was stopped: the Kern Bridge app runs the bridge, and starts it at login itself.
+    if (hadLoginItem && await keepsAnswering(site)) { rmSync(LOGIN_FILE, { force: true }); return "app"; }
     mkdirSync(dirname(LOGIN_FILE), { recursive: true });
     writeFileSync(LOG, "", { mode: 0o600 });
     writeFileSync(LOGIN_FILE, loginItem({ script: fileURLToPath(import.meta.url), path: process.env.PATH ?? "", port: PORT }));
@@ -284,31 +306,36 @@ async function startAtLogin(site) {
         try { await run("launchctl", ["bootstrap", domain(), LOGIN_FILE]); break; }
         catch (error) { if (attempt === 4) throw error; await wait(1000); }
     }
-    for (let attempt = 0; attempt < 20; attempt += 1) { if (await answers(site)) return true; await wait(250); }
-    return false;
+    for (let attempt = 0; attempt < 20; attempt += 1) { if (await answers(site)) return "login"; await wait(250); }
+    return null;
 }
 
 async function main() {
     const [first, ...others] = process.argv.slice(2);
-    if (first === "serve") return void (await serve());
+    if (first === "serve") {
+        // The app holds the other end of stdin, so this ends with it even if the app crashes.
+        if (others.includes("--with-parent")) process.stdin.on("end", () => process.exit(0)).resume();
+        return void (await serve());
+    }
     if (first === "remove") {
         if (process.platform === "darwin") await stopLoginItem();
         rmSync(LOGIN_FILE, { force: true });
+        const [site] = readSites();
+        if (site) await keepsAnswering(site);
         console.log("Lutra bridge is stopped and won't start at login. / 已停止，以后开机也不会启动。");
         return;
     }
+    if (first === "allow" && others.length > 0) return void allowSites(others);
     if (!first) { console.error("Usage: node lutra-bridge.mjs https://your-lutra-site"); process.exit(1); }
-    const added = [first, ...others].map((address) => new URL(address).origin);
-    for (const folder of [HOME, WORK]) mkdirSync(folder, { recursive: true });
-    chmodSync(HOME, 0o700);
     const agents = await listAgents();
     if (agents.length === 0) { console.error("No supported local AI CLI was found. Install Codex or Claude Code first."); process.exit(1); }
-    writeFileSync(SITES, JSON.stringify([...new Set([...readSites(), ...added])]), { mode: 0o600 });
-    const atLogin = process.platform === "darwin";
-    if (!atLogin) await serve();
-    else if (!(await startAtLogin(added[0]))) { console.error(`The bridge did not start. Another program may be using port ${PORT}. Details: ${LOG}`); process.exit(1); }
+    const added = allowSites([first, ...others]);
+    const startedBy = process.platform === "darwin" ? await startAtLogin(added[0]) : "terminal";
+    if (startedBy === "terminal") await serve();
+    if (!startedBy) { console.error(`The bridge did not start. Another program may be using port ${PORT}. Details: ${LOG}`); process.exit(1); }
     console.log(`\nLutra is connected to ${agents.map((agent) => agent.name).join(", ")} for ${added.join(", ")}`);
-    console.log(atLogin ? "It starts by itself at login. You can close this window. / 以后开机会自动启动，现在可以关闭这个窗口。" : "Keep this window open. Press Ctrl+C to stop. / 请保持窗口打开，按 Ctrl+C 停止.");
+    if (startedBy === "app") console.log("The Kern Bridge app is running it. You can close this window. / 由 Kern Bridge 应用运行，现在可以关闭这个窗口。");
+    else console.log(startedBy === "login" ? "It starts by itself at login. You can close this window. / 以后开机会自动启动，现在可以关闭这个窗口。" : "Keep this window open. Press Ctrl+C to stop. / 请保持窗口打开，按 Ctrl+C 停止.");
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main();

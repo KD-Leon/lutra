@@ -2,9 +2,13 @@
 
 Lutra 的本地 AI Bridge 让网页编辑器调用用户电脑上已经安装并登录的 Codex 或 Claude Code。Bridge 只监听 `127.0.0.1:3520`，网页必须先被加入站点白名单。
 
+AI 助手目前默认隐藏。需要先把 `src/lib/ai-enabled.ts` 里的 `AI_ENABLED` 改为 `true` 并重新构建，下面的入口才会出现。
+
 ## 安装
 
 在 Lutra 的笔记页打开 AI 助手，复制页面显示的命令并在本机运行。命令会下载当前站点发布的 `lutra-bridge.mjs`，登记当前站点，并在 macOS 上设置登录时自动启动。
+
+如果装了 [Kern Bridge 应用](local-ai-bridge-app.md)，也可以点「用应用连接」，在应用弹出的确认框里允许当前站点，不需要终端。应用正在运行时，上面的命令只登记站点，不会再装登录启动项。
 
 Bridge 不要求安装 Magpie。它直接使用 Codex 或 Claude Code 自己的本地登录状态和默认模型。电脑上至少需要安装并登录其中一个 CLI。
 

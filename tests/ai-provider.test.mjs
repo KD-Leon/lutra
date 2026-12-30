@@ -11,7 +11,7 @@ import {
 	validateAiProviderConfig,
 } from "../src/lib/ai-provider-config.ts";
 import { answer, createBridge, readClaudeEvent, readCodexEvent, writePrompt } from "../bridge/lutra-bridge.mjs";
-import { connectLocal, pickAgent, readBridgeAgents } from "../src/lib/local-ai.ts";
+import { bridgeAppLink, connectLocal, pickAgent, readBridgeAgents } from "../src/lib/local-ai.ts";
 import { diffText, isLightEdit, readAnswer } from "../src/lib/note-edits.ts";
 
 test("provider configuration requires an HTTP endpoint and trims a trailing slash", () => {
@@ -158,6 +158,30 @@ test("local connection problems tell the user what to fix", async (t) => {
 test("the bridge accepts the local agent model shape", () => {
 	const agents = readBridgeAgents({ agents: [{ id: "codex", name: "Codex", models: [{ id: "default", label: "Default model" }] }] });
 	assert.deepEqual(agents, [{ id: "codex", name: "Codex", models: [{ id: "default", label: "Default model", provider: null }] }]);
+});
+
+test("allowing a site keeps the others, stores only its origin and refuses anything but a website", async (t) => {
+	const { mkdtempSync, readFileSync, rmSync, writeFileSync } = await import("node:fs");
+	const { spawnSync } = await import("node:child_process");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const { fileURLToPath } = await import("node:url");
+	const home = mkdtempSync(join(tmpdir(), "lutra-bridge-"));
+	t.after(() => rmSync(home, { recursive: true, force: true }));
+	const sites = join(home, "sites.json");
+	writeFileSync(sites, JSON.stringify(["https://first.example"]));
+	const script = fileURLToPath(new URL("../bridge/lutra-bridge.mjs", import.meta.url));
+	const allow = (address) => spawnSync(process.execPath, [script, "allow", address], { env: { ...process.env, LUTRA_BRIDGE_HOME: home } }).status;
+	assert.equal(allow("https://second.example/note/1?x=2"), 0);
+	assert.equal(allow("https://second.example"), 0);
+	assert.notEqual(allow("file:///etc/passwd"), 0);
+	assert.deepEqual(JSON.parse(readFileSync(sites, "utf8")), ["https://first.example", "https://second.example"]);
+});
+
+test("the app link carries the whole origin as one value", () => {
+	const link = new URL(bridgeAppLink("http://localhost:5174"));
+	assert.equal(link.host, "connect");
+	assert.equal(link.searchParams.get("site"), "http://localhost:5174");
 });
 
 test("the bridge passes on answers and failures, not thinking", () => {

@@ -16,7 +16,7 @@
   "bundle": {
     "active": true,
     "targets": ["dmg"],
-    "resources": ["../bridge/lutra-bridge.mjs"],
+    "resources": { "../bridge/lutra-bridge.mjs": "bridge/lutra-bridge.mjs" },
     "macOS": {
       "dmg": {
         "windowSize": { "width": 660, "height": 400 },
