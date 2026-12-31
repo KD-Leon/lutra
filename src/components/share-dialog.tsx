@@ -20,7 +20,7 @@ import {
     exportNoteImage, exportNotePdf, printNote, exportNoteWord, exportNoteMarkdown,
 } from "@/lib/note-export";
 import type { Share, Profile, AccessLevel, AccessRequest, ResolvedUser } from "@/lib/adapter";
-import { contactEmail } from "@/lib/account-profile";
+import { validAccountEmail } from "@/lib/account-profile";
 import { popover, dialogPanel, backdrop, collapse, enter } from "@/lib/motion";
 import { useLanguage, useT } from "@/i18n";
 import { formatClockTime, formatShortDate } from "@/lib/date-utils";
@@ -280,7 +280,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     const handleInvite = () => {
         const recipient = email.trim();
         if ((!recipient && !picked) || pending) return;
-        if (!picked && (!contactEmail(recipient.toLowerCase()) || !/^[^\s@]+@[^\s@]+$/.test(recipient))) {
+        if (!picked && !validAccountEmail(recipient)) {
             setInviteError(t("share.invalidRecipient"));
             return;
         }
@@ -656,7 +656,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
                                         {t("share.invite")}
                                     </button>
                                 </form>
-                                {inviteError && <p role="alert" className="mt-1.5 text-xs text-[var(--color-danger)]">{inviteError}</p>}
+                                {inviteError && <p role="alert" className="mt-1.5 ui-field-error">{inviteError}</p>}
                                 {suggestions.length > 0 && (
                                     <div className="mt-2" role="group" aria-label={t("collab.recent")}>
                                         <p className="mb-1 text-[11px] text-[var(--color-ink-muted)]">{t("collab.recent")}</p>
@@ -714,6 +714,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
                                         <div className="mb-3 flex items-center gap-2">
                                             <Link2 size={16} aria-hidden />
                                             <h3 className="flex-1 text-sm font-semibold">{t("share.viaLink")}</h3>
+                                            {link?.opens != null && <span className={hint}>{t("sidebar.views", { count: link.opens })}</span>}
                                             {linkShares.length > 1 && <span className={hint}>…{link?.token?.slice(-6)}</span>}
                                         </div>
                                         <LinkAccess mode={mode} disabled={!!pending} onChange={value => handleChangeAccess(value, link)} />

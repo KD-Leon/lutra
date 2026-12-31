@@ -1,7 +1,7 @@
 import { documentCacheName } from "@/lib/account-cache";
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useLocation, useParams, useNavigate, useSearchParams } from "react-router";
-import { ArrowLeft, Check, ChevronRight, Share2, History, Trash2, FolderInput, FolderMinus, ChevronLeft, PanelLeft, Star, MessageSquare, Lock, FileQuestion, WifiOff, Palette } from "lucide-react";
+import { ListTree, ArrowLeft, Check, ChevronRight, Share2, History, Trash2, FolderInput, FolderMinus, ChevronLeft, PanelLeft, Star, MessageSquare, Lock, FileQuestion, WifiOff, Palette } from "lucide-react";
 import { FolderIcon } from "@/components/folder-icon";
 import { Otter } from "@/components/otter";
 import { InlineSignIn } from "@/components/auth-section";
@@ -11,6 +11,7 @@ import { CollaboratorAvatar, type Collaborator } from "@/components/collaborator
 import { AccessRequest, SharedBy, WorkspaceLink } from "@/components/access-request";
 import { useCollaboration } from "@/context/collaboration-context";
 import { X } from "lucide-react";
+import { NoteIndex } from "@/components/note-index";
 import { NoteHistory } from "@/components/note-history";
 import { NoteStylePanel } from "@/components/note-style-panel";
 import { useNotes } from "@/context/notes-context";
@@ -167,7 +168,9 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
     const [showAssistant, setShowAssistant] = useState(false);
     const touchDevice = useTouchDevice();
     const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
-    const [showHistory, setShowHistory] = useState(false);
+    const [outlineOpen, setOutlineOpen] = useState(false);
+    const articleRef = useRef<HTMLDivElement>(null);
+    const [showHistory, setShowHistory] = useState(() => new URLSearchParams(window.location.search).get("history") === "1");
     const [showMenu, setShowMenu] = useState(false);
     const menuRoot = useRef<HTMLDivElement>(null);
     useEffect(() => {
@@ -181,6 +184,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
         return () => document.removeEventListener("pointerdown", dismissOutside, true);
     }, [showMenu]);
     const [editorKey, setEditorKey] = useState(0);
+    const [editorLoading, setEditorLoading] = useState(true);
     const [noteState, setNoteState] = useState<"checking" | "ready" | "not-found" | "failed">("checking");
     const [noteMeta, setNoteMeta] = useState<Partial<Note> | null>(null);
     const [titleSlot, setTitleSlot] = useState<HTMLSpanElement | null>(null);
@@ -415,23 +419,15 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
         );
     }
 
-    if (checking && (shared || !note)) {
-        return (
-            <div className="note-workspace-shell min-h-full" data-wallpaper={noteStyle.wallpaper} style={paperColors(noteStyle)}>
-                <div className="note-workspace-bar" />
-                <NoteLoading font={noteStyle.font} label={t("common.loading")} />
-            </div>
-        );
-    }
-
-    const loadingPaper = <NoteLoading title={noteTitle} font={noteStyle.font} label={t("editor.note.loadingEditor")} />;
+    const hideHeader = checking && (shared || !note);
+    const showIndex = canManage && id && noteMeta?.kind !== "artifact" && !hideHeader;
     const folder = standalone ? undefined : folders.find((f) => f.id === effectiveFolderId);
 
     return (
         <div className="note-workspace-shell flex min-h-full flex-col" data-wallpaper={noteStyle.wallpaper} style={paperColors(noteStyle)}>
             <div className="flex flex-1 flex-col">
             {/* Workspace header — breadcrumb + actions */}
-            <div className="note-workspace-bar sticky top-0 z-30 flex items-center justify-between gap-3 px-2 sm:px-3">
+            {hideHeader ? <div className="note-workspace-bar" /> : <div className="note-workspace-bar sticky top-0 z-30 flex items-center justify-between gap-3 px-2 sm:px-3">
                 {standalone && (
                     <div className="flex min-w-0 items-center gap-1.5 pl-1">
                         {onBackToFolder && (
@@ -538,6 +534,8 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                         </AnimatePresence>;
                     })()}
 
+                    {showIndex && <button className="ui-icon-btn" aria-label={t("sidebar.outline")} data-tip={t("sidebar.outline")}
+                        data-outline-trigger aria-expanded={outlineOpen} onClick={() => setOutlineOpen(value => !value)}><ListTree size={16} /></button>}
                     {/* Desktop-only controls */}
                     <span className="hidden items-center gap-0.5 sm:flex">
                         {!standalone && <StorageBadge syncMode={note?.sync_mode} />}
@@ -626,7 +624,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                     )}
                     {standalone && <WorkspaceLink />}
                 </div>
-            </div>
+            </div>}
 
                 {changes && (
                     <div role="status" className="mx-auto mt-2 flex w-fit max-w-[calc(100%-1.5rem)] flex-wrap items-center gap-x-2 gap-y-1 rounded-lg border border-line bg-[var(--color-paper)]/70 py-1 pl-2.5 pr-1 text-xs text-[var(--color-ink)]">
@@ -647,10 +645,16 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                     </div>
                 )}
 
+                <div className="flex flex-1 items-start">
+                {showIndex && <aside aria-label={t("sidebar.outline")} className="sticky top-16 z-20 w-0 shrink-0 lg:w-10">
+                    <NoteIndex key={id} id={id} title={liveTitle ?? storedTitle ?? ""} article={articleRef} pinned={outlineOpen} setPinned={setOutlineOpen} />
+                </aside>}
                 {/* Document */}
-                <div className="flex-1 flex flex-col">
-                    <Suspense fallback={loadingPaper}>
-                        {checking ? loadingPaper : <Editor
+                <div ref={articleRef} className="min-w-0 flex-1 flex flex-col self-stretch">
+                    {(checking || editorLoading) && <NoteLoading title={hideHeader ? undefined : noteTitle} font={noteStyle.font} label={t("editor.note.loadingEditor")} />}
+                    <Suspense fallback={null}>
+                        {!checking && <Editor
+                            onLoadingChange={setEditorLoading}
                             key={`${id}-${editorKey}`}
                             noteId={id}
                             shareToken={shareToken}
@@ -676,6 +680,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                         />}
                     </Suspense>
                 </div>
+                </div>
             </div>
 
             {canUseAssistant && !showAssistant && (
@@ -693,7 +698,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
             )}
 
             <AnimatePresence>{showShare && <ShareDialog key={id} documentTitle={noteTitle} noteId={id} onClose={() => setShowShare(false)} collaborators={collaborators} />}</AnimatePresence>
-            {showHistory && (
+            {showHistory && canSeeHistory && (
                 <NoteHistory
                     noteId={id}
                     shareToken={shareToken}

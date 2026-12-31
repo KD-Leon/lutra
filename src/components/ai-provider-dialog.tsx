@@ -26,7 +26,6 @@ import {
 	saveAiProviderConfig,
 	validateAiProviderConfig,
 	type AiProviderConfig,
-	type AiProviderConfigIssue,
 	type AiProviderConfigResult,
 } from "@/lib/ai-provider-config";
 import { isMac } from "@/lib/hotkeys";
@@ -155,17 +154,32 @@ function ApiForm({
 	const [model, setModel] = useState(source?.config.model ?? "");
 	const [remember, setRemember] = useState(source?.remember ?? false);
 	const [showKey, setShowKey] = useState(false);
-	const [issues, setIssues] = useState<AiProviderConfigIssue[]>([]);
+	const [touched, setTouched] = useState<Record<string, boolean>>({});
+	const result = validateAiProviderConfig({ baseUrl, apiKey, model });
+	const field = (key: "base_url" | "api_key" | "model", label: string) => {
+		const issue = touched[key] && result.issues.find(value => value.startsWith(key + "_"));
+		return {
+			props: {
+				"aria-label": label,
+				"aria-invalid": !!issue,
+				"aria-describedby": issue ? key + "-issue" : undefined,
+				onBlur: () => setTouched(previous => ({ ...previous, [key]: true })),
+			},
+			error: issue && <span className="ui-field-error" id={key + "-issue"} role="alert">{t(`ai.dialog.issues.${issue}`)}</span>,
+		};
+	};
+	const endpoint = field("base_url", t("ai.dialog.baseUrl"));
+	const credential = field("api_key", t("ai.dialog.apiKey"));
+	const modelField = field("model", t("ai.dialog.model"));
 
 	const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
 		event.preventDefault();
-		const result = validateAiProviderConfig({ baseUrl, apiKey, model });
-		setIssues(result.issues);
+		setTouched({ base_url: true, api_key: true, model: true });
 		if (result.config) onSave(result.config, remember);
 	};
 
 	return (
-		<form onSubmit={handleSubmit} className="space-y-3.5">
+		<form noValidate onSubmit={handleSubmit} className="space-y-3.5">
 			{source && !activeApi && (
 				<div className="flex items-center justify-between gap-3 rounded-[10px] bg-[var(--color-paper)] px-3.5 py-2.5">
 					<div className="min-w-0">
@@ -177,18 +191,10 @@ function ApiForm({
 					<button
 						type="button"
 						onClick={() => onSave(source.config, source.remember)}
-						className="shrink-0 rounded-[8px] bg-[var(--color-ink)] px-3 py-1.5 text-xs font-medium text-[var(--color-card)] transition-opacity hover:opacity-85"
+						className="ui-btn ui-btn-sm ui-btn-primary"
 					>
 						{t("ai.dialog.useSavedKey")}
 					</button>
-				</div>
-			)}
-			{issues.length > 0 && (
-				<div role="alert" className="rounded-[9px] bg-[var(--color-danger)]/8 px-3 py-2 text-xs leading-relaxed text-[var(--color-danger)]">
-					<p className="font-medium">{t("ai.dialog.validationTitle")}</p>
-					<ul className="mt-0.5 list-disc pl-4">
-						{issues.map((issue) => <li key={issue}>{t(`ai.dialog.issues.${issue}`)}</li>)}
-					</ul>
 				</div>
 			)}
 
@@ -198,11 +204,13 @@ function ApiForm({
 					inputMode="url"
 					autoComplete="off"
 					autoFocus={!source}
+					{...endpoint.props}
 					value={baseUrl}
 					onChange={(event) => setBaseUrl(event.target.value)}
 					placeholder={t("ai.dialog.baseUrlPlaceholder")}
 					className={cn(inputClass, "font-mono text-[12.5px]")}
 				/>
+				{endpoint.error}
 			</Field>
 
 			<Field
@@ -222,29 +230,33 @@ function ApiForm({
 				<input
 					type={showKey ? "text" : "password"}
 					autoComplete="off"
+					{...credential.props}
 					value={apiKey}
 					onChange={(event) => setApiKey(event.target.value)}
 					placeholder={t("ai.dialog.apiKeyPlaceholder")}
 					className={cn(inputClass, "font-mono text-[12.5px]")}
 				/>
+				{credential.error}
 			</Field>
 
 			<Field label={t("ai.dialog.model")}>
 				<input
 					type="text"
 					autoComplete="off"
+					{...modelField.props}
 					value={model}
 					onChange={(event) => setModel(event.target.value)}
 					placeholder={t("ai.dialog.modelPlaceholder")}
 					className={cn(inputClass, "font-mono text-[12.5px]")}
 				/>
+				{modelField.error}
 			</Field>
 
 			<div className="pt-0.5">
 				<RememberField checked={remember} onChange={setRemember} />
 			</div>
 
-			<div className="flex items-center justify-between gap-3 border-t border-[var(--color-border-warm)] pt-3.5">
+			<div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--color-border-warm)] pt-3.5">
 				{source ? (
 					<button
 						type="button"
@@ -260,14 +272,14 @@ function ApiForm({
 						<button
 							type="button"
 							onClick={onClose}
-							className="rounded-[9px] px-3 py-1.5 text-xs font-medium text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]"
+							className="ui-btn ui-btn-ghost"
 						>
 							{t("ai.dialog.cancel")}
 						</button>
 					)}
 					<button
 						type="submit"
-						className="rounded-[9px] bg-[var(--color-ink)] px-4 py-1.5 text-xs font-medium text-[var(--color-card)] transition-opacity hover:opacity-85"
+						className="ui-btn ui-btn-primary"
 					>
 						{t("ai.dialog.save")}
 					</button>
@@ -506,26 +518,26 @@ export function AiProviderDialog({
 			open
 			onClose={onClose}
 			title={t("ai.dialog.title")}
-			panelClassName="ai-settings-panel flex max-h-[calc(100dvh-2rem)] w-full max-w-[480px] flex-col overflow-hidden rounded-[16px]"
+			panelClassName="ai-settings-panel flex max-h-[calc(100dvh-2rem)] w-full max-w-[480px] flex-col overflow-hidden"
 		>
-			<div className="flex shrink-0 items-center justify-between px-5 pb-3 pt-4">
-				<h2 className="text-[15px] font-semibold tracking-tight text-[var(--color-ink)]">{t("ai.dialog.title")}</h2>
+			<div className="ui-dialog-head shrink-0">
+				<h2>{t("ai.dialog.title")}</h2>
 				<button
 					type="button"
 					onClick={onClose}
 					aria-label={t("ai.dialog.close")}
 					title={t("ai.dialog.close")}
-					className="flex h-7 w-7 items-center justify-center rounded-[8px] text-[var(--color-ink-muted)] transition-colors hover:bg-[var(--color-sidebar-active)] hover:text-[var(--color-ink)]"
+					className="ui-icon-btn"
 				>
 					<X size={15} />
 				</button>
 			</div>
 
-			<div className="shrink-0 px-5 pb-4">
+			<div className="shrink-0 px-5 py-3">
 				<div
 					role="tablist"
 					aria-label={t("ai.bridge.sourceLabel")}
-					className="grid grid-cols-2 rounded-[10px] bg-[var(--color-paper)] p-1"
+					className="ui-segmented ui-segmented-tabs w-full"
 				>
 					{([
 						{ id: "agents", label: t("ai.bridge.localTab") },
@@ -539,12 +551,6 @@ export function AiProviderDialog({
 								role="tab"
 								aria-selected={active}
 								onClick={() => setView(option.id)}
-								className={cn(
-									"rounded-[7px] py-1.5 text-xs font-medium transition-all",
-									active
-										? "bg-[var(--color-card)] text-[var(--color-ink)] shadow-hairline"
-										: "text-[var(--color-ink-muted)] hover:text-[var(--color-ink)]",
-								)}
 							>
 								{option.label}
 							</button>

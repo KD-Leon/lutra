@@ -94,6 +94,12 @@ function container(type: string, content: Node[], attrs?: Record<string, unknown
     };
 }
 
+export function clippingContent(selection: string, href: string) {
+    const paragraphs = selection.split(/\r?\n/).filter(Boolean).map(line => container("paragraph", text(line)));
+    paragraphs.push(container("paragraph", text(href, [{ type: "link", attrs: { href } }])));
+    return JSON.stringify({ type: "doc", content: [{ type: "blockGroup", content: paragraphs }] });
+}
+
 export type KnownImages = Map<string, Node>;
 
 function knownImage(node: RootContent, images: KnownImages | undefined) {

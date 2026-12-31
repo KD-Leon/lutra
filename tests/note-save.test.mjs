@@ -16,6 +16,22 @@ test('saving again while a write is pending persists only the latest subsequent 
     assert.deepEqual(writes, ['A', 'C']);
 });
 
+test('a failed refresh cannot be mistaken for an empty shelf', async () => {
+    const { WebAdapter } = await import('../src/lib/web-adapter.ts');
+    const adapter = new WebAdapter();
+    adapter.request = async () => new Response(null, { status: 503 });
+    await assert.rejects(adapter.getNotesList());
+});
+
+test('an HTTP save alone cannot confirm cloud sync while edits are awaiting acknowledgement', async () => {
+    const { visibleSaveState } = await import('../src/lib/note-flush.ts');
+    assert.equal(visibleSaveState('saved', 'pending', true), 'pending');
+    assert.equal(visibleSaveState('saved', 'confirmed', false), 'offline');
+    assert.equal(visibleSaveState('error', 'confirmed', true), 'error');
+    assert.equal(visibleSaveState('saved', 'confirmed', true), 'saved');
+    assert.equal(visibleSaveState('idle', 'interrupted', true), 'interrupted');
+});
+
 test('a failed write does not block a subsequent edit', async () => {
     const save = createNoteSaveQueue();
     await assert.rejects(save(async () => { throw new Error('offline'); }), /offline/);

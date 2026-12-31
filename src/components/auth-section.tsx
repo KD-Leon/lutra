@@ -1,6 +1,7 @@
 import { authFieldErrors, lutraAvatar, contactEmail } from "@/lib/account-profile";
 import { useState, useEffect } from "react";
-import { ChevronDown, History, Loader2, LogOut, UserRound, X } from "lucide-react";
+import { Mascot } from "./reading-otter";
+import { ChevronDown, Eye, EyeOff, History, Loader2, LogOut, UserRound, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
@@ -9,6 +10,7 @@ import { useAuth } from "@/context/auth-context";
 import { authClient } from "@/lib/auth-client";
 import { apiUrl, browserAuthReturnURL } from "@/lib/cloud-config";
 import { Dialog } from "./dialog";
+import { PasswordDialog } from "./password-dialog";
 import { resendSeconds } from "@/lib/registration-cooldown";
 import { flushOpenNotes } from "@/lib/note-flush";
 import { useLanguage, useT } from "@/i18n";
@@ -177,9 +179,11 @@ function SignInDialog({ onClose }: { onClose: () => void }) {
     const language = useLanguage();
     const [email, setEmail] = useState("");
     const [registering, setRegistering] = useState(false);
+    const [recover, setRecover] = useState(false);
     const [displayName, setDisplayName] = useState("");
     const [confirmation, setConfirmation] = useState("");
     const [password, setPassword] = useState("");
+    const [showPassword, setShowPassword] = useState(false);
     const [sentTo, setSentTo] = useState("");
     const [now, setNow] = useState(Date.now);
     const remaining = registering ? resendSeconds(resendDeadlines, email, now) : 0;
@@ -212,11 +216,13 @@ function SignInDialog({ onClose }: { onClose: () => void }) {
         return {
             props: {
                 name,
-                onBlur: () => setTouched(previous => ({ ...previous, [name]: true })),
+                onBlur: (event: React.FocusEvent<HTMLInputElement>) => {
+                    if (event.currentTarget.value) setTouched(previous => ({ ...previous, [name]: true }));
+                },
                 "aria-invalid": !!visible,
                 "aria-describedby": visible ? id : undefined,
             },
-            hint: visible && <p id={id} role="alert" className="text-xs text-[var(--color-danger)]">{t(`auth.${issue}`)}</p>,
+            hint: visible && <p id={id} role="alert" className="ui-field-error">{t(`auth.${issue}`)}</p>,
         };
     }
     const spinner = <Loader2 size={14} className="motion-safe:animate-spin" />;
@@ -290,16 +296,24 @@ function SignInDialog({ onClose }: { onClose: () => void }) {
         }
     }
 
+    if (recover) return <PasswordDialog mode="request" email={email} onClose={() => setRecover(false)} />;
     return (
-        <Dialog open onClose={onClose} title={title} panelClassName="w-full max-w-sm max-h-[90dvh] overflow-y-auto text-[var(--color-ink)]">
-            <div className="flex items-center justify-between px-5 pt-4">
-                <h2 className="text-base font-semibold">{title}</h2>
-                <button className="ui-icon-btn" type="button" aria-label={t("common.close")} onClick={onClose}><X size={16} /></button>
+        <Dialog open onClose={onClose} title={title} variant="signin" panelClassName="ui-account-panel ui-signin-panel">
+            <div className="ui-signin-mascot" aria-hidden>
+                <Mascot pose={sentTo ? "mail" : "peek"} />
+                <Mascot pose="cover" />
             </div>
-            <form noValidate className="space-y-4 p-5" onSubmit={event => { event.preventDefault(); void run(registering ? "register" : "login"); }}>
-                <fieldset disabled={!!busy} className="min-w-0 space-y-3">
-                    <input {...field("email").props} autoFocus required type="email" autoComplete="email" className="ui-input" maxLength={254}
-                        aria-label={t("auth.email")} placeholder={t("auth.email")} value={email} onChange={event => {
+            <div className="relative px-10 pt-7 pb-1 text-center">
+                <h2 className="text-xl font-semibold tracking-tight">{registering ? title : t("auth.signInToLutra")}</h2>
+                <div className="absolute right-3 top-3">
+                    <button className="ui-icon-btn" type="button" aria-label={t("common.close")} onClick={onClose}><X size={16} /></button>
+                </div>
+            </div>
+            <form noValidate className="min-h-0 space-y-5 overflow-y-auto overscroll-contain px-6 py-5 sm:px-8" onSubmit={event => { event.preventDefault(); void run(registering ? "register" : "login"); }}>
+                <fieldset disabled={!!busy} className="flex min-w-0 flex-col gap-3">
+                    {!registering && <label htmlFor="signin-email" className="ui-label">{t("auth.email")}</label>}
+                    <input id="signin-email" {...field("email").props} autoFocus required type="email" autoComplete="email" className="ui-input" maxLength={254}
+                        aria-label={t("auth.email")} placeholder={registering ? t("auth.email") : "name@example.com"} value={email} onChange={event => {
                             setEmail(event.target.value);
                             setNow(Date.now());
                             setInvalidCode(false);
@@ -312,10 +326,23 @@ function SignInDialog({ onClose }: { onClose: () => void }) {
                         aria-label={t("auth.displayName")} placeholder={t("auth.displayName")} value={displayName}
                         onChange={event => setDisplayName(event.target.value)} />}
                     {registering && field("displayName").hint}
-                    <input {...field("password").props} required type="password" autoComplete={registering ? "new-password" : "current-password"}
-                        minLength={registering ? 8 : undefined} maxLength={128} className="ui-input" value={password}
-                        aria-label={t("auth.password")} placeholder={t(registering ? "auth.newPassword" : "auth.password")}
-                        onChange={event => { setPassword(event.target.value); setError(""); }} />
+                    {!registering && <div className="ui-signin-password-row">
+                        <label htmlFor="signin-password">{t("auth.password")}</label>
+                        <button type="button" className="ui-signin-link" onClick={() => {
+                            setPassword(""); setShowPassword(false); setSubmitted(false); setTouched({}); setError(""); setRecover(true);
+                        }}>{t("auth.forgot")}</button>
+                    </div>}
+                    <div className="ui-input ui-password-field">
+                        <input id="signin-password" {...field("password").props} required type={showPassword ? "text" : "password"}
+                            autoComplete={registering ? "new-password" : "current-password"}
+                            minLength={registering ? 8 : undefined} maxLength={128} value={password}
+                            aria-label={t("auth.password")} placeholder={registering ? t("auth.newPassword") : undefined}
+                            onChange={event => { setPassword(event.target.value); setError(""); }} />
+                        <button type="button" className="ui-icon-btn" aria-label={t(showPassword ? "auth.hidePassword" : "auth.showPassword")}
+                            onMouseDown={event => event.preventDefault()} onClick={() => setShowPassword(value => !value)}>
+                            {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+                        </button>
+                    </div>
                     {field("password").hint}
                     {registering && <>
                         <input {...field("confirmation").props} required type="password" autoComplete="new-password" className="ui-input" maxLength={128}
@@ -336,6 +363,7 @@ function SignInDialog({ onClose }: { onClose: () => void }) {
                     </button>
                     <button type="button" className="ui-btn ui-btn-sm ui-btn-ghost w-full" onClick={() => {
                         setRegistering(!registering);
+                        setShowPassword(false);
                         setNow(Date.now());
                         setTouched({});
                         setSubmitted(false);
@@ -348,7 +376,7 @@ function SignInDialog({ onClose }: { onClose: () => void }) {
                         setError("");
                     }}>{t(registering ? "auth.backToLogin" : "auth.goRegister")}</button>
                 </fieldset>
-                {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+                {error && <p role="alert" className="ui-field-error">{error}</p>}
                 {!registering && <fieldset disabled={!!busy} className="min-w-0 space-y-3">
                     <div className="flex items-center gap-3 text-xs text-[var(--color-ink-muted)]">
                         <span className="flex-1 border-t border-[var(--color-border-warm)]" />{t("auth.other")}<span className="flex-1 border-t border-[var(--color-border-warm)]" />

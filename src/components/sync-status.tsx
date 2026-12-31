@@ -1,38 +1,25 @@
+import { useSyncExternalStore } from "react";
+import { CloudCheck, CloudOff, Loader2, RefreshCw } from "lucide-react";
 import { useOnlineStatus } from "@/lib/online-status";
 import { useT } from "@/i18n";
+import { visibleSaveState, type WriteState } from "@/lib/note-flush";
+import type { KernProvider } from "@/lib/yjs-provider";
 
-type SaveState = "idle" | "saving" | "saved" | "offline-saved" | "error";
-
-export function SaveIndicator({ saveState }: { saveState: SaveState }) {
+export function SaveIndicator({ saveState, provider, retry }: { saveState: WriteState; provider: KernProvider; retry: () => void }) {
     const t = useT();
-    const online = useOnlineStatus();
-
-    if (saveState === "idle") return null;
-
-    let dotColor: string;
-    let label: string;
-    let sublabel: string | null = null;
-
-    if (saveState === "error") {
-        dotColor = "bg-red-500";
-        label = t("editor.save.failed");
-        sublabel = t("editor.save.retrying");
-    } else if (!online) {
-        dotColor = "bg-amber-500";
-        label = saveState === "saving" ? t("editor.save.savingLocally") : t("editor.save.savedOffline");
-        sublabel = t("editor.save.willSync");
-    } else {
-        dotColor = saveState === "saving" ? "bg-amber-500" : "bg-emerald-500";
-        label = saveState === "saving" ? t("editor.save.saving") : t("editor.save.saved");
-    }
-
+    const sync = useSyncExternalStore(provider.subscribe, provider.syncState);
+    const state = visibleSaveState(saveState, sync, useOnlineStatus());
+    if (state === "idle") return null;
+    const failed = state === "error" || state === "interrupted";
+    const busy = !failed && state !== "saved" && state !== "offline";
+    const Icon = busy ? Loader2 : state === "saved" ? CloudCheck : CloudOff;
     return (
-        <div className="flex items-center gap-1.5 rounded-md bg-[var(--color-card)] px-1.5 py-0.5 text-[11px] text-[var(--color-ink-muted)] transition-opacity duration-300">
-            <span className={`w-1.5 h-1.5 rounded-full ${dotColor} ${saveState === "saving" ? "animate-pulse" : ""}`} />
-            <span>{label}</span>
-            {sublabel && (
-                <span className="opacity-60">· {sublabel}</span>
-            )}
+        <div role="status" className="flex items-center gap-1.5 rounded-full bg-[var(--color-card)] px-2 py-1 text-xs text-[var(--color-ink-muted)]">
+            <Icon aria-hidden size={14} className={busy ? "motion-safe:animate-spin" : undefined} />
+            {t(state === "error" ? "editor.save.failed" : state === "offline" ? "editor.status.offline" : `editor.save.${state}`)}
+            {failed && <button type="button" onClick={retry} className="ui-btn ui-btn-soft pointer-events-auto">
+                <RefreshCw size={12} />{t("common.retry")}
+            </button>}
         </div>
     );
 }
@@ -45,7 +32,7 @@ export function OfflineBanner() {
 
     return (
         <div role="status" className="fixed bottom-4 left-1/2 -translate-x-1/2 z-50 flex items-center gap-2 rounded-[10px] border border-line bg-[var(--color-card)] px-3 py-2 text-xs font-medium text-[var(--color-ink)] shadow-floating animate-in-up">
-            <span className="size-1.5 rounded-full bg-amber-500 motion-safe:animate-pulse" />
+            <CloudOff size={16} aria-hidden />
             <span>{t("editor.save.offlineBanner")}</span>
         </div>
     );

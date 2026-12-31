@@ -14,6 +14,7 @@ type NotesContextType = {
     trash: Note[];
     trashStatus: "loading" | "ready" | "error";
     loading: boolean;
+    loadFailed: boolean;
     createNote: (id: string, folderId?: string | null) => Promise<Note>;
     deleteNote: (id: string) => Promise<void>;
     restoreNote: (id: string) => Promise<void>;
@@ -47,6 +48,8 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     const [notes, setNotes] = useState<Note[]>([]);
     const [trash, setTrash] = useState<Note[]>([]);
     const [loading, setLoading] = useState(true);
+    const [loadFailed, setLoadFailed] = useState(false);
+    const listRequest = useRef(0);
     const localEditsRef = useRef<Map<string, Note>>(new Map());
     const pendingDeleteRef = useRef(new Set<string>());
     const undoDeletes = useRef(new Map<string, string | number>());
@@ -80,8 +83,11 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     }, [loadTrash]);
 
     const fetchNotes = useCallback(async () => {
+        const request = ++listRequest.current;
         try {
             const serverNotes = await adapter.getNotesList();
+            if (request !== listRequest.current) return;
+            setLoadFailed(false);
             setNotes((prev) => {
                 const merged = new Map<string, Note>();
                 for (const n of serverNotes) merged.set(n.id, n);
@@ -98,10 +104,10 @@ export function NotesProvider({ children }: { children: ReactNode }) {
                 }
                 return sortNotesByUpdated(Array.from(merged.values()));
             });
-        } catch (e) {
-            console.error("Failed to fetch notes:", e);
+        } catch {
+            if (request === listRequest.current) setLoadFailed(true);
         } finally {
-            setLoading(false);
+            if (request === listRequest.current) setLoading(false);
         }
     }, [adapter]);
 
@@ -115,7 +121,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
 
         let cancelled = false;
         (async () => {
-            const cached = await adapter.getCachedNotesList?.();
+            const cached = await adapter.getCachedNotesList?.().catch(() => undefined);
             if (cancelled) return;
             if (cached?.length) {
                 setNotes(sortNotesByUpdated(cached));
@@ -124,7 +130,12 @@ export function NotesProvider({ children }: { children: ReactNode }) {
             await fetchNotes();
         })();
 
-        return () => { cancelled = true; };
+        window.addEventListener("online", fetchNotes);
+        return () => {
+            cancelled = true;
+            listRequest.current++;
+            window.removeEventListener("online", fetchNotes);
+        };
     }, [user, authLoading, fetchNotes, adapter]);
 
     // Live sync: subscribe to server-pushed note changes so the list stays fresh
@@ -217,11 +228,13 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         if (pendingDeleteRef.current.has(id)) return;
         pendingDeleteRef.current.add(id);
         const note = notes.find(n => n.id === id) ?? localEditsRef.current.get(id);
+        const pendingEdit = localEditsRef.current.get(id);
         localEditsRef.current.delete(id);
         setNotes(prev => prev.filter(n => n.id !== id));
         try {
             await adapter.deleteNote(id);
         } catch {
+            if (pendingEdit) localEditsRef.current.set(id, pendingEdit);
             if (note) setNotes(prev => sortNotesByUpdated([note, ...prev.filter(n => n.id !== id)]));
             toast.error(t("errors.adapter.deleteNote"));
             return;
@@ -229,8 +242,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
             pendingDeleteRef.current.delete(id);
             loadTrash();
         }
-        if (!note) return;
-        const title = isDefaultNoteTitle(note.title) ? t("common.untitled") : note.title.trim();
+        const title = !note || isDefaultNoteTitle(note.title) ? t("common.untitled") : note.title.trim();
         const forget = () => { if (undoDeletes.current.get(id) === toastId) undoDeletes.current.delete(id); };
         const toastId = toast(t("common.movedToTrash", { title }), {
             action: { label: t("common.undo"), onClick: () => { forget(); void restoreNote(id); } },
@@ -243,9 +255,9 @@ export function NotesProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.key !== "z" || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+            if (e.defaultPrevented || e.isComposing || e.altKey || e.key !== "z" || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
             const target = e.target as HTMLElement;
-            if (target.matches("input, textarea") || target.isContentEditable) return;
+            if (target.closest("input, textarea, select, [role=dialog], [role=alertdialog], [role=textbox]") || target.isContentEditable) return;
             const id = Array.from(undoDeletes.current.keys()).at(-1);
             if (!id) return;
             e.preventDefault();
@@ -376,7 +388,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         updateNote, patchNote, saveNote, moveNoteToFolder, setNoteSyncMode, setNoteFavorite, loadTrash, revalidate: fetchNotes, releaseFolder,
     }), [releaseFolder, createNote, deleteNote, restoreNote, permanentlyDeleteNote, emptyTrash, updateNote, patchNote, saveNote, moveNoteToFolder, setNoteSyncMode, setNoteFavorite, loadTrash, fetchNotes]);
 
-    const value = useMemo<NotesContextType>(() => ({ notes, trash, trashStatus, loading, ...actions }), [notes, trash, trashStatus, loading, actions]);
+    const value = useMemo<NotesContextType>(() => ({ notes, trash, trashStatus, loading, loadFailed, ...actions }), [notes, trash, trashStatus, loading, loadFailed, actions]);
 
     return (
         <NotesActionsContext.Provider value={actions}>

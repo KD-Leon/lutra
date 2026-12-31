@@ -9,7 +9,9 @@ import { MediaProvider } from "@/context/media-context";
 import { CollaborationProvider } from "@/context/collaboration-context";
 import type { KernAdapter } from "@/lib/adapter";
 import { WebAdapter } from "@/lib/web-adapter";
+import { ClipPage } from "./pages/clip";
 import { HomePage } from "./pages/home";
+import { NotePage } from "./pages/note";
 import { AppLayout } from "@/components/app-layout";
 import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { Toaster } from "sonner";
@@ -18,7 +20,6 @@ import { ErrorBoundary, NotFoundPage } from "@/components/error-boundary";
 import { MotionConfig } from "motion/react";
 import "@/styles/globals.css";
 
-const NotePage = lazy(() => import("./pages/note").then((m) => ({ default: m.NotePage })));
 const TrashPage = lazy(() => import("./pages/trash").then((m) => ({ default: m.TrashPage })));
 const UpdatesPage = lazy(() => import("./pages/updates"));
 const LibraryPage = lazy(() => import("./pages/library").then((m) => ({ default: m.LibraryPage })));
@@ -58,6 +59,8 @@ function AppRoutes() {
             <Routes location={workspace}>
                 <Route element={<AppLayout />}>
                     <Route path="/" element={<HomePage />} />
+                    <Route path="/artifacts" element={<HomePage artifacts />} />
+                    <Route path="/clip" element={<ClipPage />} />
                     <Route path="/trash" element={<TrashPage />} />
                     <Route path="/changelog" element={<UpdatesPage />} />
                     <Route path="/recent" element={<LibraryPage view="recent" />} />

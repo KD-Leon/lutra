@@ -487,7 +487,7 @@ async function callTool(name: string, args: Record<string, unknown>, store: User
 }
 
 /** Answer one JSON-RPC message. Returns null for messages that expect no answer. */
-export async function handleMcpMessage(message: unknown, store: () => UserNotesService, origin: string, permissions: Permissions, record: (tool: string, ok: boolean) => void, upload: UploadImage, shares: ShareActions) {
+export async function handleMcpMessage(message: unknown, store: () => UserNotesService, origin: string, permissions: Permissions, record: (tool: string, ok: boolean, noteId?: string) => void, upload: UploadImage, shares: ShareActions) {
     const available = () => [
         ...TOOLS.filter(tool => tool.name !== "create_note" || permissions.canCreate),
         toolSchema("list_artifacts", "Browse HTML artifacts newest first.", { cursor: { type: "string" }, limit: { type: "integer" }, folder: FOLDER_ARG }, [], true),
@@ -529,7 +529,8 @@ export async function handleMcpMessage(message: unknown, store: () => UserNotesS
                 const text = error instanceof ToolError ? error.message : "Lutra could not complete this. Try again later.";
                 return success({ content: [{ type: "text", text }], isError: true });
             } finally {
-                try { record(tool.name, ok); }
+                const target = ok && ["update_note", "update_artifact"].includes(tool.name) ? params?.arguments?.id : null;
+                try { record(tool.name, ok, typeof target === "string" ? noteId(target) : undefined); }
                 catch { console.error("[mcp] could not save activity"); }
             }
         }

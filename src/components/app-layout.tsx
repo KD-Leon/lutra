@@ -31,7 +31,7 @@ function AppLayoutContent() {
     const location = useLocation();
     const navigate = useNavigate();
     const { openMenu } = useContextMenu();
-    const isNoteRoute = location.pathname.startsWith("/note/");
+    const isNoteRoute = location.pathname.startsWith("/note/") || location.pathname.startsWith("/artifact/");
     const [sidebarVisible, setSidebarVisible] = useState(() => window.innerWidth >= 768);
     const [newFolderOpen, setFolderOpen] = useState(false);
     const [editedFolder, setEditedFolder] = useState<Folder | undefined>();
@@ -111,8 +111,8 @@ function AppLayoutContent() {
                         </button>
                     </div>
                 )}
-                <div className="flex-1 min-h-0 overflow-y-auto">
-                    <Suspense fallback={<LoadingSkeleton variant={isNoteRoute || location.pathname.startsWith("/artifact/") ? "page" : "list"} />}>
+                <div data-workspace-scroll className="flex-1 min-h-0 overflow-y-auto">
+                    <Suspense fallback={<LoadingSkeleton variant={isNoteRoute ? "page" : "list"} />}>
                         <Outlet />
                     </Suspense>
                 </div>

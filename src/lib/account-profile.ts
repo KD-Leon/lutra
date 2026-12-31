@@ -16,16 +16,28 @@ export function validAccountEmail(email: string) {
 type AuthFields = { email: string; displayName: string; password: string; confirmation: string; otp: string };
 type FieldError = 'invalidEmail' | 'invalidName' | 'passwordRequired' | 'passwordLength' | 'passwordMismatch' | 'confirmRequired' | 'codeFormat';
 
+export function validDisplayName(value: string) {
+    const name = value.trim();
+    return name.length > 0 && name.length <= 48;
+}
+
+export function passwordErrors(password: string, confirmation: string) {
+    const errors: Partial<Record<"password" | "confirmation", FieldError>> = {};
+    if (!password) errors.password = 'passwordRequired';
+    else if (password.length < 8 || password.length > 128) errors.password = 'passwordLength';
+    if (!confirmation) errors.confirmation = 'confirmRequired';
+    else if (confirmation !== password) errors.confirmation = 'passwordMismatch';
+    return errors;
+}
+
 export function authFieldErrors(fields: AuthFields, registering: boolean) {
     const errors: Partial<Record<keyof AuthFields, FieldError>> = {};
     const { email, displayName, password, confirmation, otp } = fields;
     if (!validAccountEmail(email.trim())) errors.email = 'invalidEmail';
     if (!password) errors.password = 'passwordRequired';
     if (registering) {
-        if (!displayName.trim() || displayName.trim().length > 48) errors.displayName = 'invalidName';
-        if (password && (password.length < 8 || password.length > 128)) errors.password = 'passwordLength';
-        if (!confirmation) errors.confirmation = 'confirmRequired';
-        else if (confirmation !== password) errors.confirmation = 'passwordMismatch';
+        if (!validDisplayName(displayName)) errors.displayName = 'invalidName';
+        Object.assign(errors, passwordErrors(password, confirmation));
         if (!/^[0-9]{6}$/.test(otp)) errors.otp = 'codeFormat';
     }
     return errors;

@@ -189,27 +189,32 @@ export class WebAdapter implements KernAdapter {
         return cached.map((n) => ({ ...n, content: "" }));
     }
 
+    async backlinks(title: string): Promise<string[]> {
+        const res = await this.request("/api/notes/backlinks", {
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title }),
+        });
+        await assertOk(res, "errors.adapter.fetchNotes");
+        return res.json();
+    }
+
     async getNotesList(): Promise<Note[]> {
         const owner = this.cacheOwner;
-        try {
-            const res = await this.request("/api/notes/list");
-            await assertOk(res, "errors.adapter.fetchNotes");
-            let rows: Note[] = await res.json();
-            if (res.headers.get("X-Lutra-Tutorials") === "pending") {
-                const shelf = await this.request("/api/notes/initialize", {
-                    method: "POST", headers: { "Content-Type": "application/json" },
-                    body: JSON.stringify({ language: getLanguage() }),
-                });
-                if (shelf.ok) rows = await shelf.json();
-            }
-            const list = rows.map(note => ({ ...note, content: "" }));
-            const existing = await getCachedNotes(owner);
-            const contentById = new Map(existing.map((n) => [n.id, n.content]));
-            setCachedNotes(owner, list.map((n) => ({ ...n, content: contentById.get(n.id) ?? "" })));
-            return list;
-        } catch {
-            return this.getCachedNotesList();
+        const res = await this.request("/api/notes/list");
+        await assertOk(res, "errors.adapter.fetchNotes");
+        let rows: Note[] = await res.json();
+        if (res.headers.get("X-Lutra-Tutorials") === "pending") {
+            const shelf = await this.request("/api/notes/initialize", {
+                method: "POST", headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ language: getLanguage() }),
+            });
+            await assertOk(shelf, "errors.adapter.fetchNotes");
+            rows = await shelf.json();
         }
+        const list = rows.map(note => ({ ...note, content: "" }));
+        const existing = await getCachedNotes(owner);
+        const contentById = new Map(existing.map((n) => [n.id, n.content]));
+        setCachedNotes(owner, list.map((n) => ({ ...n, content: contentById.get(n.id) ?? "" })));
+        return list;
     }
 
     async getNotesWithContent(): Promise<Note[]> {

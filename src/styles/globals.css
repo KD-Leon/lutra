@@ -696,6 +696,81 @@ body {
 }
 
 @layer components {
+    .ui-account-panel {
+        @apply w-full max-w-sm overflow-y-auto overscroll-contain;
+        max-height: 90dvh;
+        color: var(--color-ink);
+    }
+    .ui-signin-panel {
+        --mascot-height: min(5rem, 12dvh);
+        @apply relative flex max-w-md flex-col overflow-visible rounded-3xl;
+        margin-top: var(--mascot-height);
+        max-height: calc(100dvh - var(--mascot-height) - 2rem);
+    }
+    .ui-signin-panel .ui-input {
+        @apply min-h-11 rounded-xl pl-3 text-sm;
+    }
+    .ui-signin-panel .ui-btn:is(.ui-btn-primary, .ui-btn-secondary) {
+        @apply min-h-11 rounded-xl text-sm;
+    }
+    .ui-signin-panel .ui-btn-primary { @apply mt-2; }
+    .ui-signin-panel .ui-label, .ui-signin-password-row {
+        @apply -mb-1.5 text-sm font-medium text-ink;
+    }
+    .ui-signin-password-row { @apply flex items-center justify-between; }
+    .ui-signin-link { @apply cursor-pointer text-xs font-normal text-ink-muted hover:underline; }
+    .ui-signin-panel .ui-field-error { @apply -mt-1.5; }
+    .ui-signin-mascot {
+        @apply pointer-events-none absolute inset-x-0 bottom-full;
+        height: var(--mascot-height);
+    }
+    .ui-signin-mascot img {
+        @apply absolute left-1/2 -translate-x-1/2;
+        width: auto;
+        height: 110%;
+        bottom: -11%;
+    }
+    .ui-signin-mascot [data-pose="mail"] { height: 100%; bottom: 0; }
+    .ui-signin-mascot [data-pose="cover"],
+    .ui-signin-panel:has(input[type="password"]:focus) .ui-signin-mascot img:first-child {
+        visibility: hidden;
+    }
+    .ui-signin-panel:has(input[type="password"]:focus) [data-pose="cover"] {
+        visibility: visible;
+    }
+    @media (height < 28rem) {
+        .ui-signin-panel { --mascot-height: 0rem; }
+        .ui-signin-mascot { display: none; }
+    }
+    .ui-field-error {
+        @apply block text-xs;
+        color: var(--color-danger);
+        overflow-wrap: anywhere;
+    }
+    .ui-settings-nav {
+        @apply flex gap-1 overflow-y-auto p-2 max-sm:mr-11 sm:flex-1 sm:flex-col sm:pt-0;
+    }
+    .ui-settings-nav > :is(button,a) {
+        @apply flex min-h-9 shrink-0 items-center gap-2 rounded-full px-3 font-medium;
+        color: color-mix(in srgb, var(--color-ink) 80%, transparent);
+        font-size: var(--text-account-name);
+        transition: background-color 140ms var(--ease-ui);
+    }
+    @media (width < 40rem) {
+        .ui-settings-nav > button { display: none; }
+    }
+    .ui-settings-nav > :is(button,a):is(:hover,:focus-visible) {
+        color: var(--color-ink);
+        background: var(--ui-hover);
+        outline-offset: calc(-1 * var(--spacing));
+    }
+    .ui-settings-nav > [aria-current="page"] {
+        color: var(--color-ink);
+        background: var(--color-card);
+        box-shadow: var(--shadow-card), inset 0 0 0 1px var(--ui-line);
+    }
+    .ui-settings-nav > [data-section="public"] { @apply sm:mt-4; }
+    .ui-settings-nav > a { @apply sm:mt-auto; }
     .ui-btn {
         display: inline-flex;
         flex-shrink: 0;
@@ -790,15 +865,22 @@ body {
         min-height: 32px;
         padding: 5px 10px;
         border: 1px solid var(--ui-line);
-        border-radius: 7px;
+        border-radius: var(--radius-lg);
         background: var(--color-card);
         color: var(--color-ink);
-        font-size: 13px;
+        font-size: var(--text-account-name);
         line-height: 20px;
         box-shadow: inset 0 1px 1px rgba(17, 19, 24, 0.03);
         transition: border-color 120ms ease, box-shadow 120ms ease;
     }
-    .ui-input::placeholder { color: color-mix(in srgb, var(--color-ink-muted) 75%, transparent); }
+    .ui-input:disabled { cursor: not-allowed; opacity: .65; }
+    .dark .ui-input { background: var(--color-sidebar); box-shadow: none; }
+    .dark .ui-menu, .dark .ui-account-panel { border-color: var(--ui-line); }
+    .ui-password-field {
+        @apply flex items-center gap-1 py-0 pr-1;
+    }
+    .ui-password-field > input { @apply min-w-0 flex-1 bg-transparent; }
+    .ui-input::placeholder, .ui-password-field > input::placeholder { color: color-mix(in srgb, var(--color-ink-muted) 75%, transparent); }
     .ui-input:is(:focus, :focus-within) {
         outline: none;
         border-color: var(--color-accent);
@@ -873,7 +955,7 @@ body {
     .ui-menu {
         padding: 4px;
         border: 1px solid var(--ui-line);
-        border-radius: 10px;
+        border-radius: var(--radius-xl);
         background: var(--color-card);
         box-shadow: var(--shadow-floating);
         outline: none;
@@ -893,9 +975,10 @@ body {
         width: 100%;
         min-height: 30px;
         padding: 0 8px;
-        border-radius: 6px;
+        border-radius: var(--radius-md);
         color: var(--color-ink);
-        font-size: 13px;
+        font-size: var(--text-account-name);
+        transition: background-color 120ms var(--ease-ui);
         text-align: left;
         cursor: pointer;
         user-select: none;
@@ -905,7 +988,7 @@ body {
     .ui-menu-item:is([data-highlighted], [data-state="open"], :focus-visible) { background: var(--ui-hover); }
     .ui-menu-item[data-danger], .ui-menu-item[data-danger] > svg { color: var(--color-danger); }
     .ui-menu-item[data-danger]:is([data-highlighted], :focus-visible) { background: color-mix(in srgb, var(--color-danger) 9%, transparent); }
-    .ui-menu-item:disabled { cursor: default; opacity: 0.4; }
+    .ui-menu-item:is(:disabled,[data-disabled]) { cursor: default; opacity: 0.4; }
     .ui-menu-sep { height: 1px; margin: 4px -4px; background: var(--color-border-warm); }
 
     .ui-segmented {
@@ -1044,16 +1127,6 @@ body {
         border-block: 2px solid var(--ui-line);
     }
     .library-sheet::after { margin-top: .25rem; width: 70%; }
-    .library-empty-icon {
-        display: grid;
-        place-items: center;
-        width: 3rem;
-        height: 3rem;
-        border-radius: 50%;
-        margin-bottom: .75rem;
-        background: var(--ui-hover);
-        color: var(--color-ink-muted);
-    }
     .ui-btn-soft { background: var(--ui-hover); color: var(--color-ink); border-radius: 999px; }
     .ui-btn-soft:hover:not(:disabled) { background: var(--ui-pressed); }
     @container (width < 24rem) {
@@ -1097,7 +1170,7 @@ body {
 
     @media (prefers-reduced-motion: reduce) {
         .ui-btn:active:not(:disabled), .ui-icon-btn:active:not(:disabled) { scale: 1; }
-        .ui-switch > span { transition: none; }
+        .ui-switch > span, .ui-settings-nav > *, .ui-btn, .ui-input, .ui-icon-btn, .ui-menu-item, .ui-segmented > button { transition: none; }
     }
 }
 

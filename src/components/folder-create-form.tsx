@@ -17,6 +17,7 @@ const inputClassName = "ui-input";
 export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose: () => void }) {
     const t = useT();
     const { createFolder, editFolder } = useFolders();
+    const [touched, setTouched] = useState(false);
     const [name, setName] = useState(folder?.name ?? "");
     const [description, setDescription] = useState(folder?.description ?? "");
     const [icon, setIcon] = useState(folder?.icon || "folder");
@@ -45,15 +46,16 @@ export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose
     }, [iconPickerOpen]);
 
     async function submit() {
+        setTouched(true);
         if (!name.trim() || busy) return;
-        if (folder) {
-            void editFolder(folder.id, { name: name.trim(), color, description: description.trim(), icon });
-            onClose();
-            return;
-        }
         setBusy(true);
         try {
-            await createFolder(name.trim(), color, description.trim(), icon);
+            if (folder) {
+                const saved = await editFolder(folder.id, { name: name.trim(), color, description: description.trim(), icon });
+                if (!saved) return setBusy(false);
+            } else {
+                await createFolder(name.trim(), color, description.trim(), icon);
+            }
             onClose();
         } catch {
             toast.error(t("errors.adapter.saveFolder"));
@@ -62,11 +64,14 @@ export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose
     }
 
     return (
-        <form onSubmit={(event) => { event.preventDefault(); void submit(); }} >
+        <form noValidate onSubmit={(event) => { event.preventDefault(); void submit(); }} >
             <div className="space-y-3 p-3.5">
             <label className="block">
                 <span className={labelClassName}>{t("sidebar.folderName")}</span>
-                <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder={t("sidebar.folderName")} className={inputClassName} />
+                <input autoFocus required disabled={busy} value={name} onBlur={() => setTouched(true)}
+                    aria-invalid={touched && !name.trim()} aria-label={t("sidebar.folderName")}
+                    onChange={(event) => setName(event.target.value)} placeholder={t("sidebar.folderName")} className={inputClassName} />
+                {touched && !name.trim() && <span className="ui-field-error" role="alert">{t("sidebar.folderNameRequired")}</span>}
             </label>
             <label className="block">
                 <span className={labelClassName}>{t("sidebar.folderDescription")}</span>
@@ -130,7 +135,7 @@ export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose
             </div>
             <div className="ui-dialog-foot">
                 <button type="button" onClick={onClose} className="ui-btn ui-btn-ghost">{t("common.cancel")}</button>
-                <button type="submit" disabled={!name.trim() || busy}
+                <button type="submit" disabled={busy}
                     className="ui-btn ui-btn-primary">{t(folder ? "common.save" : "sidebar.create")}</button>
             </div>
         </form>

@@ -103,6 +103,10 @@ function SharedDocument({ token }: { token?: string }) {
     useEffect(() => {
         if (!token || loading) return;
         const controller = new AbortController();
+        const timeout = window.setTimeout(() => {
+            controller.abort();
+            setFailure("network");
+        }, 15000);
         setFailure(null);
         fetch(apiUrl(`/api/shared/${encodeURIComponent(token)}`), {
             signal: controller.signal,
@@ -126,8 +130,9 @@ function SharedDocument({ token }: { token?: string }) {
                     setFailure("invalid");
                 }
             })
-            .catch(() => { if (!controller.signal.aborted) setFailure("network"); });
-        return () => controller.abort();
+            .catch(() => { if (!controller.signal.aborted) setFailure("network"); })
+            .finally(() => window.clearTimeout(timeout));
+        return () => { window.clearTimeout(timeout); controller.abort(); };
     }, [token, navigate, attempt, loading, userId]);
 
     if (folder && token) return <SharedFolderView data={folder} token={token} onRetry={retry} />;

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { Dialog as RadixDialog } from "radix-ui";
-import { AnimatePresence, motion } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { backdrop, dialogPanel } from "@/lib/motion";
 
 /**
@@ -25,10 +25,11 @@ export function Dialog({
     panelClassName?: string;
     align?: "center" | "top";
     instant?: boolean;
-    variant?: "default" | "preview";
+    variant?: "default" | "preview" | "signin";
     title?: string;
     children: ReactNode;
 }) {
+    const reducedMotion = useReducedMotion();
     return (
         <RadixDialog.Root open={open} onOpenChange={(next) => { if (!next) onClose(); }}>
             <AnimatePresence>
@@ -37,8 +38,8 @@ export function Dialog({
                         <RadixDialog.Overlay asChild forceMount>
                             <motion.div
                                 key="overlay"
-                                className="fixed inset-0 z-50 overflow-hidden overscroll-contain bg-black/20 dark:bg-black/45"
-                                variants={instant ? undefined : backdrop}
+                                className={`fixed inset-0 z-50 overflow-hidden overscroll-contain bg-black/20 dark:bg-black/45 ${variant === "signin" ? "backdrop-blur-sm" : ""}`}
+                                variants={instant || reducedMotion ? undefined : backdrop}
                                 initial="hidden"
                                 animate="show"
                                 exit="exit"
@@ -58,8 +59,8 @@ export function Dialog({
                                 } : undefined}>
                                 <motion.div
                                     key="panel"
-                                    className={`pointer-events-auto outline-none ${variant === "preview" ? "overflow-hidden rounded-2xl bg-white" : "bg-[var(--color-card)] border border-line rounded-[12px] shadow-[var(--shadow-floating)]"} ${panelClassName}`}
-                                    variants={instant ? undefined : dialogPanel}
+                                    className={`pointer-events-auto outline-none ${variant === "preview" ? "overflow-hidden rounded-2xl bg-white" : "bg-[var(--color-card)] border border-line rounded-xl shadow-floating"} ${panelClassName}`}
+                                    variants={instant || reducedMotion ? undefined : dialogPanel}
                                     initial="hidden"
                                     animate="show"
                                     exit="exit"

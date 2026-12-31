@@ -49,7 +49,7 @@ function fixture(t) {
         });
         return { doc, close: socket.close };
     }
-    return { request, connect, store };
+    return { request, connect, store, path: join(dir, 'notes.db') };
 }
 
 function body(text, image) {
@@ -62,6 +62,24 @@ function guideImages(guide) {
     return JSON.parse(guide.content).content[0].content.flatMap(block => block.content)
         .filter(node => node.type === 'image').map(node => node.attrs.url);
 }
+
+test('signing in carries onboarding across once and preserves personalized guides', async t => {
+    const account = fixture(t);
+    const guest = fixture(t);
+    await guest.request('/notes/initialize', { language: 'en' });
+    account.store.mergeFrom(guest.path);
+    const initialize = () => account.request('/notes/initialize', { language: 'zh' });
+    assert.equal((await initialize()).length, 2);
+    const next = fixture(t);
+    const [favorite] = await next.request('/notes/initialize', { language: 'zh' });
+    const db = new Database(next.path);
+    db.prepare('UPDATE notes SET favorite=1 WHERE id=?').run(favorite.id);
+    db.close();
+    account.store.mergeFrom(next.path);
+    const notes = await initialize();
+    assert.equal(notes.length, 3);
+    assert.ok(notes.some(note => note.id === favorite.id && note.favorite));
+});
 
 test('each shelf receives both guides once, even after permanent deletion', async t => {
     const { request, store } = fixture(t);

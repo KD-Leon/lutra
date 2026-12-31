@@ -125,7 +125,7 @@ function ColorDraft({ field, initial, font, onCancel, onApply }: {
                 </div>
             </div>
             <div className="ui-dialog-foot">
-                <span role="status" className="mr-auto text-xs text-ink-muted">
+                <span role="status" className={valid ? "mr-auto text-xs text-ink-muted" : "mr-auto ui-field-error"}>
                     {!valid ? t("settings.invalidHex") : lowContrast ? t("settings.lowContrast") : null}
                 </span>
                 <button type="button" className="ui-btn ui-btn-ghost" onClick={onCancel}>{t("common.cancel")}</button>

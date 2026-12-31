@@ -107,7 +107,7 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
             if (req.method !== "POST") return reply.code(405).header("Allow", "POST").send({ error: "method_not_allowed" });
             if (limited(reply, `mcp:${connection.id}`, 120)) return reply;
             const response = await handleMcpMessage(req.body, () => services.store(connection.userId), origin, connection,
-                (tool, ok) => connections.recordActivity(connection.id, tool, ok), bytes => uploadImage(connection.userId, bytes), shares);
+                (tool, ok, noteId) => connections.recordActivity(connection.id, tool, ok, noteId), bytes => uploadImage(connection.userId, bytes), shares);
             reply.header("Cache-Control", "no-store");
             return response ? reply.send(response) : reply.code(202).send();
         },

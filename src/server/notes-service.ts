@@ -1664,12 +1664,27 @@ export class UserNotesService {
     }
 
     /** Merge another user's notes store into this one (anonymous account sign-in). */
-    mergeFrom(sourceDbPath: string): void {
+    mergeFrom(sourceDbPath: string, isShared: (id: string) => boolean = () => false): void {
         for (const noteId of [...this.saveTimers.keys()]) this.flushPendingSave(noteId);
         this.handle.db.prepare("ATTACH DATABASE ? AS merge_src").run(sourceDbPath);
         try {
             this.sql.exec("BEGIN IMMEDIATE");
             try {
+                const db = this.handle.db;
+                const initialized = db.prepare("SELECT 1 FROM main.store_meta WHERE key = 'bilingual_guide_v1'").get();
+                const skip = new Set<string>();
+                if (initialized) {
+                    const guides = db.prepare(`SELECT id, title, content FROM merge_src.notes
+                        WHERE id GLOB 'tutorial-*' AND favorite = 0 AND folder_id IS NULL AND published = 0
+                        AND deleted_at IS NULL AND yjs_state IS NULL AND created_at = updated_at AND sync_mode = 'cloud'
+                        AND NOT EXISTS (SELECT 1 FROM merge_src.note_versions WHERE note_id = notes.id)
+                        AND NOT EXISTS (SELECT 1 FROM merge_src.edit_sessions WHERE note_id = notes.id)`).all() as { id: string; title: string; content: string }[];
+                    const issued = db.prepare("SELECT 1 FROM merge_src.store_meta WHERE key = ?");
+                    for (const { id, title, content } of guides) {
+                        if (issued.get(this.guideKey(id, title, content)) && !isShared(id)) skip.add(id);
+                    }
+                }
+                db.exec("INSERT OR IGNORE INTO main.store_meta SELECT * FROM merge_src.store_meta WHERE key = 'bilingual_guide_v1'");
                 const tables = ["folders", "notes", "note_versions", "edit_sessions", "media"];
                 this.sql.exec("UPDATE merge_src.folders SET sort_order = sort_order + (SELECT COALESCE(MAX(sort_order) + 1, 0) FROM main.folders)");
                 for (const table of tables) {
@@ -1680,7 +1695,12 @@ export class UserNotesService {
                     const columns = targetColumns.filter((name) => sourceColumns.has(name));
                     if (columns.length === 0) continue;
                     const list = columns.map((name) => `"${name}"`).join(", ");
-                    this.sql.exec(`INSERT OR IGNORE INTO main."${table}" (${list}) SELECT ${list} FROM merge_src."${table}"`);
+                    const insert = `INSERT OR IGNORE INTO main."${table}" (${list}) SELECT ${list} FROM merge_src."${table}"`;
+                    if (table === "notes" && skip.size) {
+                        db.prepare(insert + " WHERE id NOT IN (SELECT value FROM json_each(?))").run(JSON.stringify([...skip]));
+                    } else {
+                        this.sql.exec(insert);
+                    }
                 }
                 this.sql.exec("COMMIT");
             } catch (e) {
@@ -1724,6 +1744,10 @@ export class UserNotesService {
         return new Set(this.sql.exec("SELECT id FROM notes WHERE deleted_at IS NULL").toArray().map(row => row.id));
     }
 
+    private guideKey(id: string, title: string, content: string) {
+        return "guide:" + id + ":" + this.contentHash(content, null, title);
+    }
+
     private initializeShelf(language: "zh" | "en") {
         const db = this.handle.db;
         db.transaction(() => {
@@ -1737,9 +1761,15 @@ export class UserNotesService {
             for (const [index, book] of books.entries()) {
                 if (book === delivered) continue;
                 const fields = deriveNoteFields(book.content);
-                insert.run(`tutorial-${index}-${crypto.randomUUID()}`, book.title, fields.preview, fields.searchText, book.content);
+                const id = `tutorial-${index}-${crypto.randomUUID()}`;
+                insert.run(id, book.title, fields.preview, fields.searchText, book.content);
+                db.prepare("INSERT INTO store_meta (key, value) VALUES (?, unixepoch())").run(this.guideKey(id, book.title, book.content));
             }
         })();
+    }
+
+    backlinks(title: string) {
+        return this.sql.exec("SELECT id FROM notes WHERE deleted_at IS NULL AND kind = 'note' AND instr(search_text, ?) > 0", "[[" + title + "]]").toArray().map(row => row.id);
     }
 
     private getNotesList() {

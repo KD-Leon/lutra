@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { markdownToBlocks } from '../src/lib/markdown-note.ts';
 import { renderContentHtml } from '../src/lib/content-html.ts';
-import { noteContentToMarkdown, noteContentToPlainText } from '../src/lib/note-export.ts';
+import { buildMarkdownArchive, noteContentToMarkdown, noteContentToPlainText } from '../src/lib/note-export.ts';
+import { unzipSync } from 'fflate';
 
 const block = (type, text, children = [], attrs = {}) => ({
     type: 'blockContainer',
@@ -12,6 +13,19 @@ const block = (type, text, children = [], attrs = {}) => ({
     ],
 });
 const doc = (...blocks) => JSON.stringify({ type: 'doc', content: [{ type: 'blockGroup', content: blocks }] });
+
+test('a portable archive requires all uploaded images and keeps duplicate titles', async () => {
+    const content = doc({ type: 'blockContainer', content: [{ type: 'image', attrs: { url: '/api/media/photo/file' } }] });
+    const note = { title: 'Travel', folder: 'Life', content };
+    await assert.rejects(buildMarkdownArchive([note], new Map()), { code: 'MISSING_EXPORT_MEDIA' });
+    const images = new Map([['photo', { id: 'photo', blob: new Blob(['sample']), ext: 'png' }]]);
+    const zip = await buildMarkdownArchive([note, note], images);
+    const files = unzipSync(new Uint8Array(await zip.arrayBuffer()));
+    assert.equal(new TextDecoder().decode(files['assets/photo.png']), 'sample');
+    for (const file of ['Life/Travel.md', 'Life/Travel (2).md']) {
+        assert.ok(new TextDecoder().decode(files[file]).includes('../assets/photo.png'));
+    }
+});
 
 test('toggle lists keep their text in exports', () => {
     const content = doc(block('toggleListItem', 'Parent', [block('paragraph', 'Child')]));

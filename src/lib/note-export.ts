@@ -541,10 +541,14 @@ export type ArchiveNote = { title: string; content: string; folder?: string };
 
 /** A zip of Markdown notes laid out by folder, with their images alongside. */
 export async function buildMarkdownArchive(notes: ArchiveNote[], loaded?: Map<string, ExportImage>): Promise<Blob> {
+    const ids = new Set(notes.flatMap(note => noteMediaIds(note.content)));
     const [{ strToU8, zipSync }, images] = await Promise.all([
         import("fflate"),
-        loaded ?? fetchExportImages(notes.flatMap((note) => noteMediaIds(note.content))),
+        loaded ?? fetchExportImages(ids),
     ]);
+    for (const id of ids) {
+        if (!images.has(id)) throw Object.assign(new Error("Incomplete archive"), { code: "MISSING_EXPORT_MEDIA" });
+    }
     const files: import("fflate").Zippable = {};
     for (const image of images.values()) {
         files[`assets/${image.id}.${image.ext}`] = [new Uint8Array(await image.blob.arrayBuffer()), { level: 0 }];

@@ -13,7 +13,6 @@ import { BlockNoteView } from "@blocknote/mantine";
 import { createUserStore, filterSuggestionItems, type BlockNoteEditor } from "@blocknote/core";
 import { CommentsExtension, ThreadStoreAuth, type CommentData, type ThreadData } from "@blocknote/core/comments";
 import { coverKey, recordBookDetails } from "@/lib/book-cover";
-import { NoteLoading } from "@/components/note-loading";
 import { withCollaboration, YjsThreadStore } from "@blocknote/core/yjs";
 import { zh as zhDictionary, en as enDictionary } from "@blocknote/core/locales";
 import { useDebouncedCallback } from "use-debounce";
@@ -33,7 +32,7 @@ import { SelectionToolbar, selectionPosition } from "./selection-toolbar";
 import { BlockPreview } from "./block-preview";
 import { ListSelection, slashFormats } from "./list-selection";
 import { Selection } from "prosemirror-state";
-import { createNoteSaveQueue, registerNoteFlusher } from "@/lib/note-flush";
+import { createNoteSaveQueue, registerNoteFlusher, type WriteState } from "@/lib/note-flush";
 import { isMac, useHotkeys } from "@/lib/hotkeys";
 import * as Y from "yjs";
 import { ySyncPluginKey } from "y-prosemirror";
@@ -237,7 +236,7 @@ function hasMeaningfulContent(json: any): boolean {
     return found;
 }
 
-function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canComment = !readOnly, isOwner, onCommentCountChange, focusThread, changedBlocks, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onTitleChange, onCloseAssistant, aiContextRef }: { titleSlot?: HTMLElement | null; noteId: string; shareToken?: string; readOnly?: boolean; canComment?: boolean; isOwner?: boolean; onCommentCountChange?: (count: number) => void; focusThread?: string | null; changedBlocks?: string[]; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onTitleChange?: (title: string) => void; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
+function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readOnly = false, canComment = !readOnly, isOwner, onCommentCountChange, focusThread, changedBlocks, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onTitleChange, onCloseAssistant, aiContextRef }: { onLoadingChange: (loading: boolean) => void; titleSlot?: HTMLElement | null; noteId: string; shareToken?: string; readOnly?: boolean; canComment?: boolean; isOwner?: boolean; onCommentCountChange?: (count: number) => void; focusThread?: string | null; changedBlocks?: string[]; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onTitleChange?: (title: string) => void; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
     const t = useT();
     const language = useLanguage();
     const dark = useIsDark();
@@ -264,7 +263,7 @@ function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canC
     canCommentRef.current = canComment;
     const ownerRef = useRef(isOwner ?? !shared);
     ownerRef.current = isOwner ?? !shared;
-    const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+    const [saveState, setSaveState] = useState<WriteState>("idle");
     const [sharedHtml, setSharedHtml] = useState<string | null>(null);
     const [artifact, setArtifact] = useState<{ source: string; trigger: HTMLElement } | null>(null);
     const [titleText, setTitleText] = useState(() => columnTitleToText(noteTitle ?? initialMeta?.title));
@@ -543,10 +542,11 @@ function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canC
         if (!contentLoadedRef.current && !normalizeNoteTitle(titleTextRef.current) && !content.trim()) return;
         if (content === lastSavedRef.current && title === lastSavedTitleRef.current) return;
 
-        await ensureSession();
+        clearTimeout(savedTimerRef.current);
         setSaveState("saving");
         for (let attempt = 0; attempt < 3; attempt++) {
             try {
+                await ensureSession();
                 await saveNote(noteId, title, content, folderIdRef.current);
                 // Later saves must not undo a move to another folder.
                 folderAssignedRef.current = true;
@@ -558,12 +558,15 @@ function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canC
                 savedTimerRef.current = setTimeout(() => setSaveState("idle"), 3000);
                 scheduleSessionIdle();
                 return;
-            } catch (e: any) {
-                if (e?.status === 401 || attempt === 2) {
+            } catch (e) {
+                const unauthorized = e instanceof Error && "status" in e && e.status === 401;
+                if (unauthorized || attempt === 2 || provider.reset || saveGuardRef?.current) {
                     setSaveState("error");
                     throw e;
                 }
+                setSaveState("retrying");
                 await wait(attempt === 0 ? 1000 : 3000);
+                if (provider.reset || saveGuardRef?.current) throw e;
             }
         }
     }, [ensureSession, noteId, saveNote, scheduleSessionIdle, shared, user, provider, saveGuardRef]);
@@ -862,19 +865,34 @@ function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canC
         await saveNowRef.current();
     }, () => editorRef.current ? safeDocString(editorRef.current) : ""), [noteId, debouncedSave, provider]);
 
-    useHotkeys([{
-        key: "mod+s", allowInInput: true,
-        handler: () => {
-            debouncedSave.cancel();
-            if (readOnlyRef.current) return;
-            void provider.flush().then(() => saveNowRef.current()).then(() => {
-                if (shared) return;
-                clearTimeout(savedTimerRef.current);
-                setSaveState("saved");
-                savedTimerRef.current = setTimeout(() => setSaveState("idle"), 3000);
-            }).catch((e) => console.error("Save failed:", e));
-        },
-    }]);
+    const retrySave = useCallback(() => {
+        if (readOnlyRef.current || provider.reset || provider.revoked) return;
+        debouncedSave.cancel();
+        provider.connect();
+        if (!provider.synced) {
+            void saveNowRef.current().catch(() => setSaveState("error"));
+            return;
+        }
+        clearTimeout(savedTimerRef.current);
+        setSaveState("saving");
+        void saveNowRef.current().then(() => provider.flush()).then(() => {
+            clearTimeout(savedTimerRef.current);
+            setSaveState("saved");
+            savedTimerRef.current = setTimeout(() => setSaveState("idle"), 3000);
+        }).catch(() => setSaveState("error"));
+    }, [provider, debouncedSave]);
+
+    useEffect(() => {
+        if (!user) return;
+        const resume = () => {
+            provider.connect();
+            void saveNowRef.current().catch(() => setSaveState("error"));
+        };
+        window.addEventListener("online", resume);
+        return () => window.removeEventListener("online", resume);
+    }, [provider, user]);
+
+    useHotkeys([{ key: "mod+s", allowInInput: true, handler: retrySave }]);
 
     useEffect(() => () => {
         if (saveGuardRef?.current) {
@@ -884,7 +902,7 @@ function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canC
             stopTyping();
             debouncedSave.flush();
             const savePromise = latestContentRef.current ? saveNowRef.current() : Promise.resolve();
-            void savePromise.finally(() => finalizeSession("unmount"));
+            void savePromise.finally(() => finalizeSession("unmount")).catch(() => console.error("Could not finalize note on close"));
         }
         if (provider.persistence) {
             provider.persistence.whenSynced.then(() => {
@@ -998,8 +1016,13 @@ function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canC
     }, [editor, ready, showSharedPaper]);
     const paperVisible = initialMeta?.kind === "artifact" || (showSharedPaper && sharedHtml !== null);
 
+    const loading = !ready && !syncDelayed;
+    useLayoutEffect(() => {
+        onLoadingChange(loading);
+    }, [loading, onLoadingChange]);
+
     if (!ready) {
-        if (!syncDelayed) return <NoteLoading title={titleText} font={editorFont} label={t("editor.loading")} />;
+        if (loading) return null;
         return (
             <div className="flex items-center justify-center min-h-[500px] text-[var(--color-ink-muted)] text-[13px]">
                 <div role="alert" className="space-y-3 text-center">
@@ -1135,7 +1158,7 @@ function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canC
                     </div>
 
                     <div className="pointer-events-none fixed right-4 bottom-3 z-10 flex cursor-default items-center gap-0.5 sm:right-6 sm:bottom-4" onMouseDown={(e) => e.stopPropagation()}>
-                        {!readOnly && !shareToken && <SaveIndicator saveState={saveState} />}
+                        {!readOnly && !shareToken && <SaveIndicator saveState={saveState} provider={provider} retry={retrySave} />}
                         <WordCount editor={editor} />
                     </div>
                 </div>

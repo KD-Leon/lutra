@@ -295,6 +295,7 @@ main[data-note-wallpaper] {
 }
 
 .kern-blocknote .bn-block-content[data-content-type="heading"] {
+    scroll-margin-block-start: 6rem;
     --level: 1.5rem;
     font-size: 1.5rem !important;
     font-weight: 700 !important;

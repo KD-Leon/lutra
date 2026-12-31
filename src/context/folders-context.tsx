@@ -27,10 +27,10 @@ type FoldersContextType = {
     selectFolder: (id: string | null) => void;
     createFolder: (name: string, color: string, description?: string, icon?: string) => Promise<Folder>;
     deleteFolder: (id: string) => Promise<void>;
-    renameFolder: (id: string, name: string) => Promise<void>;
-    updateFolderDescription: (id: string, description: string) => Promise<void>;
-    updateFolderColor: (id: string, color: string) => Promise<void>;
-    editFolder: (id: string, changes: FolderEdit) => Promise<void>;
+    renameFolder: (id: string, name: string) => Promise<boolean>;
+    updateFolderDescription: (id: string, description: string) => Promise<boolean>;
+    updateFolderColor: (id: string, color: string) => Promise<boolean>;
+    editFolder: (id: string, changes: FolderEdit) => Promise<boolean>;
     moveFolder: (id: string, index: number) => Promise<void>;
 };
 
@@ -165,15 +165,17 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
 
     const updateFolder = useCallback(async (id: string, changes: FolderEdit) => {
         const current = foldersRef.current.find((f) => f.id === id);
-        if (!current) return;
+        if (!current) return false;
         const updated: Folder = { ...current, ...changes, updated_at: Date.now() };
         applyFolders(foldersRef.current.map((f) => (f.id === id ? updated : f)));
         try {
             await track(adapter.saveFolder(updated));
+            return true;
         } catch {
             toast.error(t("errors.adapter.saveFolder"));
             // Only undo our own edit; a newer one may have replaced it meanwhile.
             applyFolders(foldersRef.current.map((f) => (f === updated ? current : f)));
+            return false;
         }
     }, [adapter, applyFolders, track]);
 

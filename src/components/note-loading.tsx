@@ -6,12 +6,14 @@ export function NoteLoading({ title, font, label }: { title?: string; font: Edit
     return (
         <div className="note-canvas mx-auto w-full" data-font={font} aria-busy="true">
             <div className="kern-bn-page">
-                {!isDefaultNoteTitle(title) && (
-                    <div className="kern-note-title-row">
-                        <div className="kern-note-title-input break-words">{normalizeNoteTitle(title)}</div>
+                <div className="kern-note-title-row">
+                    <div className="kern-note-title-input break-words">
+                        {isDefaultNoteTitle(title)
+                            ? <span aria-hidden="true" className="block h-[1lh] w-2/5 rounded-lg bg-current opacity-10" />
+                            : normalizeNoteTitle(title)}
                     </div>
-                )}
-                <LoadingSkeleton variant="body" title={isDefaultNoteTitle(title)} label={label} />
+                </div>
+                <LoadingSkeleton variant="body" title={false} label={label} />
             </div>
         </div>
     );

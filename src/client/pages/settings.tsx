@@ -3,6 +3,7 @@ import { AiToolsSection } from "@/components/ai-tools-section";
 import { DataSection } from "@/components/data-section";
 import { Card, Group, Row, SecondaryButton } from "@/components/settings-ui";
 import { ProfileDialog } from "@/components/profile-dialog";
+import { PasswordDialog } from "@/components/password-dialog";
 import { lutraAvatar, contactEmail } from "@/lib/account-profile";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
@@ -14,6 +15,7 @@ import {
     Fingerprint,
     Globe,
     Loader2,
+    MessageSquarePlus,
     Monitor,
     Moon,
     Palette,
@@ -36,6 +38,7 @@ import type { Language } from "@/i18n";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { WallpaperPicker } from "@/components/note-style-panel";
 import { EDITOR_FONT_KEY, EDITOR_WALLPAPER_KEY, SYNC_WALLPAPER_KEY, syncedWallpaper, readEditorFont, readEditorWallpaper, type EditorFont, type EditorWallpaper } from "@/lib/editor-style";
+
 
 type SectionKey = "account" | "appearance" | "public" | "ai" | "data";
 
@@ -95,33 +98,26 @@ export function SettingsPage({ open, section: sectionParam, onClose }: { open: b
     const sections: { key: SectionKey; label: string; icon: typeof UserRound }[] = [
         { key: "account", label: t("settings.nav.account"), icon: UserRound },
         { key: "appearance", label: t("settings.nav.appearance"), icon: Palette },
+        { key: "data", label: t("settings.nav.data"), icon: Database },
         { key: "public", label: t("settings.nav.publicPage"), icon: Globe },
         { key: "ai", label: t("settings.nav.ai"), icon: Bot },
-        { key: "data", label: t("settings.nav.data"), icon: Database },
     ];
     const current = sections.find(({ key }) => key === section) ?? sections[0];
 
-    const nav = useRef<HTMLElement>(null);
-
     useEffect(() => {
         scroller.current?.scrollTo({ top: 0 });
-        const list = nav.current;
-        const active = list?.querySelector<HTMLElement>('[aria-current="page"]');
-        if (!list || !active || list.scrollWidth <= list.clientWidth) return;
-        const box = list.getBoundingClientRect();
-        const item = active.getBoundingClientRect();
-        if (item.right > box.right) list.scrollLeft += item.right - box.right + 8;
-        else if (item.left < box.left) list.scrollLeft -= box.left - item.left + 8;
     }, [section, open]);
 
     const moveFocus = (event: KeyboardEvent<HTMLElement>) => {
         const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[event.key];
         if (!step) return;
-        const buttons = Array.from(event.currentTarget.querySelectorAll("button"));
-        const index = buttons.indexOf(document.activeElement as HTMLButtonElement);
+        const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLElement>("button, a[href], select"));
+        if (event.target instanceof HTMLSelectElement) return;
+        const visible = buttons.filter(item => item.getClientRects().length);
+        const index = visible.findIndex(item => item === document.activeElement);
         if (index < 0) return;
         event.preventDefault();
-        buttons[(index + step + buttons.length) % buttons.length].focus();
+        visible[(index + step + visible.length) % visible.length].focus();
     };
 
     return (
@@ -131,14 +127,17 @@ export function SettingsPage({ open, section: sectionParam, onClose }: { open: b
             title={t("settings.title")}
             panelClassName="relative flex h-[min(560px,calc(100dvh-32px))] w-full max-w-[760px] flex-col overflow-hidden overscroll-contain sm:flex-row"
         >
-            <div data-settings-dialog className="flex shrink-0 flex-col border-b border-[var(--color-border-warm)] bg-[var(--color-sidebar)] sm:w-[168px] sm:border-r sm:border-b-0">
+            <div data-settings-dialog className="flex shrink-0 flex-col border-b border-[var(--color-border-warm)] bg-[var(--color-sidebar)] sm:w-48 sm:border-r sm:border-b-0">
                 <p aria-hidden className="px-4 pt-3.5 pb-2 text-[13px] font-semibold text-[var(--color-ink)] max-sm:hidden">{t("settings.title")}</p>
                 <nav
-                    ref={nav}
                     aria-label={t("settings.title")}
                     onKeyDown={moveFocus}
-                    className="scrollbar-hide flex gap-0.5 overflow-x-auto p-2 max-sm:mr-11 sm:flex-col sm:pt-0"
+                    className="ui-settings-nav"
                 >
+                    <select className="ui-input min-w-0 sm:hidden" aria-label={t("settings.title")} value={section}
+                        onChange={event => navigate(`/settings/${event.target.value}`, { replace: true })}>
+                        {sections.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+                    </select>
                     {sections.map(({ key, label, icon: Icon }) => {
                         const active = section === key;
                         return (
@@ -148,18 +147,24 @@ export function SettingsPage({ open, section: sectionParam, onClose }: { open: b
                                 autoFocus={active}
                                 onClick={() => navigate(`/settings/${key}`, { replace: true })}
                                 aria-current={active ? "page" : undefined}
-                                className="group flex h-[30px] shrink-0 items-center gap-2 rounded-md px-2 text-[13px] text-[var(--color-ink)]/75 transition-colors duration-100 hover:bg-hover hover:text-[var(--color-ink)] focus-visible:-outline-offset-2 aria-[current=page]:bg-pressed aria-[current=page]:font-medium aria-[current=page]:text-[var(--color-ink)] forced-colors:aria-[current=page]:outline"
+                                data-section={key}
                             >
-                                <Icon size={15} strokeWidth={1.7} aria-hidden className="shrink-0 text-[var(--color-ink-muted)] group-hover:text-[var(--color-ink)] group-aria-[current=page]:text-[var(--color-ink)]" />
+                                <Icon size={15} strokeWidth={1.7} aria-hidden />
                                 {label}
                             </button>
                         );
                     })}
+                    <a href="https://github.com/KD-Leon/lutra/issues/new"
+                        target="_blank" rel="noopener noreferrer" aria-label={t("settings.nav.feedbackHint")} title={t("settings.nav.feedbackHint")}>
+                        <MessageSquarePlus size={15} strokeWidth={1.7} aria-hidden />
+                        <span className="max-sm:hidden">{t("settings.nav.feedback")}</span>
+                        <ExternalLink size={13} aria-hidden className="ml-auto text-[var(--color-ink-muted)] max-sm:hidden" />
+                    </a>
                 </nav>
             </div>
 
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                <div className="flex h-12 shrink-0 items-center px-5">
+                <div className="flex h-12 shrink-0 items-center px-5 max-sm:sr-only">
                     <h2 className="text-[14px] font-semibold tracking-[-0.01em] text-[var(--color-ink)]">{current.label}</h2>
                 </div>
                 <button
@@ -172,7 +177,7 @@ export function SettingsPage({ open, section: sectionParam, onClose }: { open: b
                 >
                     <X size={15} strokeWidth={1.7} />
                 </button>
-                <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 pb-5">
+                <div ref={scroller} className="flex min-h-0 flex-1 flex-col overflow-y-auto overscroll-contain px-5 pb-5 max-sm:pt-4">
                     {authLoading ? (
                         <div className="flex items-center justify-center gap-2 py-20 text-[13px] text-[var(--color-ink-muted)]">
                             <Loader2 size={15} className="animate-spin" />
@@ -201,6 +206,7 @@ function AccountSection() {
     const adapter = useAdapter();
     const { user, requestSignOut } = useAuth();
     const [editing, setEditing] = useState(false);
+    const [changingPassword, setChangingPassword] = useState(false);
     const isAnonymous = !user || user.isAnonymous || !user.email;
 
     const [passkeys, setPasskeys] = useState<PasskeyRecord[]>([]);
@@ -310,14 +316,17 @@ function AccountSection() {
                 <div className="min-w-0 flex-1">
                     <p className="truncate text-[14px] font-semibold text-[var(--color-ink)]">{displayName}</p>
                     {email && (
-                        <p className="truncate text-xs tabular-nums text-[var(--color-ink-muted)]">{email}</p>
+                        <p className="wrap-anywhere text-xs tabular-nums text-[var(--color-ink-muted)]">{email}</p>
                     )}
                 </div>
                 <SecondaryButton onClick={() => setEditing(true)}>{t("auth.profile.edit")}</SecondaryButton>
             </div>
 
             <Group label={t("settings.groups.security")}>
+                {changingPassword && <PasswordDialog mode="change" email={email ?? ""} onClose={() => setChangingPassword(false)} />}
                 <Card>
+                    {email && <Row title={t("auth.password")} description={t("auth.changeHint")}
+                        trailing={<SecondaryButton onClick={() => setChangingPassword(true)}>{t("auth.change")}</SecondaryButton>} />}
                     <div>
                         <Row
                             title={t("settings.account.passkeys")}
@@ -519,8 +528,8 @@ function AppearanceSection() {
                             >
                                 <ThemePreview mode={mode} selected={selected} />
                                 <span className={`mt-1.5 flex items-center gap-1.5 text-xs ${selected ? "font-medium text-[var(--color-ink)]" : "text-[var(--color-ink-muted)]"}`}>
-                                    <Icon size={12} aria-hidden className="shrink-0" />
-                                    <span className="truncate">{t(`settings.${mode}`)}</span>
+                                    <Icon size={12} aria-hidden className="shrink-0 max-sm:hidden" />
+                                    <span>{t(`settings.${mode}`)}</span>
                                     {selected && <Check size={12} aria-hidden className="ml-auto shrink-0" />}
                                 </span>
                             </button>
@@ -795,7 +804,7 @@ function PublicPageSection() {
                             </div>
                             <p
                                 id="settings-username-hint"
-                                className={`mt-1.5 text-xs leading-normal ${usernameInvalid ? "text-[var(--color-danger)]" : "text-[var(--color-ink-muted)]"}`}
+                                className={`mt-1.5 text-xs leading-normal ${usernameInvalid ? "ui-field-error" : "text-[var(--color-ink-muted)]"}`}
                             >
                                 {usernameInvalid ? t("settings.publicSection.usernameInvalid") : t("settings.publicSection.usernameHint")}
                             </p>
@@ -860,7 +869,7 @@ function PublicPageSection() {
                 <div className="min-w-0 flex-1">
                     <AnimatePresence initial={false} mode="wait">
                         {saveError ? (
-                            <motion.p key="save-error" role="alert" className="text-xs text-[var(--color-danger)]" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
+                            <motion.p key="save-error" role="alert" className="ui-field-error" initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? undefined : { opacity: 0, y: -4 }}>
                                 {saveError}
                             </motion.p>
                         ) : saved ? (

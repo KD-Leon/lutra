@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import type { LucideIcon } from "lucide-react";
+import { ReadingOtter } from "./reading-otter";
+import { CloudOff, type LucideIcon } from "lucide-react";
 import { LoadingSkeleton } from "./loading-skeleton";
 import { useT } from "@/i18n";
 import { usePageTitle } from "@/lib/use-page-title";
@@ -36,10 +37,7 @@ export function LibraryList({ title, description, status, count, empty, icon: Ic
             {status === "loading" ? (
                 <LoadingSkeleton variant="list" />
             ) : status === "error" ? (
-                <div role="alert" className="py-24 text-center text-[13px]">
-                    <p className="mb-3 text-[var(--color-ink-muted)]">{t("home.loadFailed")}</p>
-                    <ListAction label={t("common.retry")} onClick={retry} />
-                </div>
+                <LibraryError retry={retry} />
             ) : count === 0 ? (
                 <LibraryEmpty icon={Icon} title={empty} hint={emptyHint} />
             ) : (
@@ -49,10 +47,19 @@ export function LibraryList({ title, description, status, count, empty, icon: Ic
     );
 }
 
+export function LibraryError({ retry, compact = false }: { retry: () => void; compact?: boolean }) {
+    const t = useT();
+    return <div role="alert" className={compact ? "flex flex-wrap items-center gap-3 py-3" : "flex flex-col items-center gap-2 py-16 text-center"}>
+        {!compact && <ReadingOtter icon={CloudOff} />}
+        <p className="text-sm text-[var(--color-ink-muted)]">{t("home.loadFailed")}</p>
+        <ListAction label={t("common.retry")} onClick={retry} />
+    </div>;
+}
+
 export function LibraryEmpty({ icon: Icon, title, hint }: { icon: LucideIcon; title: string; hint?: ReactNode }) {
     return (
         <div className="flex flex-col items-center py-24 text-center">
-            <span className="library-empty-icon"><Icon size={18} strokeWidth={1.6} /></span>
+            <ReadingOtter icon={Icon} />
             <p className="text-sm font-medium text-[var(--color-ink)]">{title}</p>
             {hint && <p className="mt-1 text-sm text-[var(--color-ink-muted)]">{hint}</p>}
         </div>

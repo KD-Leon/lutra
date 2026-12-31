@@ -33,10 +33,17 @@ function resolvePath(from: string, target: string) {
 async function readSources(files: File[]): Promise<{ sources: Source[]; failed: number }> {
     const sources: Source[] = [];
     let failed = 0;
+    const assets: Record<string, Uint8Array> = Object.create(null);
+    const directory = files.filter(file => file.webkitRelativePath && (MARKDOWN.test(file.name) || imageType(file.name)));
+    if (directory.reduce((total, file) => total + file.size, 0) > MAX_ARCHIVE_BYTES) return { sources, failed: directory.filter(file => MARKDOWN.test(file.name)).length };
     for (const file of files) {
+        if (file.webkitRelativePath && !MARKDOWN.test(file.name)) {
+            if (imageType(file.name) && file.size <= MAX_IMAGE_BYTES) assets[file.webkitRelativePath] = new Uint8Array(await file.arrayBuffer());
+            continue;
+        }
         if (MARKDOWN.test(file.name)) {
-            if (file.size > MAX_MARKDOWN_BYTES) failed++;
-            else sources.push({ path: file.name, markdown: await file.text() });
+            if (sources.length >= MAX_NOTES || file.size > MAX_MARKDOWN_BYTES) failed++;
+            else sources.push({ path: file.webkitRelativePath || file.name, assets: file.webkitRelativePath ? assets : undefined, markdown: await file.text() });
         } else if (/\.zip$/i.test(file.name)) {
             try {
                 if (file.size > MAX_ARCHIVE_BYTES) throw new Error("Archive too large");

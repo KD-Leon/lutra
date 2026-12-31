@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react";
 import { Loader2, X } from "lucide-react";
 import { useT } from "@/i18n";
 import { authClient } from "@/lib/auth-client";
-import { lutraAvatar, lutraAvatars } from "@/lib/account-profile";
+import { lutraAvatar, lutraAvatars, validDisplayName } from "@/lib/account-profile";
 import { flushOpenNotes } from "@/lib/note-flush";
 import { Dialog } from "./dialog";
 
@@ -11,13 +11,16 @@ export function ProfileDialog({ name, image, onClose }: { name: string; image?: 
     const photo = image?.startsWith("https://") ? image : null;
     const [avatar, setAvatar] = useState(lutraAvatar(image) ?? photo);
     const [nickname, setNickname] = useState(name);
+    const [touched, setTouched] = useState(false);
+    const invalid = touched && !validDisplayName(nickname);
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState("");
     const title = t("auth.profile.edit");
 
     async function submit(event: FormEvent) {
         event.preventDefault();
-        if (busy) return;
+        setTouched(true);
+        if (busy || !validDisplayName(nickname)) return;
         setBusy(true);
         setError("");
         try {
@@ -35,7 +38,7 @@ export function ProfileDialog({ name, image, onClose }: { name: string; image?: 
     return (
         <Dialog open onClose={() => { if (!busy) onClose(); }} title={title}
             panelClassName="w-full max-w-[360px] max-h-[90dvh] overflow-y-auto overflow-x-hidden text-[var(--color-ink)]">
-            <form onSubmit={submit} className="text-[13px]">
+            <form noValidate onSubmit={submit} className="text-[13px]">
                 <div className="ui-dialog-head">
                     <h2>{title}</h2>
                     <button type="button" disabled={busy} aria-label={t("common.close")} className="ui-icon-btn" onClick={onClose}><X size={15} strokeWidth={1.7} /></button>
@@ -58,10 +61,12 @@ export function ProfileDialog({ name, image, onClose }: { name: string; image?: 
                     </div>
                     <label className="block">
                         <span className="ui-label">{t("auth.profile.nickname")}</span>
-                        <input className="ui-input" required value={nickname} pattern=".*\S.*" maxLength={48} onChange={e => setNickname(e.target.value)} />
+                        <input className="ui-input" required value={nickname} maxLength={48} aria-invalid={invalid}
+                            onBlur={() => setTouched(true)} onChange={e => { setNickname(e.target.value); setError(""); }} />
+                        {invalid && <span role="alert" className="ui-field-error">{t("auth.invalidName")}</span>}
                     </label>
                 </fieldset>
-                {error && <p role="alert" className="rounded-md bg-[var(--color-danger)]/8 px-2.5 py-1.5 text-xs text-[var(--color-danger)]">{error}</p>}
+                {error && <p role="alert" className="ui-field-error">{error}</p>}
                 <button type="submit" disabled={busy}
                     className="ui-btn ui-btn-primary flex h-8 w-full">
                     {busy && <Loader2 size={14} className="motion-safe:animate-spin" />}{t("common.save")}

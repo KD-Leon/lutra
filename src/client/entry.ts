@@ -7,6 +7,7 @@ window.addEventListener("vite:preloadError", () => { reloadForNewVersion(); });
 
 function loadPage() {
     switch (location.pathname.replace(/\/$/, "")) {
+        case "/reset-password": return import("./pages/reset-password");
         case "/agents": return import("./pages/agents");
         case "/welcome": return import("./pages/welcome");
         case "/changelog": return import("./pages/changelog");

@@ -50,7 +50,7 @@ import { AiProviderDialog, BridgeAppLink, CopyLine } from "@/components/ai-provi
 import { NoteProposalCard } from "@/components/note-proposal-card";
 import { Select } from "@/components/select";
 import type { NoteReviewHandle } from "@/components/note-review";
-import { Otter } from "@/components/otter";
+import { Mascot } from "@/components/reading-otter";
 import { useT } from "@/i18n";
 import {
 	AI_CONTEXT_MAX_CHARACTERS,
@@ -479,7 +479,7 @@ function EmptyThread({
 	return (
 		<div className="kern-ai-empty flex min-h-full flex-col justify-center px-1 py-4">
 			<div className="kern-ai-empty-scene">
-				<Otter className="kern-ai-otter" />
+				<Mascot pose="think" />
 			</div>
 			<div className="text-center">
 				<h3 className="kern-ai-intro-title">{t("ai.empty.title")}</h3>
@@ -735,7 +735,7 @@ function SetupState({
 			<AssistantHeader onClose={onClose} />
 			<div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-5 pb-5 pt-6">
 				<div className="my-auto pb-6">
-					<div className="kern-ai-setup-scene"><Otter className="kern-ai-otter" /></div>
+					<div className="kern-ai-setup-scene"><Mascot pose="think" /></div>
 					{problem ? (
 						<>
 							<h3 className="kern-ai-intro-title">{t("ai.setup.title")}</h3>

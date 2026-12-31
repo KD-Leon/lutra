@@ -459,6 +459,11 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     active={libraryActive && selectedFolderId === null}
                     onClick={() => browse("/")}
                 />
+                <NavRow icon={<Library size={15} />} label={t("sidebar.artifacts")}
+                    count={notes.filter(note => note.kind === "artifact").length}
+                    active={location.pathname === "/artifacts" || location.pathname.startsWith("/artifact/")}
+                    onClick={() => browse("/artifacts")}
+                />
                 <NavRow
                     icon={<Clock3 size={15} strokeWidth={1.7} />}
                     label={t("home.recentlyAccessed")}

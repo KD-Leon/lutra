@@ -117,6 +117,9 @@ export class AiConnections {
             CREATE INDEX IF NOT EXISTS ai_token_connection ON ai_token (connection_id);
         `);
         // Connections approved before editing existed stay without it.
+        if (!storage.db.prepare("PRAGMA table_info(ai_activity)").all().some(row => (row as { name: string }).name === "note_id")) {
+            storage.db.exec("ALTER TABLE ai_activity ADD COLUMN note_id TEXT");
+        }
         for (const table of ["ai_code", "ai_connection"]) {
             const columns = storage.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
             if (!columns.some(c => c.name === "folder_id")) storage.db.exec(`ALTER TABLE ${table} ADD COLUMN folder_id TEXT`);
@@ -241,11 +244,11 @@ export class AiConnections {
         this.storage.db.prepare("DELETE FROM ai_connection WHERE id = (SELECT connection_id FROM ai_token WHERE hash = ?)").run(hash(token));
     }
 
-    recordActivity(id: string, tool: string, ok: boolean) {
+    recordActivity(id: string, tool: string, ok: boolean, noteId?: string) {
         const { db } = this.storage;
         db.transaction(() => {
-            db.prepare("INSERT INTO ai_activity(connection_id, tool, ok, created_at) SELECT id, ?, ?, ? FROM ai_connection WHERE id = ?")
-                .run(tool, Number(ok), now(), id);
+            db.prepare("INSERT INTO ai_activity(connection_id, tool, ok, created_at, note_id) SELECT id, ?, ?, ?, ? FROM ai_connection WHERE id = ?")
+                .run(tool, Number(ok), now(), noteId ?? null, id);
             db.prepare(`DELETE FROM ai_activity WHERE connection_id = ? AND id <= (
                 SELECT id FROM ai_activity WHERE connection_id = ? ORDER BY id DESC LIMIT 1 OFFSET 10)`).run(id, id);
         })();
@@ -256,7 +259,7 @@ export class AiConnections {
             FROM ai_connection c JOIN ai_client a ON a.id = c.client_id
             WHERE c.user_id = ? AND c.expires_at > ? ORDER BY c.created_at DESC, c.rowid DESC`).all(userId, now()) as
             { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: number; canCreate: number; canCreateFolder: number; canUpload: number; canShare: number; folderId: string | null }[];
-        const recent = this.storage.db.prepare("SELECT tool, ok, created_at AS at FROM ai_activity WHERE connection_id = ? ORDER BY id DESC LIMIT 10");
+        const recent = this.storage.db.prepare("SELECT tool, ok, note_id AS noteId, created_at AS at FROM ai_activity WHERE connection_id = ? ORDER BY id DESC LIMIT 10");
         return rows.map(row => {
             const activity = recent.all(row.id) as { tool: string; ok: number; at: number }[];
             return {

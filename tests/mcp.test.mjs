@@ -129,6 +129,8 @@ test('an AI tool allowed to edit changes only the passages it touches', async t 
         { old_text: '- [ ] Book room', new_text: '- [x] Book room' },
     ] });
     assert.equal(updated.changed, true);
+    const history = (await send('GET', '/api/ai/connections', { cookie: owner.cookie })).json();
+    assert.equal(history.find(connection => connection.canEdit).activity[0].noteId, 'n1');
     const blocks = await stored();
     assert.deepEqual(blocks.map(b => b.attrs.id).filter(id => ['a', 'b', 'e'].includes(id)), ['a', 'b', 'e']);
     assert.equal(blocks[0].content[0].attrs.textColor, 'red');

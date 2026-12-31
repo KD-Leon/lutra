@@ -125,6 +125,8 @@ export function CoverPicker({ note, edition, storageKey, close, changed }: {
     const t = useT();
     const adapter = useAdapter();
     const [image, setImage] = useState<Cover | null | "failed">();
+    const [uploading, setUploading] = useState(false);
+    const picker = useRef<HTMLInputElement>(null);
     const current = readCover(storageKey) ?? edition ?? editions[0];
     useEffect(() => {
         let active = true;
@@ -149,6 +151,18 @@ export function CoverPicker({ note, edition, storageKey, close, changed }: {
     const covers: readonly Cover[] = image && image !== "failed" ? [image, ...editions] : editions;
     return (
         <Dialog open onClose={close} title={t("home.cover.change")} panelClassName="w-full max-w-md max-h-[85dvh] overflow-y-auto p-4">
+            <input hidden type="file" accept="image/png,image/jpeg,image/webp" ref={picker} onChange={async event => {
+                const file = event.target.files?.[0];
+                event.target.value = "";
+                if (!file || uploading) return;
+                setUploading(true);
+                try {
+                    const media = await adapter.uploadMedia(file);
+                    if (picker.current) apply(`media:${media.id}`);
+                } catch { toast.error(t("home.cover.failed")); }
+                finally { setUploading(false); }
+            }} />
+            <button className="ui-btn" disabled={uploading} onClick={() => picker.current?.click()}>{t("sidebar.coverUpload")}</button>
             <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold">{t("home.cover.change")}</h2>
                 <button className="ui-icon-btn" onClick={close} aria-label={t("common.close")}><X size={16} /></button>

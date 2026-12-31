@@ -1,3 +1,4 @@
+import { Mascot } from "./reading-otter";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, RotateCw } from "lucide-react";
 import { toast } from "sonner";
@@ -6,7 +7,7 @@ import { languageLocales } from "@/i18n/translate";
 import { useLanguage, useT } from "@/i18n";
 import { apiUrl, mcpUrl } from "@/lib/cloud-config";
 
-type Connection = { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: boolean; canCreate: boolean; canCreateFolder: boolean; canUpload: boolean; canShare: boolean; folderId: string | null; folderName: string | null; activity: { at: number; tool: string; ok: boolean }[] };
+type Connection = { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: boolean; canCreate: boolean; canCreateFolder: boolean; canUpload: boolean; canShare: boolean; folderId: string | null; folderName: string | null; activity: { at: number; tool: string; ok: boolean; noteId?: string }[] };
 type Client = "claude" | "codex" | "cursor" | "other";
 
 const CLIENTS: { key: Client; label?: string }[] = [
@@ -107,7 +108,10 @@ export function AiToolsSection() {
 
     return (
         <div className="space-y-6">
-            <a className="ui-btn ui-btn-ghost" href="/agents">{t("connect.agents")} ↗</a>
+            <div className="flex items-center gap-2">
+                <div className="w-16 shrink-0"><Mascot pose="think" /></div>
+                <a className="ui-btn ui-btn-ghost" href="/agents">{t("connect.agents")} ↗</a>
+            </div>
             <Group label={t("connect.setup")}>
                 <div className="space-y-3 pt-3">
                     <div>
@@ -178,6 +182,7 @@ export function AiToolsSection() {
                                                     <li key={index}>
                                                         {new Date(entry.at * 1000).toLocaleString(languageLocales[language])}
                                                         {" · "}{entry.tool}{" · "}{t(entry.ok ? "connect.succeeded" : "connect.callFailed")}
+                                                        {entry.noteId && <a className="ui-btn" href={(entry.tool === "update_artifact" ? "/artifact/" : "/note/") + encodeURIComponent(entry.noteId) + "?history=1"}>{t("sidebar.review")}</a>}
                                                     </li>
                                                 ))}
                                             </ol>

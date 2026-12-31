@@ -1,4 +1,5 @@
 import { documentCacheName, rememberDocumentCache, setDocumentUnsynced, unsyncedDocuments } from "./account-cache";
+import type { SyncState } from "./note-flush";
 import * as Y from "yjs";
 import * as syncProtocol from "y-protocols/sync";
 import * as awarenessProtocol from "y-protocols/awareness";
@@ -36,6 +37,20 @@ export class KernProvider {
     revoked = false;
     private readonly cacheOwner: string;
     private unsynced = false;
+    private interrupted = false;
+    private listeners = new Set<() => void>();
+    subscribe = (listener: () => void) => {
+        this.listeners.add(listener);
+        return () => this.listeners.delete(listener);
+    };
+    syncState = (): SyncState => this.interrupted ? "interrupted"
+        : this.unsynced || !this.synced ? "pending" : "confirmed";
+
+    private notifySync(interrupted: boolean) {
+        this.interrupted = interrupted;
+        this.listeners.forEach(listener => listener());
+    }
+
     private edits = 0;
     private ackTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -93,7 +108,7 @@ export class KernProvider {
     }
 
     connect() {
-        if (this.destroyed || this.connected || this.ws || this.revoked) return;
+        if (this.destroyed || this.connected || this.ws || this.revoked || this.reset) return;
         this.offlineOnly = false;
         let wsUrl: string;
         const serverUrl = WEB_API_URL;
@@ -115,6 +130,7 @@ export class KernProvider {
         const ws = new WebSocket(wsUrl);
         ws.binaryType = "arraybuffer";
         this.ws = ws;
+        this.notifySync(false);
 
         ws.onopen = () => {
             this.connected = true;
@@ -169,6 +185,7 @@ export class KernProvider {
                 // SyncStep2 (1) means the server sent us its state — initial sync is done
                 if (syncType === 1 && !this.synced) {
                     this.synced = true;
+                    this.notifySync(false);
                     if (this.unsynced) this.scheduleAck(0);
                     this.syncResolve?.();
                     this.syncResolve = null;
@@ -184,6 +201,7 @@ export class KernProvider {
             this.ws = null;
             this.connected = false;
             this.synced = false;
+            this.notifySync(true);
             if (this.destroyed) return;
             if (event.code === 4000) {
                 // Server reset this note's content (restore/
@@ -265,19 +283,25 @@ export class KernProvider {
             ws.addEventListener("close", () => finish(false), { signal: controller.signal });
             ws.send(request);
         });
-        if (edits === this.edits) this.markUnsynced(false);
+        if (edits === this.edits) {
+            this.markUnsynced(false);
+            if (this.interrupted) this.notifySync(false);
+        }
     }
 
     private markUnsynced(unsynced: boolean) {
         if (!this.cacheOwner || this.unsynced === unsynced) return;
         this.unsynced = unsynced;
+        this.notifySync(false);
         setDocumentUnsynced(this.cacheOwner, this.noteId, unsynced);
     }
 
     private scheduleAck(delay = 1000) {
         clearTimeout(this.ackTimer);
         this.ackTimer = setTimeout(() => {
-            if (!this.destroyed && this.unsynced) void this.flush().catch(() => {});
+            if (!this.destroyed && this.unsynced) void this.flush().catch(() => {
+                if (this.unsynced && !this.destroyed) this.notifySync(true);
+            });
         }, delay);
     }
 

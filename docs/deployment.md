@@ -36,8 +36,8 @@ Production startup refuses to run without the three required values:
 | `ANON_CLEANUP_DAYS` | no | Delete temporary accounts (notes + media) with no active session whose account record is older than this many days. Default `14`; `0` disables. |
 | `LOG_LEVEL` | no | Pino log level. Default `info`. |
 | `GOOGLE_*`, `GITHUB_*` | no | OAuth providers. |
-| `RESEND_API_KEY` | for email registration | Server-only Resend API key with sending access. |
-| `AUTH_EMAIL_FROM` | for email registration | Sender on a verified Resend domain, e.g. `Lutra <login@example.org>`. |
+| `RESEND_API_KEY` | for email registration and recovery | Server-only Resend API key with sending access. |
+| `AUTH_EMAIL_FROM` | for email registration and recovery | Sender on a verified Resend domain, e.g. `Lutra <login@example.org>`. |
 | `S3_*` | no | S3-compatible media storage. Defaults to local disk under `DATA_DIR/uploads`. |
 | `VITE_API_URL` | no | Build-time API origin baked into the **web** bundle. Leave empty for same-origin deployments; set it when the web UI and API use different hostnames. |
 | `VITE_WEB_URL` | no | Optional browser sign-in callback origin. Defaults to the current site. |
@@ -46,11 +46,16 @@ Rate limits are in-process: `/api/*` 1200 req/min per IP, auth endpoints
 60/min, share resolution 60/min, share creation 60/min, media upload
 60/10min. `GET /api/health` is exempt.
 
-Set both email variables and restart the API to enable email registration.
+Set both email variables and restart the API to enable email registration and recovery.
+Set `PUBLIC_URL` to the web app origin and serve the client shell at `/reset-password`.
+The recovery link carries a single-use token in its fragment. The client clears the fragment on load.
+The link expires after 15 minutes. Up to three requests per address are accepted every 15 minutes.
+Only verified, non-placeholder addresses receive recovery mail. The request response does not disclose account existence or confirm delivery.
+A successful reset revokes all sessions. Changing a password in Settings requires the current password and signs out other devices.
 Resend receives the recipient address and one-time code. Codes expire in five minutes,
 allow three attempts and are replaced on resend. Missing configuration returns HTTP 503.
 Registration requires the code and a password of 8–128 characters. Subsequent sign-ins use email and password only and do not require mail delivery.
-The previous email-code login endpoint is disabled. Accounts created with email codes alone need a previously linked passkey or provider to sign in.
+The previous email-code login endpoint is disabled. Users with verified email addresses can request a password reset or sign in with an existing linked provider or passkey.
 Google and GitHub can be configured independently. Guests can write without signing in.
 Before upgrading, users who rely on an LT password must add a passkey in Settings → Account.
 The upgrade disables legacy LT login and recovery while preserving existing accounts and notes.
@@ -176,6 +181,8 @@ Data lives in `DATA_DIR`:
 
 Deploy the web client and server together so the editor can confirm saves before sharing or publishing. On first opening each database, the server copies the currently visible text, title and folder of each published note into its public version. Older versions have no comment snapshots. Existing uploads stay in their original storage accounts.
 
+Settings → Data & backups exports Markdown and uploaded images as a ZIP. Export stops if an open editor cannot flush or an uploaded image cannot be included. Import creates new documents. Accounts, sharing permissions, history and trash require a server backup.
+
 Use the bundled script (SQLite backup API + uploads copy):
 
 ```bash
@@ -197,8 +204,10 @@ Cron example for bare Node:
 0 3 * * * cd /opt/kern && DATA_DIR=/var/lib/kern npm run backup -- /var/backups/kern/$(date +\%F)
 ```
 
-To restore: stop the service, put `auth.db`, `users/` and `uploads/` back into
-`DATA_DIR`, then start it. Media on S3 is not covered by this script.
+Restore into an empty staging directory with `auth.db`, `users/` and `uploads/` from the same backup.
+Run `PRAGMA integrity_check` on each SQLite database and verify representative notes and attachments.
+Stop the service before switching `DATA_DIR` to the restored directory. Retain the previous directory for rollback.
+Media on S3 requires a separate backup.
 
 When `S3_BUCKET` is set, `npm run backup` also uploads the SQLite backup files
 (and any local `uploads/` files) to S3 under

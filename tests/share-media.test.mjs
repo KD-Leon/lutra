@@ -8,6 +8,18 @@ import sharp from 'sharp';
 import { buildApp } from '../src/server/app.ts';
 import { Services } from '../src/server/services.ts';
 
+test('backlinks exclude deleted notes and other workspaces', async t => {
+    const request = await fixture(t);
+    const { markdownToNoteContent } = await import('../src/lib/markdown-note.ts');
+    const content = markdownToNoteContent('Source', 'See [[Target]]');
+    await request('owner', 'POST', '/api/notes', { id: 'source', title: 'Source', content });
+    const links = async user => (await request(user, 'POST', '/api/notes/backlinks', { title: 'Target' })).json();
+    assert.deepEqual(await links('owner'), ['source']);
+    assert.deepEqual(await links('reader'), []);
+    await request('owner', 'DELETE', '/api/notes/source');
+    assert.deepEqual(await links('owner'), []);
+});
+
 async function fixture(t) {
     delete process.env.S3_BUCKET;
     process.env.LOG_LEVEL = 'error';
@@ -58,6 +70,10 @@ test('trash suspends a shared link and permanent deletion removes its grant', as
     const request = await fixture(t);
     const link = (await request('owner', 'POST', '/api/shares', { noteId: 'n', permission: 'edit' })).json();
     const resolve = () => request('reader', 'GET', `/api/shared/${link.token}`, undefined, { accept: 'application/json' });
+    const opens = async () => (await request('owner', 'GET', '/api/shares?noteId=n')).json().find(row => row.id === link.id).opens;
+    assert.equal(await opens(), 0);
+    await resolve();
+    assert.equal(await opens(), 1);
     assert.equal((await resolve()).statusCode, 200);
     await request('owner', 'DELETE', '/api/notes/n');
     assert.equal((await resolve()).statusCode, 404);

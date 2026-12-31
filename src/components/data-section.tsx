@@ -22,6 +22,7 @@ export function DataSection() {
     const adapter = useAdapter();
     const { notes, revalidate } = useNotes();
     const { folders, createFolder } = useFolders();
+    const directory = useRef<HTMLInputElement | null>(null);
     const input = useRef<HTMLInputElement>(null);
     const [busy, setBusy] = useState<"import" | "export" | "cleanup" | null>(null);
     const [waiting, setWaiting] = useState(0);
@@ -31,7 +32,11 @@ export function DataSection() {
     const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
 
     const [storage, setStorage] = useState<{ used: number; quota: number } | null>(null);
-    const loadStorage = useCallback(() => { adapter.getStorageUsage().then(setStorage).catch(() => {}); }, [adapter]);
+    const [storageFailed, setStorageFailed] = useState(false);
+    const loadStorage = useCallback(() => {
+        setStorageFailed(false);
+        void adapter.getStorageUsage().then(setStorage).catch(() => setStorageFailed(true));
+    }, [adapter]);
     useEffect(loadStorage, [loadStorage]);
     const share = storage ? Math.min(1, storage.used / storage.quota) : 0;
 
@@ -68,7 +73,7 @@ export function DataSection() {
         if (busy) return;
         setBusy("export");
         try {
-            await flushOpenNotes().catch(() => {});
+            await flushOpenNotes();
             const [{ buildMarkdownArchive, downloadBlob }, all] = await Promise.all([import("@/lib/note-export"), adapter.getNotesWithContent()]);
             const names = new Map(folders.map((folder) => [folder.id, folder.name]));
             const archive = await buildMarkdownArchive(all.map((note) => ({
@@ -79,7 +84,8 @@ export function DataSection() {
             downloadBlob(`lutra-${new Date().toISOString().slice(0, 10)}.zip`, archive);
         } catch (e) {
             console.error("Export failed:", e);
-            toast.error(t("share.export.failed"));
+            toast.error(t(e instanceof Error && "code" in e && e.code === "MISSING_EXPORT_MEDIA"
+                ? "settings.data.missingMedia" : "share.export.failed"));
         } finally {
             setBusy(null);
         }
@@ -127,7 +133,12 @@ export function DataSection() {
 
     return (
         <div className="space-y-6">
-            {storage && (
+            {storageFailed ? (
+                <Group label={t("settings.data.storageGroup")}>
+                    <Row title={<span role="alert">{t("settings.data.storageUnavailable")}</span>}
+                        trailing={<SecondaryButton onClick={loadStorage}>{t("common.retry")}</SecondaryButton>} />
+                </Group>
+            ) : storage && (
                 <Group label={t("settings.data.storageGroup")}>
                     <Card>
                         <div className="pb-3">
@@ -160,7 +171,14 @@ export function DataSection() {
             <Group label={t("settings.data.group")}>
                 <Card>
                     <input
-                        ref={input}
+                        multiple type="file" className="hidden" ref={node => { directory.current = node; node?.setAttribute("webkitdirectory", ""); }}
+                        onChange={event => {
+                            void runImport(Array.from(event.currentTarget.files ?? []));
+                            event.currentTarget.value = "";
+                        }}
+                    />
+                    <Row icon={<FileUp />} title={t("sidebar.directory")} trailing={<SecondaryButton disabled={!!busy} onClick={() => directory.current?.click()}>{t("settings.data.import")}</SecondaryButton>} />
+                    <input ref={input}
                         type="file"
                         multiple
                         accept=".md,.markdown,.mdown,.zip"

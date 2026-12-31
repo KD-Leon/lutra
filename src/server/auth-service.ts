@@ -1,4 +1,4 @@
-import { contactEmail, guestDomain } from "../lib/account-profile";
+import { contactEmail, guestDomain, validAccountEmail, validDisplayName } from "../lib/account-profile";
 import { AiConnections } from "./ai-connections";
 import { Collaboration } from "./collaboration";
 import { randomInt } from "node:crypto";
@@ -6,7 +6,8 @@ import { pinyin } from "pinyin-pro";
 import { betterAuth } from "better-auth";
 import { anonymous } from "better-auth/plugins";
 import { APIError, createAuthMiddleware } from "better-auth/api";
-import { consumeRegistrationCode, sendRegistrationCode } from "./registration-email";
+import { consumeRegistrationCode, mailConfigured, sendAccountEmail, sendRegistrationCode } from "./registration-email";
+import { detectLanguage, translate } from "../i18n/translate";
 import { passkey } from "@better-auth/passkey";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import * as schema from "./auth-schema";
@@ -180,6 +181,7 @@ export class AuthService {
         migrateSafe(`ALTER TABLE "profile" ADD COLUMN "font" TEXT NOT NULL DEFAULT 'serif'`);
         migrateSafe(`ALTER TABLE "profile" ADD COLUMN "color_mode" TEXT NOT NULL DEFAULT 'light'`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "source_token" TEXT`);
+        migrateSafe(`ALTER TABLE "share" ADD COLUMN opens INTEGER NOT NULL DEFAULT 0`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "folder_id" TEXT`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "unread" INTEGER NOT NULL DEFAULT 0`);
         this.connections = new AiConnections(this.handle_);
@@ -237,16 +239,34 @@ export class AuthService {
                     console.error("[auth] request failed");
                 },
             },
-            emailAndPassword: { enabled: true, minPasswordLength: 8, maxPasswordLength: 128 },
+            emailAndPassword: {
+                enabled: true, minPasswordLength: 8, maxPasswordLength: 128,
+                resetPasswordTokenExpiresIn: 900,
+                revokeSessionsOnPasswordReset: true,
+                sendResetPassword: async ({ user, token }, request) => {
+                    if (!user.emailVerified || !validAccountEmail(user.email)) return;
+                    const language = detectLanguage(request?.headers.get("accept-language") ?? undefined);
+                    const link = publicOrigin() + "/reset-password#" + encodeURIComponent(token);
+                    void sendAccountEmail(user.email, translate(language, "auth.resetSubject"),
+                        translate(language, "auth.resetBody", { link })).catch(() => console.error("[auth] reset email delivery failed"));
+                },
+            },
             hooks: {
                 before: createAuthMiddleware(async ctx => {
+                    if (ctx.path === "/request-password-reset") {
+                        if (!mailConfigured()) throw new APIError("SERVICE_UNAVAILABLE", { code: "MAIL_UNAVAILABLE" });
+                        if (!validAccountEmail(ctx.body.email)) throw new APIError("BAD_REQUEST", { code: "INVALID_EMAIL" });
+                    }
+                    if (ctx.path === "/sign-up/email" || (ctx.path === "/update-user" && ctx.body.name !== undefined)) {
+                        if (typeof ctx.body.name !== "string" || !validDisplayName(ctx.body.name)) {
+                            throw new APIError("BAD_REQUEST", { code: "INVALID_NAME" });
+                        }
+                        ctx.body.name = ctx.body.name.trim();
+                    }
                     if (ctx.path !== "/sign-up/email" && ctx.path !== "/sign-in/email") return;
                     const email = ctx.body.email.toLowerCase();
                     if (!contactEmail(email) || email.length > 254) throw new APIError("BAD_REQUEST", { code: "INVALID_EMAIL" });
                     if (ctx.path !== "/sign-up/email") return;
-                    const name = typeof ctx.body.name === "string" ? ctx.body.name.trim() : "";
-                    if (!name || name.length > 48) throw new APIError("BAD_REQUEST", { code: "INVALID_NAME" });
-                    ctx.body.name = name;
                     const code = ctx.headers?.get("x-registration-code");
                     if (typeof code !== "string" || !/^[0-9]{6}$/.test(code) || !consumeRegistrationCode(this.handle_, email, code)) {
                         throw new APIError("BAD_REQUEST", { code: "INVALID_CODE" });
@@ -258,7 +278,7 @@ export class AuthService {
                     if (ctx?.path === "/sign-up/email") return { data: { ...user, emailVerified: true } };
                 } } },
             },
-            disabledPaths: ["/change-password", "/set-password", "/verify-password", "/request-password-reset", "/reset-password"],
+            disabledPaths: ["/set-password", "/verify-password"],
             secret: betterAuthSecret(),
             baseURL: authBaseUrl(),
             trustedOrigins: trustedOrigins(),
@@ -555,9 +575,13 @@ export class AuthService {
         };
     }
 
+    countLinkOpen(token: string) {
+        this.handle_.sql.exec('UPDATE "share" SET opens = opens + 1 WHERE token = ? AND shared_with_id IS NULL AND shared_with_email IS NULL', token);
+    }
+
     sharesForNote(noteId: string, ownerId: string): ShareRow[] {
         return this.handle_.sql.exec(
-            `SELECT s.id, s.shared_with_id, s.shared_with_email, s.permission, s.token, s.created_at, s.expires_at, s.folder_id,
+            `SELECT s.id, s.shared_with_id, s.shared_with_email, s.permission, s.token, s.created_at, s.expires_at, s.folder_id, s.opens,
                     (s.source_token IS NOT NULL) AS joined_via_link,
                     u.name as shared_with_name, u.image AS shared_with_image
              FROM "share" s LEFT JOIN "user" u ON s.shared_with_id = u.id

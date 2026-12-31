@@ -120,13 +120,11 @@ const editor = {
 	save: {
 		failed: "Save failed",
 		retrying: "Retrying",
-		savingLocally: "Saving locally…",
-		savedOffline: "Saved offline",
-		willSync: "Will sync when online",
+		pending: "Sync pending",
+		interrupted: "Sync interrupted",
 		saving: "Saving…",
-		saved: "Saved",
-		savedLocally: "Saved locally",
-		offlineBanner: "You're offline — notes are saved locally and will sync when you reconnect",
+		saved: "Saved and synced",
+		offlineBanner: "Offline. Cloud sync is paused. Keep this page open.",
 	},
 	status: {
 		offline: "Offline",

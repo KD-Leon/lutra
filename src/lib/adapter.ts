@@ -34,6 +34,7 @@ export type Share = {
     token?: string;
     created_at: number;
     expires_at?: number | null;
+    opens?: number;
     joined_via_link?: number;
 };
 
@@ -180,6 +181,7 @@ export interface KernAdapter {
     // Notes
     getNotes(): Promise<Note[]>;
     getNotesList(): Promise<Note[]>;
+    backlinks?(title: string): Promise<string[]>;
     getNotesWithContent(): Promise<Note[]>;
     getCachedNotesList?(): Promise<Note[]>;
     /**

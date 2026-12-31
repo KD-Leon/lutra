@@ -3,7 +3,8 @@ import { useNavigate } from "react-router";
 import { FileText, FolderOpen, Pencil, Plus, Star } from "lucide-react";
 import { FolderIcon } from "@/components/folder-icon";
 import { NoteFileList, NoteGridSkeleton } from "@/components/note-file-list";
-import { LibraryEmpty } from "@/components/library-list";
+import { LibraryEmpty, LibraryError } from "@/components/library-list";
+import { TemplateMenu } from "@/components/template-menu";
 import { useNotes } from "@/context/notes-context";
 import { useFolders, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID, isSystemFolderId } from "@/context/folders-context";
 import { isControlFocused, isImeComposing, useHotkeys } from "@/lib/hotkeys";
@@ -16,11 +17,11 @@ import { usePageTitle } from "@/lib/use-page-title";
 
 type SortMode = "recent" | "created";
 
-export function HomePage() {
+export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
     const t = useT();
     const navigate = useNavigate();
-    const { notes, loading, deleteNote } = useNotes();
-    const { folders, selectedFolderId, selectFolder, renameFolder, updateFolderDescription } = useFolders();
+    const { notes, loading, loadFailed, revalidate, deleteNote } = useNotes();
+    const { folders, selectedFolderId: activeFolderId, selectFolder, renameFolder, updateFolderDescription } = useFolders();
     const [sortMode, setSortMode] = useState<SortMode>("recent");
     const [selectedIndex, setSelectedIndex] = useState(-1);
 
@@ -31,16 +32,18 @@ export function HomePage() {
     const nameRef = useRef<HTMLInputElement>(null);
     const descRef = useRef<HTMLTextAreaElement>(null);
 
+    const selectedFolderId = artifacts ? null : activeFolderId;
     const isFavoritesView = selectedFolderId === FAVORITES_VIEW_ID;
     const isUncategorizedView = selectedFolderId === UNCATEGORIZED_FOLDER_ID;
     const selectedFolder = isSystemFolderId(selectedFolderId) ? undefined : folders.find((f) => f.id === selectedFolderId);
 
     const filtered = useMemo(() => {
+        if (artifacts) return notes.filter(note => note.kind === "artifact");
         if (isFavoritesView) return notes.filter((n) => !!n.favorite);
         if (isUncategorizedView) return notes.filter((n) => !n.folder_id);
         if (selectedFolderId) return notes.filter((n) => n.folder_id === selectedFolderId);
         return notes;
-    }, [notes, selectedFolderId, isFavoritesView, isUncategorizedView]);
+    }, [artifacts, notes, selectedFolderId, isFavoritesView, isUncategorizedView]);
 
     const sorted = useMemo(() =>
         [...filtered].sort((a, b) => {
@@ -65,7 +68,7 @@ export function HomePage() {
     const openBook = (id: string) => turnBook(id, "open", () => navigate(`/${notes.find(n => n.id === id)?.kind === "artifact" ? "artifact" : "note"}/${id}`, { state: { fromShelf: true } }));
     const layout = useLayoutControls();
     useHotkeys([
-        { key: "n", handler: createAndNavigate },
+        { key: "n", when: () => !artifacts, handler: createAndNavigate },
         { key: "f", handler: () => layout?.setNewFolderOpen(true) },
         { key: "j", handler: () => setSelectedIndex((i) => Math.min(i + 1, sorted.length - 1)) },
         { key: "arrowdown", handler: () => setSelectedIndex((i) => Math.min(i + 1, sorted.length - 1)) },
@@ -78,9 +81,9 @@ export function HomePage() {
         { key: "g", handler: () => { selectFolder(null); navigate("/"); } },
     ].map((hotkey) => ({ ...hotkey, page: true })));
 
-    const heading = isFavoritesView ? t("sidebar.favorites") : isUncategorizedView ? t("sidebar.uncategorized") : selectedFolder?.name || t("common.allNotes");
+    const heading = artifacts ? t("sidebar.artifacts") : isFavoritesView ? t("sidebar.favorites") : isUncategorizedView ? t("sidebar.uncategorized") : selectedFolder?.name || t("common.allNotes");
 
-    usePageTitle(selectedFolderId ? heading : undefined);
+    usePageTitle(artifacts || selectedFolderId ? heading : undefined);
 
     const startEditName = () => {
         if (!selectedFolder) return;
@@ -171,10 +174,13 @@ export function HomePage() {
                                     ))}
                                 </div>
                             )}
+                            {artifacts ? <a className="ui-btn ui-btn-primary" href="/agents">{t("sidebar.agentGuide")}</a> : <>
+                            <TemplateMenu folder={selectedFolder?.id} />
                             <button onClick={createAndNavigate} className="ui-btn ui-btn-primary ui-btn-pill">
                                 <Plus size={14} strokeWidth={2.2} />
                                 <span>{t("home.newNote")}</span>
                             </button>
+                            </>}
                         </div>
                     </header>
 
@@ -188,25 +194,25 @@ export function HomePage() {
                         </div>
                     )}
 
-                    {isFavoritesView && sorted.length === 0 ? (
+                    {loadFailed && sorted.length > 0 && <LibraryError compact retry={revalidate} />}
+                    {loadFailed && !sorted.length ? (
+                        <LibraryError retry={revalidate} />
+                    ) : isFavoritesView && sorted.length === 0 ? (
                         loading ? <NoteGridSkeleton />
                             : <LibraryEmpty icon={Star} title={t("sidebar.favoritesEmpty")} hint={t("sidebar.favoritesHint")} />
                     ) : loading && sorted.length === 0 ? (
                         <NoteGridSkeleton />
+                    ) : artifacts && !sorted.length ? (
+                        <LibraryEmpty icon={FileText} title={t("sidebar.artifacts")} hint={t("sidebar.artifactHint")} />
                     ) : sorted.length === 0 ? (
-                        <div className="flex flex-col items-center px-4 py-24 text-center">
-                            <span className="ui-tile mb-3 size-10 rounded-[10px] bg-[var(--color-card)] shadow-[0_0_0_1px_var(--ui-line),var(--shadow-card)]">
-                                {selectedFolderId ? <FolderOpen size={18} strokeWidth={1.6} /> : <FileText size={18} strokeWidth={1.6} />}
-                            </span>
-                            <p className="text-[14px] font-medium text-[var(--color-ink)]">
-                                {selectedFolderId ? t("home.folderEmpty") : t("home.noNotesYet")}
-                            </p>
-                            <p className="mt-1.5 text-[13px] text-[var(--color-ink-muted)]">
-                                {t("home.pressNBefore")}{" "}
-                                <kbd className="ui-kbd mx-0.5 align-[1px]">N</kbd>{" "}
-                                {t("home.pressNAfter")}
-                            </p>
-                        </div>
+                        <LibraryEmpty icon={selectedFolderId ? FolderOpen : FileText}
+                            title={selectedFolderId ? t("home.folderEmpty") : t("home.noNotesYet")}
+                            hint={<>
+                                <span className="max-sm:hidden">{t("home.pressNBefore")} <kbd className="ui-kbd">N</kbd> {t("home.pressNAfter")}</span>
+                                <button type="button" className="ui-btn ui-btn-primary sm:hidden" onClick={createAndNavigate}>
+                                    <Plus size={14} />{t("home.newNote")}
+                                </button>
+                            </>} />
                     ) : (
                         <NoteFileList
                             notes={sorted}

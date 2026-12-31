@@ -1,3 +1,4 @@
+import { Mascot } from "./reading-otter";
 import { openShortcuts } from "./shortcuts-help";
 import { useState, useEffect, useRef, useCallback, useMemo, type ReactNode } from "react";
 import { Bot, ArrowDownUp, CornerDownLeft, FileText, Library, LogOut, Moon, Search, Settings, SquarePen, Users } from "lucide-react";
@@ -228,7 +229,10 @@ export function CommandPalette() {
 
                 <div ref={listRef} className="max-h-[min(380px,55dvh)] overflow-y-auto overscroll-contain p-1.5">
                     {shown.length === 0 && (
-                        <p className="px-4 py-8 text-center text-[13px] text-[var(--color-ink-muted)]">{t("palette.noResults")}</p>
+                        <div role="status" className="flex flex-col items-center gap-2 px-4 py-5">
+                            <div className="w-20"><Mascot pose="search" /></div>
+                            <p className="text-sm text-[var(--color-ink-muted)]">{t("palette.noResults")}</p>
+                        </div>
                     )}
                     {sections.map((section) => (
                         <div key={section.name} className="pb-1 last:pb-0">

@@ -39,7 +39,7 @@ test('guest notes work without issuing login credentials', async t => {
     assert.doesNotMatch(user.email, /^lt-/i);
     await request('notes', { id: 'draft', title: 'Draft', content: '' }, cookie);
     assert.equal((await request('notes/draft/meta', undefined, cookie)).statusCode, 200);
-    for (const path of ['lutra/prepare', 'lutra/claim', 'lutra/recover', 'sign-in/email-otp', 'change-password']) {
+    for (const path of ['lutra/prepare', 'lutra/claim', 'lutra/recover', 'sign-in/email-otp', 'set-password']) {
         assert.equal((await request('auth/' + path, {}, cookie)).statusCode, 404, path);
     }
 });
@@ -57,11 +57,14 @@ async function registration(t) {
         delete process.env.AUTH_EMAIL_FROM;
     });
     let otp;
+    let resetToken;
     let rejectDelivery = false;
     t.mock.method(globalThis, 'fetch', async (url, init) => {
         assert.equal(url, 'https://api.resend.com/emails');
         if (rejectDelivery) return new Response(null, { status: 403 });
-        otp = JSON.parse(init.body).text.match(/\b\d{6}\b/)[0];
+        const text = JSON.parse(init.body).text;
+        if (text.includes('/reset-password#')) resetToken = text.match(/\/reset-password#(\S+)/)[1];
+        else otp = text.match(/\b\d{6}\b/)[0];
         return Response.json({ id: 'offline' });
     });
     const { guest, request, app } = await fixture(t);
@@ -73,8 +76,44 @@ async function registration(t) {
     const register = (code, name = 'Writer') => request('auth/sign-up/email', { email, name, password }, cookie, process.env.BETTER_AUTH_URL, code);
     const login = value => request('auth/sign-in/email', { email, password: value });
     process.env.RESEND_API_KEY = 'offline';
-    return { app, request, send, register, login, email, password, code: () => otp, reject() { rejectDelivery = true; } };
+    return { app, request, send, register, login, email, password, code: () => otp, token: () => resetToken, reject() { rejectDelivery = true; } };
 }
+
+test('password recovery requires configured mail and limits requests per address', async t => {
+    const { request } = await registration(t);
+    const forgot = email => request('auth/request-password-reset', { email });
+    delete process.env.RESEND_API_KEY;
+    assert.equal((await forgot('disabled@example.test')).statusCode, 503);
+    process.env.RESEND_API_KEY = 'offline';
+    for (let i = 0; i < 3; i++) assert.equal((await forgot('unknown@example.test')).statusCode, 200);
+    assert.equal((await forgot('UNKNOWN@example.test')).statusCode, 429);
+});
+
+test('password changes require the old password and recovery invalidates sessions and the used link', async t => {
+    const { request, send, register, email, password, login, code, token } = await registration(t);
+    await send(email);
+    const cookie = response => response.cookies.map(c => c.name + '=' + c.value).join('; ');
+    const first = cookie(await register(code()));
+    for (const name of ['   ', 'a'.repeat(49)]) {
+        assert.equal((await request('auth/update-user', { name }, first)).statusCode, 400);
+    }
+    const change = currentPassword => request('auth/change-password', { currentPassword, newPassword: 'new-test-password', revokeOtherSessions: true }, first);
+    assert.ok((await change('incorrect')).statusCode >= 400);
+    assert.equal((await change(password)).statusCode, 200);
+    const session = cookie(await login('new-test-password'));
+    const forgot = email => request('auth/request-password-reset', { email });
+    const unknown = await forgot('unknown@example.test');
+    assert.equal(unknown.statusCode, 200);
+    assert.equal(token(), undefined);
+    assert.deepEqual((await forgot(email)).json(), unknown.json());
+    assert.ok(token());
+    const reset = () => request('auth/reset-password', { token: token(), newPassword: 'recovered-password' });
+    assert.equal((await reset()).statusCode, 200);
+    assert.ok((await reset()).statusCode >= 400);
+    assert.equal((await request('auth/get-session', undefined, session)).json(), null);
+    assert.equal((await login('new-test-password')).statusCode, 401);
+    assert.equal((await login('recovered-password')).statusCode, 200);
+});
 
 test('invalid display names leave the registration code usable', async t => {
     const { send, register, email, code } = await registration(t);

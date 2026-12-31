@@ -294,7 +294,7 @@ export async function buildApp(services: Services) {
         if (path.startsWith("/api/auth/") && path !== "/api/auth/get-session") {
             rules.push([`auth:${ip}`, 60, 60_000]);
         }
-        if (path === "/api/auth/sign-in/email" || path === "/api/auth/sign-up/email" || path === "/api/auth/registration-code") {
+        if (["sign-in/email", "sign-up/email", "registration-code", "request-password-reset", "reset-password", "change-password"].some(route => path === "/api/auth/" + route)) {
             rules.push(["email-auth:" + ip, 12, 60_000]);
         }
         if (path.startsWith("/api/shared/")) rules.push([`share:${ip}`, 60, 60_000]);
@@ -625,6 +625,14 @@ export async function buildApp(services: Services) {
     app.all("/api/auth/*", async (req, reply) => {
         const pathname = (req.raw.url || "").split("?")[0];
 
+        if (pathname === "/api/auth/request-password-reset") {
+            if (req.method !== "POST" || !req.headers.origin || !allowedOrigins.has(req.headers.origin)) return reply.code(403).send();
+            const email = (req.body as { email?: unknown })?.email;
+            if (typeof email !== "string" || !validAccountEmail(email)) return reply.code(400).send({ code: "INVALID_EMAIL" });
+            const key = createHash("sha256").update(email.toLowerCase()).digest("hex");
+            const limit = limiter.consume("reset:" + key, 3, 900_000);
+            if (!limit.allowed) return reply.header("Retry-After", limit.retryAfterSeconds).code(429).send();
+        }
         if (pathname === "/api/auth/registration-code") {
             if (req.method !== "POST" || !req.headers.origin || !allowedOrigins.has(req.headers.origin)) return reply.code(403).send();
             const body = req.body as { email?: unknown } | undefined;
@@ -743,6 +751,11 @@ export async function buildApp(services: Services) {
 
     // --- Notes API ---
 
+    app.post("/api/notes/backlinks", (req, reply) => {
+        const title = (req.body as { title?: unknown } | null)?.title;
+        if (typeof title !== "string" || !title || title.length > 500) return reply.code(400).send({ error: "invalid_title" });
+        return reply.send(storeOf(req).backlinks(title));
+    });
     app.get("/api/notes/list", (req, reply) => forward(req, reply, storeOf(req), "/notes/list"));
     app.post("/api/notes/initialize", (req, reply) => forward(req, reply, storeOf(req), "/notes/initialize", {
         method: "POST", body: JSON.stringify(req.body ?? {}),
@@ -995,7 +1008,7 @@ export async function buildApp(services: Services) {
         }
         if (expiresIn != null && !EXPIRY_CHOICES.has(expiresIn)) return reply.code(400).send();
         const normalizedEmail = typeof email === "string" && !knownId ? email.trim().toLowerCase() : "";
-        if (normalizedEmail && (!contactEmail(normalizedEmail) || !/^[^\s@]+@[^\s@]+$/.test(normalizedEmail))) {
+        if (normalizedEmail && !validAccountEmail(normalizedEmail)) {
             return reply.code(400).send();
         }
         const normalizedPermission = normalizeSharePermission(permission);
@@ -1366,6 +1379,10 @@ export async function buildApp(services: Services) {
             // so the note appears in both sides' share lists.
             if (session?.user?.id) {
                 recordShareVisit(share, token, session.user.id, session.user.email);
+            }
+            if (canPreviewShare(share) && session?.user.id !== share.ownerId) {
+                try { services.auth.countLinkOpen(token); }
+                catch { req.log.warn("Share count unavailable"); }
             }
             return reply.send({ noteId: share.noteId, token });
         }

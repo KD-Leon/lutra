@@ -182,7 +182,7 @@ export class Services {
             }
             sourceStore.shutdown();
             this.stores.delete(anonymousUserId);
-            this.store(targetUserId).mergeFrom(sourceDb);
+            this.store(targetUserId).mergeFrom(sourceDb, id => this.auth.sharesForNote(id, anonymousUserId).length > 0);
         }
         this.auth.linkAnonymousAccount(anonymousUserId, targetUserId);
         if (hasSourceDb) {

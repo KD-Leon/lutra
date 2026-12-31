@@ -6,7 +6,7 @@ import { LevelBadge } from "@/components/access-request";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/collaborator-avatar";
 import { FolderIcon } from "@/components/folder-icon";
-import { LibraryEmpty, LibraryRow, ListAction } from "@/components/library-list";
+import { LibraryEmpty, LibraryError, LibraryRow, ListAction } from "@/components/library-list";
 import { useAdapter } from "@/context/adapter-context";
 import { useCollaboration } from "@/context/collaboration-context";
 import { useLanguage, useT } from "@/i18n";
@@ -121,10 +121,7 @@ export function SharedWithMePage() {
             {status === "loading" ? (
                 <LoadingSkeleton variant="list" />
             ) : status === "error" ? (
-                <div role="alert" className="py-24 text-center text-[13px]">
-                    <p className="mb-3 text-[var(--color-ink-muted)]">{t("home.loadFailed")}</p>
-                    <ListAction label={t("common.retry")} onClick={refresh} />
-                </div>
+                <LibraryError retry={refresh} />
             ) : total === 0 ? (
                 <LibraryEmpty icon={Users} title={t("collab.sharedEmpty")} />
             ) : !visible.length && !visibleFolders.length ? (

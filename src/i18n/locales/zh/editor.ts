@@ -122,13 +122,11 @@ export default {
 	save: {
 		failed: "保存失败",
 		retrying: "正在重试",
-		savingLocally: "正在本地保存…",
-		savedOffline: "已离线保存",
-		willSync: "联网后将同步",
+		pending: "等待同步",
+		interrupted: "同步中断",
 		saving: "保存中…",
-		saved: "已保存",
-		savedLocally: "已保存到本地",
-		offlineBanner: "当前离线，文档会保存在本地，并在重新联网后同步",
+		saved: "已保存并同步",
+		offlineBanner: "当前离线，云同步已暂停。请保持页面打开。",
 	},
 	status: {
 		offline: "离线",

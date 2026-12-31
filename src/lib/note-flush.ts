@@ -1,3 +1,12 @@
+export type WriteState = "idle" | "saving" | "saved" | "retrying" | "error";
+export type SyncState = "pending" | "confirmed" | "interrupted";
+
+export function visibleSaveState(write: WriteState, sync: SyncState, online: boolean) {
+    if (!online) return "offline";
+    if (write === "error" || write === "saving" || write === "retrying") return write;
+    return sync === "confirmed" ? write : sync;
+}
+
 // Registry of open editors' flush functions. Lets actions that depend on the
 // server having the latest content (publish, share) force a save first instead
 // of racing the debounced autosave.

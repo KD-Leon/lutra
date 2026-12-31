@@ -8,20 +8,27 @@ function digest(email: string, code: string) {
     return createHmac("sha256", betterAuthSecret()).update(email + ":" + code).digest("hex");
 }
 
-export async function sendRegistrationCode(storage: SqliteHandle, email: string, acceptLanguage?: string) {
+export function mailConfigured() {
+    return Boolean(process.env.RESEND_API_KEY?.trim() && process.env.AUTH_EMAIL_FROM?.trim());
+}
+
+export async function sendAccountEmail(email: string, subject: string, text: string) {
     const key = process.env.RESEND_API_KEY?.trim();
     const from = process.env.AUTH_EMAIL_FROM?.trim();
     if (!key || !from) throw new HttpError(503, "Email unavailable");
-    const language = detectLanguage(acceptLanguage);
-    const otp = String(randomInt(1_000_000)).padStart(6, "0");
     const response = await fetch("https://api.resend.com/emails", {
         method: "POST",
         headers: { Authorization: "Bearer " + key, "Content-Type": "application/json" },
         signal: AbortSignal.timeout(10_000),
-        body: JSON.stringify({ from, to: [email], subject: translate(language, "auth.mailSubject"),
-            text: translate(language, "auth.mailText", { otp }) }),
+        body: JSON.stringify({ from, to: [email], subject, text }),
     }).catch(() => null);
     if (!response?.ok) throw new HttpError(502, "Email delivery failed");
+}
+
+export async function sendRegistrationCode(storage: SqliteHandle, email: string, acceptLanguage?: string) {
+    const language = detectLanguage(acceptLanguage);
+    const otp = String(randomInt(1_000_000)).padStart(6, "0");
+    await sendAccountEmail(email, translate(language, "auth.mailSubject"), translate(language, "auth.mailText", { otp }));
     storage.db.prepare("DELETE FROM registration_code WHERE expires_at <= unixepoch()").run();
     storage.db.prepare(`INSERT INTO registration_code (email, digest, expires_at, attempts)
         VALUES (?, ?, unixepoch() + 300, 0) ON CONFLICT(email) DO UPDATE SET
