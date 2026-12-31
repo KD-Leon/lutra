@@ -338,6 +338,11 @@ test("the chat adapter streams reasoning, visible answer tokens and local tool s
 });
 
 test("bridge answer aggregates CLI events as JSON unless the caller asks for a stream", async (t) => {
+	const { mkdtempSync, rmSync } = await import("node:fs");
+	const { tmpdir } = await import("node:os");
+	const { join } = await import("node:path");
+	const work = mkdtempSync(join(tmpdir(), "lutra-answer-"));
+	t.after(() => rmSync(work, { recursive: true, force: true }));
 	const lines = [
 		JSON.stringify({ type: "item.completed", item: { type: "reasoning", text: "hidden" } }),
 		JSON.stringify({ type: "item.completed", item: { type: "agent_message", text: "Part one. " } }),
@@ -353,7 +358,7 @@ test("bridge answer aggregates CLI events as JSON unless the caller asks for a s
 	const server = createBridge({
 		sites: () => ["https://notes.example"],
 		agents: async () => [{ id: "codex", name: "FakeCodex", command: fakeAgent.command, models: [{ id: "default", label: "Default" }] }],
-		start: (res, agent, model, prompt, stream) => answer(res, fakeAgent, model, prompt, stream),
+		start: (res, agent, model, prompt, stream) => answer(res, fakeAgent, model, prompt, stream, work),
 	});
 	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
 	t.after(() => server.close());
@@ -387,7 +392,7 @@ test("bridge answer aggregates CLI events as JSON unless the caller asks for a s
 				...fakeAgent,
 				start: () => ({ args: ["-e", `process.stdout.write(${JSON.stringify(`${JSON.stringify({ type: "item.completed", item: { type: "reasoning", text: "思考过程" } })}\n`)})`], env: {} }),
 			};
-			return answer(res, thinkingAgent, model, _prompt, stream);
+			return answer(res, thinkingAgent, model, _prompt, stream, work);
 		},
 	});
 	await new Promise((resolve) => reasoningServer.listen(0, "127.0.0.1", resolve));

@@ -142,10 +142,10 @@ async function readBody(req) {
     return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 
-export function answer(res, agent, model, prompt, stream = false) {
+export function answer(res, agent, model, prompt, stream = false, cwd = WORK) {
     return new Promise((resolve) => {
         const { args, env } = agent.start(model);
-        const child = spawn(agent.command, args, { cwd: WORK, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
+        const child = spawn(agent.command, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "pipe"] });
         let failure = "";
         let stderr = "";
         let pending = "";
