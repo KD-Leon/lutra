@@ -3,6 +3,8 @@ import { createContext, useContext, useEffect, useState, useCallback, type React
 import { useAdapter } from "./adapter-context";
 import type { User } from "@/lib/adapter";
 import { useT } from "@/i18n";
+import { Dialog } from "@/components/dialog";
+import { Loader2 } from "lucide-react";
 
 type AuthContextType = {
     user: User | null;
@@ -10,7 +12,7 @@ type AuthContextType = {
     /** True when session lookup + sign-in both finished but produced no user. */
     failed: boolean;
     signIn: () => Promise<User | null>;
-    signOut: () => Promise<void>;
+    requestSignOut: () => void;
     retry: () => void;
 };
 
@@ -22,6 +24,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
+    const t = useT();
+    const [logout, setLogout] = useState<"closed" | "confirm" | "busy" | "failed">("closed");
+    const requestSignOut = useCallback(() => setLogout("confirm"), []);
+    const signingOut = logout === "busy";
 
     const signIn = useCallback(async () => {
         const u = await adapter.signIn();
@@ -29,12 +35,18 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         return u;
     }, [adapter]);
 
-    const signOut = useCallback(async () => {
-        await flushOpenNotes();
-        await adapter.signOut();
-        window.location.replace("/");
-        setUser(null);
-    }, [adapter]);
+    async function confirmSignOut() {
+        if (signingOut) return;
+        setLogout("busy");
+        try {
+            await flushOpenNotes();
+            await adapter.signOut();
+            window.location.replace("/");
+            setUser(null);
+        } catch {
+            setLogout("failed");
+        }
+    }
 
     const retry = useCallback(() => {
         setLoading(true);
@@ -86,9 +98,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }, [adapter, signIn, attempt]);
 
     return (
-        <AuthContext.Provider value={{ user, loading, failed, signIn, signOut, retry }}>
+        <AuthContext.Provider value={{ user, loading, failed, signIn, requestSignOut, retry }}>
             {failed && <AuthErrorBanner onRetry={retry} />}
             {children}
+            <Dialog open={logout !== "closed"} onClose={() => { if (!signingOut) setLogout("closed"); }}
+                title={t("auth.signOutQuestion")} panelClassName="w-full max-w-sm overflow-hidden">
+                <div className="space-y-2 p-5">
+                    <h2 className="text-base font-semibold">{t("auth.signOutQuestion")}</h2>
+                    <p className="text-sm text-[var(--color-ink-muted)]">{t("settings.account.signOutHint")}</p>
+                    {logout === "failed" && <p role="alert" className="text-sm text-[var(--color-danger)]">{t("settings.signOutFailed")}</p>}
+                </div>
+                <div className="ui-dialog-foot">
+                    <button autoFocus type="button" className="ui-btn ui-btn-ghost" disabled={signingOut} onClick={() => setLogout("closed")}>{t("common.cancel")}</button>
+                    <button type="button" className="ui-btn ui-btn-primary" disabled={signingOut} onClick={confirmSignOut}>
+                        {signingOut && <Loader2 size={14} className="motion-safe:animate-spin" />}{t("auth.signOut")}
+                    </button>
+                </div>
+            </Dialog>
         </AuthContext.Provider>
     );
 }

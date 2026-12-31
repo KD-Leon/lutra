@@ -1,8 +1,9 @@
+import { InlineSignIn } from "@/components/auth-section";
 import { AiToolsSection } from "@/components/ai-tools-section";
 import { DataSection } from "@/components/data-section";
 import { Card, Group, Row, SecondaryButton } from "@/components/settings-ui";
-import { LutraDialog } from "@/components/lutra-credentials";
-import { lutraAvatar, lutraNumber } from "@/lib/lutra-account";
+import { ProfileDialog } from "@/components/profile-dialog";
+import { lutraAvatar, contactEmail } from "@/lib/account-profile";
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useNavigate } from "react-router";
 import {
@@ -197,12 +198,9 @@ export function SettingsPage({ open, section: sectionParam, onClose }: { open: b
 function AccountSection() {
     const t = useT();
     const language = useLanguage();
-    const navigate = useNavigate();
     const adapter = useAdapter();
-    const { user, signOut } = useAuth();
-    const [credentialDialog, setCredentialDialog] = useState<"edit" | "claim" | "login" | "change" | null>(null);
-    const dialog = credentialDialog && <LutraDialog mode={credentialDialog} name={user?.name ?? ""} image={user?.image} temporary={user?.isAnonymous}
-        onClose={() => setCredentialDialog(null)} />;
+    const { user, requestSignOut } = useAuth();
+    const [editing, setEditing] = useState(false);
     const isAnonymous = !user || user.isAnonymous || !user.email;
 
     const [passkeys, setPasskeys] = useState<PasskeyRecord[]>([]);
@@ -264,21 +262,12 @@ function AccountSection() {
         }
     };
 
-    const handleSignOut = async () => {
-        try {
-            await signOut();
-            navigate("/", { replace: true });
-        } catch {
-            toast.error(t("settings.signOutFailed"));
-        }
-    };
-
     const handleDeleteAccount = async () => {
         setDeletingAccount(true);
         try {
             await adapter.deleteAccount();
-            await signOut().catch(() => {});
-            window.location.reload();
+            await adapter.signOut().catch(() => {});
+            window.location.replace("/");
         } catch (error) {
             toast.error(error instanceof Error && error.message ? error.message : t("settings.deleteFailed"));
             setDeletingAccount(false);
@@ -289,25 +278,13 @@ function AccountSection() {
     if (isAnonymous) {
         return (
             <div>
-                {dialog}
                 <Group>
-                    {user?.isAnonymous ? <Card>
-                        <Row title={lutraNumber(user.email) ?? t("auth.lutra.pending")}
-                            description={t("auth.lutra.expiry")}
-                            trailing={<SecondaryButton onClick={() => setCredentialDialog("claim")}>{t("auth.lutra.claim")}</SecondaryButton>} />
-                        <Row title={t("auth.lutra.switch")}
-                            trailing={<SecondaryButton onClick={() => setCredentialDialog("login")}>{t("auth.lutra.login")}</SecondaryButton>} />
-                    </Card> :
                     <Card>
                         <Row
                             description={t("settings.account.signInRequired")}
-                            trailing={
-                                <SecondaryButton onClick={() => navigate("/", { replace: true })}>
-                                    {t("settings.publicSection.backToNotes")}
-                                </SecondaryButton>
-                            }
+                            trailing={<InlineSignIn />}
                         />
-                    </Card>}
+                    </Card>
                 </Group>
             </div>
         );
@@ -317,12 +294,12 @@ function AccountSection() {
     const initial = lutraAvatar(user?.image) ?? (displayName.trim().charAt(0).toUpperCase() || "?");
     const deletingPasskeyName = pendingDeletePasskey?.name || t("settings.account.unnamedPasskey");
 
-    const lutraId = lutraNumber(user.email);
+    const email = contactEmail(user.email);
     const photo = user.image?.startsWith("https://") && user.image !== failedPhoto ? user.image : null;
 
     return (
         <div className="space-y-6">
-            {dialog}
+            {editing && <ProfileDialog name={displayName} image={user.image} onClose={() => setEditing(false)} />}
             <div className="flex items-center gap-3 pt-1">
                 <div
                     aria-hidden
@@ -332,19 +309,15 @@ function AccountSection() {
                 </div>
                 <div className="min-w-0 flex-1">
                     <p className="truncate text-[14px] font-semibold text-[var(--color-ink)]">{displayName}</p>
-                    {user?.email && (
-                        <p className="truncate text-xs tabular-nums text-[var(--color-ink-muted)]">{lutraId ?? user.email}</p>
+                    {email && (
+                        <p className="truncate text-xs tabular-nums text-[var(--color-ink-muted)]">{email}</p>
                     )}
                 </div>
-                <SecondaryButton onClick={() => setCredentialDialog("edit")}>{t("auth.lutra.edit")}</SecondaryButton>
+                <SecondaryButton onClick={() => setEditing(true)}>{t("auth.profile.edit")}</SecondaryButton>
             </div>
 
             <Group label={t("settings.groups.security")}>
                 <Card>
-                    {lutraId && (
-                        <Row title={t("auth.lutra.password")}
-                            trailing={<SecondaryButton onClick={() => setCredentialDialog("change")}>{t("auth.lutra.change")}</SecondaryButton>} />
-                    )}
                     <div>
                         <Row
                             title={t("settings.account.passkeys")}
@@ -405,7 +378,7 @@ function AccountSection() {
                     <Row
                         title={t("settings.account.session")}
                         description={t("settings.account.signOutHint")}
-                        trailing={<SecondaryButton onClick={() => void handleSignOut()}>{t("settings.signOut")}</SecondaryButton>}
+                        trailing={<SecondaryButton onClick={requestSignOut}>{t("settings.signOut")}</SecondaryButton>}
                     />
                     <Row
                         title={t("settings.mobile.deleteAccount")}
@@ -655,7 +628,6 @@ function PublicPageSection() {
     const t = useT();
     const reduced = useReducedMotion();
     const adapter = useAdapter();
-    const navigate = useNavigate();
     const { user } = useAuth();
     const isAnonymous = !user || user.isAnonymous || !user.email;
 
@@ -695,11 +667,7 @@ function PublicPageSection() {
             <Row
                 title={t("settings.publicSection.signInTitle")}
                 description={t("settings.publicSection.signInBody")}
-                trailing={
-                    <SecondaryButton onClick={() => navigate("/", { replace: true })}>
-                        {t("settings.publicSection.backToNotes")}
-                    </SecondaryButton>
-                }
+                trailing={<InlineSignIn />}
             />
         );
     }

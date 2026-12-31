@@ -1,16 +1,17 @@
-import { LutraDialog } from "./lutra-credentials";
-import { lutraAvatar, lutraNumber } from "@/lib/lutra-account";
+import { authFieldErrors, lutraAvatar, contactEmail } from "@/lib/account-profile";
 import { useState, useEffect } from "react";
-import { ChevronDown, History, Loader2, LogOut, UserRound, KeyRound, ArrowLeftRight, X } from "lucide-react";
-import { Dialog } from "./dialog";
+import { ChevronDown, History, Loader2, LogOut, UserRound, X } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
-import { useNavigate } from "react-router";
+import { useLocation, useNavigate } from "react-router";
 import { toast } from "sonner";
 import { MenuItems, menuClass, type ContextMenuItem } from "./context-menu";
 import { useAuth } from "@/context/auth-context";
 import { authClient } from "@/lib/auth-client";
-import { browserAuthReturnURL } from "@/lib/cloud-config";
-import { useT } from "@/i18n";
+import { apiUrl, browserAuthReturnURL } from "@/lib/cloud-config";
+import { Dialog } from "./dialog";
+import { resendSeconds } from "@/lib/registration-cooldown";
+import { flushOpenNotes } from "@/lib/note-flush";
+import { useLanguage, useT } from "@/i18n";
 
 function PasskeyIcon({ size = 14 }: { size?: number }) {
     return (
@@ -40,12 +41,11 @@ function GitHubIcon() {
     );
 }
 
-function AccountMenu({ name, email, image }: { name: string; email: string; image?: string | null }) {
+function AccountMenu({ name, email, image }: { name: string; email: string | null; image?: string | null }) {
     const t = useT();
     const navigate = useNavigate();
-    const { signOut } = useAuth();
-    const [switching, setSwitching] = useState(false);
-    const [updatesOpen, setUpdatesOpen] = useState(false);
+    const location = useLocation();
+    const { requestSignOut } = useAuth();
     const [failedImage, setFailedImage] = useState<string>();
     const [hasPasskey, setHasPasskey] = useState<boolean>();
     const [busy, setBusy] = useState(false);
@@ -75,30 +75,19 @@ function AccountMenu({ name, email, image }: { name: string; email: string; imag
         }
     }
 
-    async function handleSignOut() {
-        setBusy(true);
-        try {
-            await signOut();
-            navigate("/");
-        } catch {
-            toast.error(t("settings.signOutFailed"));
-        } finally {
-            setBusy(false);
-        }
-    }
-
     const items: ContextMenuItem[] = [
         { type: "separator" },
         { type: "action", label: t("auth.accountSettings"), icon: <UserRound size={15} />, onSelect: () => navigate("/settings/account") },
-        { type: "action", label: t("auth.updates.title"), icon: <History size={15} />, onSelect: () => setUpdatesOpen(true) },
+        { type: "action", label: t("auth.updates.title"), icon: <History size={15} />, onSelect: () => {
+            if (location.pathname !== "/changelog") navigate("/changelog", { state: { fromWorkspace: true } });
+        } },
     ];
-    items.push({ type: "action", label: t("auth.lutra.switch"), icon: <ArrowLeftRight size={15} />, onSelect: () => setSwitching(true) });
     if (hasPasskey === false) {
         items.push({ type: "action", label: t("auth.addPasskey"), icon: <PasskeyIcon size={15} />, onSelect: addPasskey });
     }
     items.push(
         { type: "separator" },
-        { type: "action", label: t("auth.signOut"), icon: <LogOut size={15} />, onSelect: handleSignOut },
+        { type: "action", label: t("auth.signOut"), icon: <LogOut size={15} />, onSelect: requestSignOut },
     );
 
     const avatar = (
@@ -135,132 +124,248 @@ function AccountMenu({ name, email, image }: { name: string; email: string; imag
                             {avatar}
                             <div className="min-w-0 wrap-anywhere">
                                 <p className="text-sidebar-row font-medium text-[var(--color-ink)]">{name}</p>
-                                <p className="text-xs text-[var(--color-ink-muted)]">{email}</p>
+                                {email && <p className="text-xs text-[var(--color-ink-muted)]">{email}</p>}
                             </div>
                         </div>
                         <MenuItems items={items} />
                     </DropdownMenu.Content>
                 </DropdownMenu.Portal>
             </DropdownMenu.Root>
-            {switching && <LutraDialog mode="login" onClose={() => setSwitching(false)} />}
-            <Dialog open={updatesOpen} onClose={() => setUpdatesOpen(false)} title={t("auth.updates.title")} panelClassName="w-full max-w-md max-h-[80dvh] overflow-y-auto p-5">
-                <div className="flex items-center justify-between">
-                    <h2 className="text-base font-semibold">{t("auth.updates.title")}</h2>
-                    <button type="button" className="ui-icon-btn" aria-label={t("common.close")} onClick={() => setUpdatesOpen(false)}><X size={16} /></button>
-                </div>
-                <time className="mt-1 block text-xs text-[var(--color-ink-muted)]" dateTime="2026-12-30">{t("auth.updates.date")}</time>
-                <ul className="mt-4 space-y-4 text-sm">
-                    {(["preview", "images", "format"] as const).map(key => (
-                        <li key={key}>
-                            <h3 className="font-medium">{t(`auth.updates.${key}.title`)}</h3>
-                            <p className="mt-1 leading-relaxed text-[var(--color-ink-muted)]">{t(`auth.updates.${key}.body`)}</p>
-                        </li>
-                    ))}
-                </ul>
-            </Dialog>
         </div>
     );
 }
 
-export function AuthSection({ hasNotes = false }: { hasNotes?: boolean }) {
+export function AuthSection() {
     const t = useT();
     const { user } = useAuth();
-    const [passkeyError, setPasskeyError] = useState<string | null>(null);
-    const [dialog, setDialog] = useState<"claim" | "login" | null>(null);
-    const [dismissed, setDismissed] = useState(false);
-    const reminderKey = `lutra-reminder-${user?.id}`;
-    useEffect(() => {
-        try { setDismissed(localStorage.getItem(reminderKey) === "1"); } catch {}
-    }, [reminderKey]);
-
-    if (user?.email && !user.isAnonymous) {
-        const name = user.name?.trim() || user.email.split("@")[0] || t("auth.localUser");
-        return <AccountMenu key={user.id} name={name} email={lutraNumber(user.email) ?? user.email} image={user.image} />;
-    }
-
-    async function signInWithPasskey() {
-        setPasskeyError(null);
-        try {
-            await authClient.signIn.passkey({
-                fetchOptions: {
-                    onSuccess: () => window.location.reload(),
-                    onError: (ctx) => setPasskeyError(ctx.error.message),
-                },
-            });
-        } catch (error) {
-            setPasskeyError(error instanceof Error && error.message ? error.message : t("auth.passkeyAuthFailed"));
-        }
-    }
-
-    const signInOptions = [
-        { label: t("auth.signInWithPasskey"), icon: <PasskeyIcon size={15} />, onClick: signInWithPasskey },
-        { label: t("auth.passkey.continueWithGoogle"), icon: <GoogleIcon />, onClick: () => authClient.signIn.social({ provider: "google", callbackURL: browserAuthReturnURL() }) },
-        { label: t("auth.passkey.continueWithGitHub"), icon: <GitHubIcon />, onClick: () => authClient.signIn.social({ provider: "github", callbackURL: browserAuthReturnURL() }) },
-    ];
-
-    return (
-        <>
-            {user?.isAnonymous && (
-                <div className="w-full pb-1">
-                    {hasNotes && !dismissed && (
-                        <div className="ui-surface mb-1.5 flex items-start gap-1 rounded-lg py-2 pl-2.5 pr-1 text-xs text-[var(--color-ink-muted)]">
-                            <button className="flex-1 text-left leading-relaxed transition-colors hover:text-[var(--color-ink)]" onClick={() => setDialog("claim")}>{t("auth.lutra.remind")}</button>
-                            <button className="ui-icon-btn size-5 rounded" aria-label={t("common.close")} onClick={() => {
-                                setDismissed(true);
-                                try { localStorage.setItem(reminderKey, "1"); } catch {}
-                            }}><X size={12} /></button>
-                        </div>
-                    )}
-                    <button className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors duration-100 hover:bg-hover"
-                        onClick={() => setDialog("claim")}>
-                        <span className="ui-tile rounded-full bg-[var(--color-card)]"><KeyRound size={14} strokeWidth={1.7} /></span>
-                        <span className="min-w-0">
-                            <span className="block truncate text-[12.5px] font-medium tabular-nums">{lutraNumber(user.email) ?? user.name}</span>
-                            <span className="block truncate text-[11.5px] text-[var(--color-ink-muted)]">{t("auth.lutra.claim")}</span>
-                        </span>
-                    </button>
-                </div>
-            )}
-            {dialog && <LutraDialog mode={dialog} temporary={user?.isAnonymous} onClose={() => setDialog(null)} />}
-            {passkeyError && <p role="alert" className="w-full px-1.5 pb-1 text-xs text-[var(--color-danger)] wrap-anywhere">{passkeyError}</p>}
-            <div role="group" aria-label={t("auth.signIn")} className="flex h-9 items-center gap-0.5">
-                <button type="button" className="ui-btn ui-btn-sm ui-btn-ghost px-1.5 text-[var(--color-ink)]"
-                    onClick={() => setDialog("login")}>{t("auth.lutra.login")}</button>
-                {signInOptions.map(({ label, icon, onClick }) => (
-                    <button key={label} className="sidebar-icon-button" aria-label={label} data-tip={label} onClick={onClick}>
-                        {icon}
-                    </button>
-                ))}
-            </div>
-        </>
-    );
+    if (!user?.email || user.isAnonymous) return <InlineSignIn variant="sidebar" />;
+    const email = contactEmail(user.email);
+    const name = user.name?.trim() || email?.split("@")[0] || t("auth.localUser");
+    return <AccountMenu key={user.id} name={name} email={email} image={user.image} />;
 }
 
-/** Sign-in choices that come back to the current page afterwards. */
-export function InlineSignIn() {
+export function InlineSignIn({ variant = "inline" }: { variant?: "inline" | "sidebar" }) {
     const t = useT();
     const [open, setOpen] = useState(false);
-    async function passkey() {
+    const sidebar = variant === "sidebar";
+    return <>
+        <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)}
+            className={sidebar
+                ? "flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1.5 text-left transition-colors duration-100 hover:bg-hover active:bg-pressed"
+                : "ui-btn ui-btn-secondary"}>
+            {sidebar ? <>
+                <svg aria-hidden viewBox="0 0 34 34" className="size-8.5 shrink-0 rounded-full bg-linear-to-b from-gray-300 to-gray-400 fill-white dark:from-gray-500 dark:to-gray-600">
+                    <circle cx="17" cy="12.5" r="5.5" />
+                    <path d="M6.5 29c0-6 4.5-9 10.5-9s10.5 3 10.5 9a16 16 0 0 1-21 0Z" />
+                </svg>
+                <span className="flex min-w-0 flex-col gap-0.5">
+                    <span className="text-account-name font-medium leading-snug text-[var(--color-ink)]">{t("auth.signInToLutra")}</span>
+                    <span className="text-account-hint leading-snug text-[var(--color-ink-muted)]">{t("auth.syncHint")}</span>
+                </span>
+            </> : <><UserRound size={14} />{t("auth.signIn")}</>}
+        </button>
+        {open && <SignInDialog onClose={() => setOpen(false)} />}
+    </>;
+}
+
+type LoginAction = "send" | "register" | "login" | "passkey" | "google" | "github";
+
+const resendDeadlines = new Map<string, number>();
+
+function SignInDialog({ onClose }: { onClose: () => void }) {
+    const t = useT();
+    const language = useLanguage();
+    const [email, setEmail] = useState("");
+    const [registering, setRegistering] = useState(false);
+    const [displayName, setDisplayName] = useState("");
+    const [confirmation, setConfirmation] = useState("");
+    const [password, setPassword] = useState("");
+    const [sentTo, setSentTo] = useState("");
+    const [now, setNow] = useState(Date.now);
+    const remaining = registering ? resendSeconds(resendDeadlines, email, now) : 0;
+    useEffect(() => {
+        if (!remaining) return;
+        const timer = window.setTimeout(() => setNow(Date.now()), 1000);
+        return () => window.clearTimeout(timer);
+    }, [remaining, now]);
+
+    function startCountdown(address: string, seconds: number) {
+        const start = Date.now();
+        for (const [key, until] of resendDeadlines) if (until <= start) resendDeadlines.delete(key);
+        resendDeadlines.set(address, start + seconds * 1000);
+        setNow(start);
+    }
+    const [otp, setOtp] = useState("");
+    const [busy, setBusy] = useState<LoginAction | null>(null);
+    const [error, setError] = useState("");
+    const title = t(registering ? "auth.register" : "auth.signIn");
+    const errors = authFieldErrors({ email, displayName, password, confirmation, otp }, registering);
+    type Field = keyof typeof errors;
+    const [touched, setTouched] = useState<Partial<Record<Field, boolean>>>({});
+    const [submitted, setSubmitted] = useState(false);
+    const [invalidCode, setInvalidCode] = useState(false);
+
+    function field(name: Field) {
+        const issue = name === "otp" && invalidCode ? "invalidOtp" : errors[name];
+        const visible = issue && (submitted || touched[name]);
+        const id = "auth-error-" + name;
+        return {
+            props: {
+                name,
+                onBlur: () => setTouched(previous => ({ ...previous, [name]: true })),
+                "aria-invalid": !!visible,
+                "aria-describedby": visible ? id : undefined,
+            },
+            hint: visible && <p id={id} role="alert" className="text-xs text-[var(--color-danger)]">{t(`auth.${issue}`)}</p>,
+        };
+    }
+    const spinner = <Loader2 size={14} className="motion-safe:animate-spin" />;
+
+    async function run(action: LoginAction) {
+        if (busy) return;
+        setError("");
+        if (action === "send") {
+            setTouched(previous => ({ ...previous, email: true }));
+            if (errors.email || remaining) return;
+        }
+        if (action === "register" || action === "login") {
+            setSubmitted(true);
+            if (Object.keys(errors).length || invalidCode) return;
+        }
+        setBusy(action);
+        const address = email.trim().toLowerCase();
         try {
-            const result = await authClient.signIn.passkey();
-            if (result?.error) throw new Error(result.error.message);
+            if (action === "send") {
+                const response = await fetch(apiUrl("/api/auth/registration-code"), {
+                    method: "POST", credentials: "include",
+                    headers: { "Content-Type": "application/json", "Accept-Language": language },
+                    body: JSON.stringify({ email: address }),
+                });
+                if (response.status === 429) {
+                    const retry = Number(response.headers.get("Retry-After"));
+                    startCountdown(address, Number.isFinite(retry) && retry > 0 ? retry : 60);
+                    return;
+                }
+                if (!response.ok) return setError(t(response.status === 503 ? "auth.unavailable" : "auth.sendFailed"));
+                startCountdown(address, 60);
+                setEmail(address);
+                setInvalidCode(false);
+                setSubmitted(false);
+                setTouched(previous => ({ ...previous, otp: false }));
+                setOtp("");
+                if (sentTo) toast.success(t("auth.resent"));
+                setSentTo(address);
+                return;
+            }
+            await flushOpenNotes();
+            if (action === "google" || action === "github") {
+                const name = action === "google" ? "Google" : "GitHub";
+                const result = await authClient.signIn.social({ provider: action, callbackURL: browserAuthReturnURL() });
+                if (result.error || !result.data?.url) {
+                    setError(t(result.error?.code === "PROVIDER_NOT_FOUND" ? "auth.providerUnavailable" : "auth.socialFailed", { name }));
+                }
+                return;
+            }
+            if (action === "passkey") {
+                const result = await authClient.signIn.passkey();
+                if (result.error || !result.data) return setError(t("auth.passkeyAuthFailed"));
+            } else {
+                const result = action === "register"
+                    ? await authClient.signUp.email({ email: address, password, name: displayName.trim(),
+                        fetchOptions: { headers: { "X-Registration-Code": otp } } })
+                    : await authClient.signIn.email({ email: address, password });
+                if (result.error) {
+                    if (result.error.status === 429) return setError(t("auth.limited"));
+                    if (result.error.code === "INVALID_CODE") return setInvalidCode(true);
+                    if (result.error.status === 422) return setError(t("auth.alreadyRegistered"));
+                    if (action === "login" && result.error.status === 401) return setError(t("auth.invalidLogin"));
+                    return setError(t(action === "register" ? "auth.registrationFailed" : "auth.failed"));
+                }
+            }
             window.location.reload();
-        } catch (error) {
-            toast.error(error instanceof Error && error.message ? error.message : t("auth.passkeyAuthFailed"));
+        } catch {
+            setError(t(action === "send" ? "auth.sendFailed" : "auth.failed"));
+        } finally {
+            setBusy(null);
         }
     }
-    const options = [
-        { label: t("auth.signInWithPasskey"), icon: <PasskeyIcon size={15} />, onClick: () => void passkey() },
-        { label: t("auth.passkey.continueWithGoogle"), icon: <GoogleIcon />, onClick: () => authClient.signIn.social({ provider: "google", callbackURL: browserAuthReturnURL() }) },
-        { label: t("auth.passkey.continueWithGitHub"), icon: <GitHubIcon />, onClick: () => authClient.signIn.social({ provider: "github", callbackURL: browserAuthReturnURL() }) },
-    ];
+
     return (
-        <div role="group" aria-label={t("auth.signIn")} className="mt-5 flex items-center gap-0.5">
-            <button type="button" className="ui-btn ui-btn-sm ui-btn-ghost text-[var(--color-ink)]" onClick={() => setOpen(true)}>{t("auth.lutra.login")}</button>
-            {options.map(({ label, icon, onClick }) => (
-                <button key={label} type="button" className="ui-icon-btn" aria-label={label} data-tip={label} onClick={onClick}>{icon}</button>
-            ))}
-            {open && <LutraDialog mode="login" temporary onClose={() => setOpen(false)} onSuccess={() => window.location.reload()} />}
-        </div>
+        <Dialog open onClose={onClose} title={title} panelClassName="w-full max-w-sm max-h-[90dvh] overflow-y-auto text-[var(--color-ink)]">
+            <div className="flex items-center justify-between px-5 pt-4">
+                <h2 className="text-base font-semibold">{title}</h2>
+                <button className="ui-icon-btn" type="button" aria-label={t("common.close")} onClick={onClose}><X size={16} /></button>
+            </div>
+            <form noValidate className="space-y-4 p-5" onSubmit={event => { event.preventDefault(); void run(registering ? "register" : "login"); }}>
+                <fieldset disabled={!!busy} className="min-w-0 space-y-3">
+                    <input {...field("email").props} autoFocus required type="email" autoComplete="email" className="ui-input" maxLength={254}
+                        aria-label={t("auth.email")} placeholder={t("auth.email")} value={email} onChange={event => {
+                            setEmail(event.target.value);
+                            setNow(Date.now());
+                            setInvalidCode(false);
+                            setSentTo("");
+                            setOtp("");
+                            setError("");
+                        }} />
+                    {field("email").hint}
+                    {registering && <input {...field("displayName").props} required autoComplete="nickname" className="ui-input" maxLength={48}
+                        aria-label={t("auth.displayName")} placeholder={t("auth.displayName")} value={displayName}
+                        onChange={event => setDisplayName(event.target.value)} />}
+                    {registering && field("displayName").hint}
+                    <input {...field("password").props} required type="password" autoComplete={registering ? "new-password" : "current-password"}
+                        minLength={registering ? 8 : undefined} maxLength={128} className="ui-input" value={password}
+                        aria-label={t("auth.password")} placeholder={t(registering ? "auth.newPassword" : "auth.password")}
+                        onChange={event => { setPassword(event.target.value); setError(""); }} />
+                    {field("password").hint}
+                    {registering && <>
+                        <input {...field("confirmation").props} required type="password" autoComplete="new-password" className="ui-input" maxLength={128}
+                            aria-label={t("auth.confirmPassword")} placeholder={t("auth.confirmPassword")} value={confirmation}
+                            onChange={event => { setConfirmation(event.target.value); setError(""); }} />
+                        {field("confirmation").hint}
+                        <div className="flex items-center gap-2">
+                            <input {...field("otp").props} required className="ui-input min-w-0" inputMode="numeric" autoComplete="one-time-code" maxLength={6}
+                                aria-label={t("auth.otp")} placeholder={t("auth.otp")} value={otp} onChange={event => { setInvalidCode(false); setOtp(event.target.value); }} />
+                            <button type="button" className="ui-btn ui-btn-secondary tabular-nums" disabled={remaining > 0} onClick={() => void run("send")}>
+                                {busy === "send" && spinner}{remaining ? t("auth.resendIn", { seconds: String(remaining) }) : t(sentTo ? "auth.resend" : "auth.sendCode")}</button>
+                        </div>
+                        {field("otp").hint}
+                        {sentTo && <p role="status" className="wrap-anywhere text-xs text-[var(--color-ink-muted)]">{t("auth.codeSent", { email: sentTo })}</p>}
+                    </>}
+                    <button type="submit" className="ui-btn ui-btn-primary w-full">
+                        {(busy === "register" || busy === "login") && spinner}{title}
+                    </button>
+                    <button type="button" className="ui-btn ui-btn-sm ui-btn-ghost w-full" onClick={() => {
+                        setRegistering(!registering);
+                        setNow(Date.now());
+                        setTouched({});
+                        setSubmitted(false);
+                        setInvalidCode(false);
+                        setDisplayName("");
+                        setConfirmation("");
+                        setPassword("");
+                        setOtp("");
+                        setSentTo("");
+                        setError("");
+                    }}>{t(registering ? "auth.backToLogin" : "auth.goRegister")}</button>
+                </fieldset>
+                {error && <p role="alert" className="text-sm text-[var(--color-danger)]">{error}</p>}
+                {!registering && <fieldset disabled={!!busy} className="min-w-0 space-y-3">
+                    <div className="flex items-center gap-3 text-xs text-[var(--color-ink-muted)]">
+                        <span className="flex-1 border-t border-[var(--color-border-warm)]" />{t("auth.other")}<span className="flex-1 border-t border-[var(--color-border-warm)]" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                        <button type="button" className="ui-btn ui-btn-secondary" aria-label={t("auth.passkey.continueWithGoogle")} onClick={() => run("google")}>
+                            {busy === "google" ? spinner : <GoogleIcon />}Google
+                        </button>
+                        <button type="button" className="ui-btn ui-btn-secondary" aria-label={t("auth.passkey.continueWithGitHub")} onClick={() => run("github")}>
+                            {busy === "github" ? spinner : <GitHubIcon />}GitHub
+                        </button>
+                    </div>
+                    <button type="button" className="ui-btn ui-btn-ghost w-full" onClick={() => run("passkey")}>
+                        {busy === "passkey" ? spinner : <PasskeyIcon />}{t("auth.signInWithPasskey")}
+                    </button>
+                </fieldset>}
+            </form>
+        </Dialog>
     );
 }

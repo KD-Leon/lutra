@@ -1,4 +1,4 @@
-import { lutraEmail, lutraNumber } from "../lib/lutra-account";
+import { contactEmail, validAccountEmail } from "../lib/account-profile";
 import Fastify, { LogController, type FastifyReply, type FastifyRequest } from "fastify";
 import cors from "@fastify/cors";
 import multipart from "@fastify/multipart";
@@ -246,8 +246,8 @@ export async function buildApp(services: Services) {
         },
         credentials: true,
         methods: ["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS"],
-        allowedHeaders: ["Content-Type", "Authorization", "X-Lock-Token"],
-        exposedHeaders: ["Retry-After"],
+        allowedHeaders: ["Content-Type", "Authorization", "X-Lock-Token", "X-Registration-Code"],
+        exposedHeaders: ["Retry-After", "X-Lutra-Tutorials"],
     });
     await app.register(multipart, { limits: { fileSize: 50 * 1024 * 1024 } });
 
@@ -294,8 +294,8 @@ export async function buildApp(services: Services) {
         if (path.startsWith("/api/auth/") && path !== "/api/auth/get-session") {
             rules.push([`auth:${ip}`, 60, 60_000]);
         }
-        if (path === "/api/auth/sign-in/email" || path === "/api/auth/lutra/recover") {
-            rules.push([`password:${ip}`, 12, 60_000]);
+        if (path === "/api/auth/sign-in/email" || path === "/api/auth/sign-up/email" || path === "/api/auth/registration-code") {
+            rules.push(["email-auth:" + ip, 12, 60_000]);
         }
         if (path.startsWith("/api/shared/")) rules.push([`share:${ip}`, 60, 60_000]);
         if (path.startsWith("/api/public/") && path.endsWith("/og-image.png")) rules.push([`og:${ip}`, 60, 60_000]);
@@ -507,7 +507,7 @@ export async function buildApp(services: Services) {
                 noteId: share.noteId,
                 ownerId: share.ownerId,
                 userId,
-                email: lutraNumber(userEmail) ? null : userEmail,
+                email: contactEmail(userEmail),
                 permission: share.permission,
                 sourceToken: token,
             });
@@ -625,27 +625,18 @@ export async function buildApp(services: Services) {
     app.all("/api/auth/*", async (req, reply) => {
         const pathname = (req.raw.url || "").split("?")[0];
 
-        if (pathname.startsWith("/api/auth/lutra/")) {
-            reply.header("Cache-Control", "no-store");
-            if (req.method !== "POST" || !req.headers["content-type"]?.startsWith("application/json")) return reply.code(400).send();
-            if (!req.headers.origin || !allowedOrigins.has(req.headers.origin)) return reply.code(403).send();
-            const input = (req.body ?? {}) as Record<string, unknown>;
-            const accounts = services.auth.lutra;
-            if (pathname === "/api/auth/lutra/recover") {
-                const userId = await accounts.recover(input);
-                services.hub.revokeUser(userId);
-                services.auth.connections.disconnectAll(userId);
-                return reply.send({ ok: true });
+        if (pathname === "/api/auth/registration-code") {
+            if (req.method !== "POST" || !req.headers.origin || !allowedOrigins.has(req.headers.origin)) return reply.code(403).send();
+            const body = req.body as { email?: unknown } | undefined;
+            const email = typeof body?.email === "string" ? body.email.trim().toLowerCase() : "";
+            if (!validAccountEmail(email)) {
+                return reply.code(400).send({ code: "INVALID_EMAIL" });
             }
-            const session = await services.auth.getSession(toWebRequest(req));
-            if (!session) return reply.code(401).send();
-            if (!session.user.isAnonymous) return reply.code(409).send();
-            if (pathname === "/api/auth/lutra/prepare") return reply.send(accounts.prepare(session.user.id));
-            if (pathname === "/api/auth/lutra/claim") {
-                await accounts.claim(session.user.id, session.session.id, input);
-                return reply.send({ ok: true });
-            }
-            return reply.code(404).send();
+            const recipient = createHash("sha256").update(email).digest("hex");
+            const limit = limiter.consume("registration:" + recipient, 3, 60_000);
+            if (!limit.allowed) return reply.header("Retry-After", limit.retryAfterSeconds).code(429).send();
+            await services.auth.sendRegistrationCode(email, req.headers["accept-language"]);
+            return reply.send({ success: true });
         }
 
         if (pathname === "/api/auth/delete-account" && req.method === "DELETE") {
@@ -662,8 +653,91 @@ export async function buildApp(services: Services) {
 
     // --- Local AI tools (MCP) ---
 
+    function removeShare(id: string, ownerId: string) {
+        const removed = services.auth.deleteShare(id, ownerId);
+        if (removed) {
+            const noteIds = notesOfKey(ownerId, removed.noteId);
+            const recipients = new Set<string>();
+            if (removed.sharedWithId) recipients.add(removed.sharedWithId);
+            else if (removed.sharedWithEmail) {
+                const invited = services.auth.userByEmail(removed.sharedWithEmail);
+                if (invited) recipients.add(invited.id);
+            }
+            if (removed.token) {
+                // Email invites also carry a token, so only a pure link share
+                // cascades to the collaborator rows that joined through it.
+                if (!removed.sharedWithId && !removed.sharedWithEmail) {
+                    for (const userId of services.auth.deleteLinkJoinedShares(removed.noteId, ownerId, removed.token)) {
+                        recipients.add(userId);
+                    }
+                }
+                for (const noteId of noteIds) services.hub.revokeShareToken(ownerId, noteId, removed.token, 4403, "share-revoked");
+            }
+            for (const userId of recipients) {
+                if (userId === ownerId) continue;
+                for (const noteId of noteIds) {
+                    if (services.auth.sharesWithNoteAccess(noteId, ownerId, userId) || grantOn(ownerId, noteId, userId, services.auth.emailOf(userId))) continue;
+                    services.hub.revokeUserNote(ownerId, noteId, userId, 4403, "share-revoked");
+                }
+            }
+            notifyShares(recipients);
+        }
+        return !!removed;
+    }
+
+    function setSharePermission(id: string, ownerId: string, permission: AccessLevel | "collab") {
+        const before = services.auth.shareKey(id, ownerId);
+        const recipients = before ? services.auth.shareRecipients(ownerId, before) : [];
+        const link = services.auth.changeLinkPermission(id, ownerId, permission);
+        if (!link) {
+            const person = permission === "collab" ? null : services.auth.changeUserPermission(id, ownerId, permission);
+            if (!person) return false;
+            if (person.userId && person.userId !== ownerId) {
+                for (const noteId of notesOfKey(ownerId, person.noteId)) services.hub.revokeUserNote(ownerId, noteId, person.userId, 4000, "permission-changed");
+                notifyShares([person.userId]);
+            }
+            return true;
+        }
+        for (const noteId of notesOfKey(ownerId, link.noteId)) {
+            for (const ws of services.hub.byNote(ownerId, noteId)) {
+                const meta = services.hub.meta(ws);
+                if (!meta || meta.userId === ownerId) continue;
+                if (meta.shareToken && meta.shareToken !== link.token && services.auth.shareByToken(meta.shareToken)?.permission !== "collab") continue;
+                meta.permission = "revoked";
+                ws.close(4000, "permission-changed");
+            }
+        }
+        notifyShares(recipients);
+        return true;
+    }
+
+    function setLinkExpiry(id: string, ownerId: string, expiresAt: number | null) {
+        const link = services.auth.changeLinkExpiry(id, ownerId, expiresAt);
+        if (!link) return false;
+        for (const noteId of notesOfKey(ownerId, link.noteId)) {
+            for (const ws of services.hub.byNote(ownerId, noteId)) {
+                const meta = services.hub.meta(ws);
+                if (!meta || meta.userId === ownerId) continue;
+                meta.permission = "revoked";
+                ws.close(4000, "permission-changed");
+            }
+        }
+        notifyShares(services.auth.shareRecipients(ownerId, link.noteId));
+        return true;
+    }
+
     await app.register(mcpRoutes, {
+        shares: { auth: services.auth, choices: EXPIRY_CHOICES, removeShare, setSharePermission, setLinkExpiry },
         services, limiter, allowedOrigins,
+        async uploadImage(ownerId: string, bytes: Buffer) {
+            try {
+                const { data, mime, ext, width, height } = await compressImage(bytes);
+                return saveMedia(ownerId, { uploaded: data, mime, ext, width, height, filename: "image." + ext });
+            } catch (error) {
+                if (error instanceof InvalidImageError) return new Response(null, { status: 415 });
+                throw error;
+            }
+        },
         getSession: (req: FastifyRequest) => services.auth.getSession(toWebRequest(req)),
     });
 
@@ -921,9 +995,9 @@ export async function buildApp(services: Services) {
         }
         if (expiresIn != null && !EXPIRY_CHOICES.has(expiresIn)) return reply.code(400).send();
         const normalizedEmail = typeof email === "string" && !knownId ? email.trim().toLowerCase() : "";
-        const byNumber = !!normalizedEmail && !normalizedEmail.includes("@");
-        if ((byNumber && !lutraEmail(normalizedEmail)) || lutraNumber(normalizedEmail)) return reply.code(400).send();
-        const recipientId = knownId ?? (byNumber ? services.auth.lutra.recipient(normalizedEmail) : null);
+        if (normalizedEmail && (!contactEmail(normalizedEmail) || !/^[^\s@]+@[^\s@]+$/.test(normalizedEmail))) {
+            return reply.code(400).send();
+        }
         const normalizedPermission = normalizeSharePermission(permission);
 
         const store = services.store(ownerId);
@@ -942,8 +1016,8 @@ export async function buildApp(services: Services) {
         }
         const key = folderId ? folderShareKey(folderId) : noteId!;
         const shareToken = crypto.randomUUID();
-        let sharedWithId = recipientId;
-        if (normalizedEmail && !byNumber) {
+        let sharedWithId = knownId ?? null;
+        if (normalizedEmail) {
             const user = services.auth.userByEmail(normalizedEmail);
             if (user) sharedWithId = user.id;
         }
@@ -953,7 +1027,7 @@ export async function buildApp(services: Services) {
             noteId: key,
             folderId: folderId ?? null,
             ownerId,
-            email: byNumber || knownId ? null : normalizedEmail || null,
+            email: normalizedEmail || null,
             userId: sharedWithId,
             permission: normalizedPermission,
             token: shareToken,
@@ -999,42 +1073,11 @@ export async function buildApp(services: Services) {
         if ("expiresIn" in body && permission === undefined) {
             if (body.expiresIn !== null && !EXPIRY_CHOICES.has(body.expiresIn as number)) return reply.code(400).send();
             const expiresAt = body.expiresIn ? Math.floor(Date.now() / 1000) + body.expiresIn : null;
-            const link = services.auth.changeLinkExpiry(id, ownerId, expiresAt);
-            if (!link) return reply.code(404).send();
-            for (const noteId of notesOfKey(ownerId, link.noteId)) {
-                for (const ws of services.hub.byNote(ownerId, noteId)) {
-                    const meta = services.hub.meta(ws);
-                    if (!meta || meta.userId === ownerId) continue;
-                    meta.permission = "revoked";
-                    ws.close(4000, "permission-changed");
-                }
-            }
-            notifyShares(services.auth.shareRecipients(ownerId, link.noteId));
+            if (!setLinkExpiry(id, ownerId, expiresAt)) return reply.code(404).send();
             return reply.send({ ok: true, expires_at: expiresAt });
         }
         if (!isAccessLevel(permission) && permission !== "collab") return reply.code(400).send();
-        const before = services.auth.shareKey(id, ownerId);
-        const recipients = before ? services.auth.shareRecipients(ownerId, before) : [];
-        const link = services.auth.changeLinkPermission(id, ownerId, permission);
-        if (!link) {
-            const person = permission === "collab" ? null : services.auth.changeUserPermission(id, ownerId, permission);
-            if (!person) return reply.code(404).send();
-            if (person.userId && person.userId !== ownerId) {
-                for (const noteId of notesOfKey(ownerId, person.noteId)) services.hub.revokeUserNote(ownerId, noteId, person.userId, 4000, "permission-changed");
-                notifyShares([person.userId]);
-            }
-            return reply.send({ ok: true });
-        }
-        for (const noteId of notesOfKey(ownerId, link.noteId)) {
-            for (const ws of services.hub.byNote(ownerId, noteId)) {
-                const meta = services.hub.meta(ws);
-                if (!meta || meta.userId === ownerId) continue;
-                if (meta.shareToken && meta.shareToken !== link.token && services.auth.shareByToken(meta.shareToken)?.permission !== "collab") continue;
-                meta.permission = "revoked";
-                ws.close(4000, "permission-changed");
-            }
-        }
-        notifyShares(recipients);
+        if (!setSharePermission(id, ownerId, permission)) return reply.code(404).send();
         return reply.send({ ok: true });
     });
 
@@ -1044,34 +1087,7 @@ export async function buildApp(services: Services) {
         const { id } = req.params as { id: string };
         if (!isValidId(id)) return reply.code(400).type("text/plain; charset=utf-8").send("Invalid share id");
         const ownerId = session.user.id as string;
-        const removed = services.auth.deleteShare(id, ownerId);
-        if (removed) {
-            const noteIds = notesOfKey(ownerId, removed.noteId);
-            const recipients = new Set<string>();
-            if (removed.sharedWithId) recipients.add(removed.sharedWithId);
-            else if (removed.sharedWithEmail) {
-                const invited = services.auth.userByEmail(removed.sharedWithEmail);
-                if (invited) recipients.add(invited.id);
-            }
-            if (removed.token) {
-                // Email invites also carry a token, so only a pure link share
-                // cascades to the collaborator rows that joined through it.
-                if (!removed.sharedWithId && !removed.sharedWithEmail) {
-                    for (const userId of services.auth.deleteLinkJoinedShares(removed.noteId, ownerId, removed.token)) {
-                        recipients.add(userId);
-                    }
-                }
-                for (const noteId of noteIds) services.hub.revokeShareToken(ownerId, noteId, removed.token, 4403, "share-revoked");
-            }
-            for (const userId of recipients) {
-                if (userId === ownerId) continue;
-                for (const noteId of noteIds) {
-                    if (services.auth.sharesWithNoteAccess(noteId, ownerId, userId) || grantOn(ownerId, noteId, userId, services.auth.emailOf(userId))) continue;
-                    services.hub.revokeUserNote(ownerId, noteId, userId, 4403, "share-revoked");
-                }
-            }
-            notifyShares(recipients);
-        }
+        removeShare(id, ownerId);
         return reply.send({ ok: true });
     });
 
@@ -1643,11 +1659,20 @@ ${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
             height = image.height;
             filename = `${filename.replace(/\.[^./]*$/, "")}.${ext}`;
         }
+        const response = await saveMedia(ownerId, { uploaded, mime, ext, filename, width, height }, user, noteId, shareToken);
+        return sendWebResponse(reply, response);
+    });
+
+    async function saveMedia(ownerId: string, file: {
+        uploaded: Buffer; mime: string; ext: string; filename: string; width?: number; height?: number;
+    }, actor?: AuthUser, noteId?: string, shareToken?: string) {
+        const { uploaded, mime, ext, filename, width, height } = file;
+        const isImage = mime.startsWith("image/");
         return withUploadLock(ownerId, async () => {
             const store = services.store(ownerId);
-            if (ownerId !== user.id && noteId) {
-                const current = await resolveNoteAccess(user.id, user.email, noteId, shareToken);
-                if (current?.permission !== "edit" || current.ownerId !== ownerId || !store.getNoteMeta(noteId)) return reply.code(403).send();
+            if (actor && ownerId !== actor.id && noteId) {
+                const current = await resolveNoteAccess(actor.id, actor.email, noteId, shareToken);
+                if (current?.permission !== "edit" || current.ownerId !== ownerId || !store.getNoteMeta(noteId)) return new Response(null, { status: 403 });
             }
             const usedBytes = async () => {
                 const listRes = await store.fetch(new Request("https://local/media"));
@@ -1657,7 +1682,7 @@ ${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
             let used = await usedBytes();
             if (used + uploaded.length > userStorageQuotaBytes() && await store.cleanupUnusedMedia().catch(() => 0)) used = await usedBytes();
             if (used + uploaded.length > userStorageQuotaBytes()) {
-                return reply.code(413).type("text/plain; charset=utf-8").send("Storage quota exceeded");
+                return new Response("Storage quota exceeded", { status: 413 });
             }
 
             const id = crypto.randomUUID();
@@ -1674,13 +1699,13 @@ ${!preview ? "" : `<meta property="og:image" content="${safeOgImageUrl}">
                 if (!res.ok) {
                     await services.storage.delete(withThumbnailKeys([r2Key])).catch((e) => console.error("Failed to clean up media object:", e));
                 }
-                return sendWebResponse(reply, res);
+                return res;
             } catch (e) {
                 await services.storage.delete(withThumbnailKeys([r2Key])).catch((cleanupError) => console.error("Failed to clean up media object:", cleanupError));
                 throw e;
             }
         });
-    });
+    }
 
     app.delete("/api/media/:id", async (req, reply) => {
         const { id } = req.params as { id: string };

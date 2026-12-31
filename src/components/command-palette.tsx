@@ -42,7 +42,7 @@ export function CommandPalette() {
     const { notes: sharedNotes } = useCollaboration();
     const adapter = useAdapter();
     const { folders, selectFolder } = useFolders();
-    const { user, signOut } = useAuth();
+    const { user, requestSignOut } = useAuth();
     const isAnonymous = user?.isAnonymous || !user?.email;
     const [bodyHits, setBodyHits] = useState<Note[]>([]);
     const searchSeq = useRef(0);
@@ -86,7 +86,7 @@ export function CommandPalette() {
         items.push({ id: "go-data", icon: <ArrowDownUp size={15} />, title: t("settings.data.palette"), section: t("palette.actions"), action: () => { navigate("/settings/data"); close(); } });
         items.push({ id: "go-settings", icon: <Settings size={15} />, title: t("settings.title"), section: t("palette.actions"), action: () => { navigate("/settings"); close(); } });
         if (!isAnonymous) {
-            items.push({ id: "sign-out", icon: <LogOut size={15} />, title: t("palette.signOut"), section: t("palette.actions"), action: () => { signOut(); close(); } });
+            items.push({ id: "sign-out", icon: <LogOut size={15} />, title: t("palette.signOut"), section: t("palette.actions"), action: () => { close(); requestSignOut(); } });
         }
 
         // Folders
@@ -129,7 +129,7 @@ export function CommandPalette() {
         }
 
         return items;
-    }, [notes, sharedNotes, folders, createNewNote, toggleDark, navigate, selectFolder, close, isAnonymous, signOut, t]);
+    }, [notes, sharedNotes, folders, createNewNote, toggleDark, navigate, selectFolder, close, isAnonymous, requestSignOut, t]);
 
     // Body matches come from the server: the notes list carries no `content`
     // (a long-standing payload optimisation), so nothing here can grep bodies.

@@ -1,5 +1,7 @@
 # Production deployment
 
+The web app delivers private Chinese and English guides when the notes list loads. Serve `/tutorial/lutra.png` and keep older WebP files available. Expose `X-Lutra-Tutorials` through cross-origin proxies. Both guides are recorded in one transaction. Workspaces with a recognized single guide receive the missing edition. Deleted or unrecognized guides are left alone.
+
 Lutra is a single-process Node.js server (Fastify) with SQLite per user and local
 disk (or S3-compatible) media storage. Put it behind an HTTPS reverse proxy;
 passkeys and `__Secure-` session cookies
@@ -34,20 +36,24 @@ Production startup refuses to run without the three required values:
 | `ANON_CLEANUP_DAYS` | no | Delete temporary accounts (notes + media) with no active session whose account record is older than this many days. Default `14`; `0` disables. |
 | `LOG_LEVEL` | no | Pino log level. Default `info`. |
 | `GOOGLE_*`, `GITHUB_*` | no | OAuth providers. |
+| `RESEND_API_KEY` | for email registration | Server-only Resend API key with sending access. |
+| `AUTH_EMAIL_FROM` | for email registration | Sender on a verified Resend domain, e.g. `Lutra <login@example.org>`. |
 | `S3_*` | no | S3-compatible media storage. Defaults to local disk under `DATA_DIR/uploads`. |
 | `VITE_API_URL` | no | Build-time API origin baked into the **web** bundle. Leave empty for same-origin deployments; set it when the web UI and API use different hostnames. |
 | `VITE_WEB_URL` | no | Optional browser sign-in callback origin. Defaults to the current site. |
 
 Rate limits are in-process: `/api/*` 1200 req/min per IP, auth endpoints
-60/min, password login and recovery together 12/min, share resolution 60/min, share creation 60/min, media upload
+60/min, share resolution 60/min, share creation 60/min, media upload
 60/10min. `GET /api/health` is exempt.
 
-Lutra login works without OAuth or a mail server. The server reserves
-`@accounts.lutra.invalid` for internal login identifiers. Activation adds a
-credential to the existing user and removes it from temporary account cleanup.
-The server adds a nullable `recovery_hash` column to `account` on startup.
-A recovery code is single-use. Resetting the password invalidates existing
-sessions and replaces the code. Keep the downloaded plaintext file private.
+Set both email variables and restart the API to enable email registration.
+Resend receives the recipient address and one-time code. Codes expire in five minutes,
+allow three attempts and are replaced on resend. Missing configuration returns HTTP 503.
+Registration requires the code and a password of 8–128 characters. Subsequent sign-ins use email and password only and do not require mail delivery.
+The previous email-code login endpoint is disabled. Accounts created with email codes alone need a previously linked passkey or provider to sign in.
+Google and GitHub can be configured independently. Guests can write without signing in.
+Before upgrading, users who rely on an LT password must add a passkey in Settings → Account.
+The upgrade disables legacy LT login and recovery while preserving existing accounts and notes.
 
 Deploy both builds together. Sync pending edits before upgrading. Browser
 caches now use the account ID. Old unscoped IndexedDB entries are left intact

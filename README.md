@@ -39,14 +39,14 @@ npm ci
 npm run dev
 ```
 
-Visit the [Lutra introduction](http://localhost:5174/welcome) to preview the collaborative editor. Choose **Start writing** to enter the workspace.
+Visit the [Lutra introduction](http://localhost:5174/welcome) to preview the collaborative editor, read the [changelog](http://localhost:5174/changelog), or choose **Open app** to enter the workspace.
 
 A new web workspace opens with three editable Lutra guides: **Write your first Lutra note**, **Organize notes and tasks**, and **Share, comment and publish**. Practice formatting text, checking off tasks and commenting on a sentence right in the guides. They start private and won’t reappear after deletion.
 
 Press <kbd>N</kbd> on the shelf to start a blank note. Enter a title, press <kbd>Enter</kbd>, then type `/` to insert an image or a table. Choosing a heading, quote, list or code block converts the current paragraph. Press Enter first to keep the original paragraph intact. Lutra saves as you write.
 
 > [!IMPORTANT]
-> The web app assigns a temporary account. Choose **Save login details** in the sidebar, keep your ID, password and single-use recovery code somewhere safe, then confirm activation. Expired temporary accounts and notes may be removed. Once activated, you can sign in on another device without email. Change the password or add a passkey in **Settings → Account**. Signing into an existing account merges your temporary notes into it.
+> You can write as a guest. Choose **Sign in** to use an email and password, Google, GitHub or a passkey. New users can choose **Sign up** to enter a display name, set and confirm a password, and verify their email. Self-hosters must [configure email delivery](docs/deployment.md) to send codes. Temporary notes may be removed after the session expires. Signing in merges your temporary notes into your account. Add a passkey in **Settings → Account**.
 
 ## Version history
 
@@ -54,7 +54,7 @@ Open a note you own in your workspace and select the clock icon at the top right
 
 ### From draft to publication
 
-- **Invite a reader.** In **Share**, grant view or edit access by activated Lutra ID, email or link. Web links open the document on its own. Open it from **Shared with me** to keep the workspace sidebar visible. New links default to collaborators only. Change access for each link independently without changing its URL. Disabling a link removes access granted through that link. Separate invitations stay valid. Editors can write together and leave comments on selected text. Click a colored number in the text to open a discussion, or the matching excerpt in the comments list to jump back to the text. Images they upload count toward the note owner's storage.
+- **Invite a reader.** In **Share**, grant view or edit access by email or link. Web links open the document on its own. Open it from **Shared with me** to keep the workspace sidebar visible. New links default to collaborators only. Change access for each link independently without changing its URL. Disabling a link removes access granted through that link. Separate invitations stay valid. Editors can write together and leave comments on selected text. Click a colored number in the text to open a discussion, or the matching excerpt in the comments list to jump back to the text. Images they upload count toward the note owner's storage.
 - **Publish to your page.** Sign in and choose **Share → Publish**. A public username is generated automatically and can be changed later in **Settings → Public page**. Readers can visit `/u/username` or subscribe to `/u/username/rss`. Edits stay in the draft until you select **Update published version**. Unpublishing removes the public copy and keeps the draft.
 - **Keep a copy.** Choose **Share → Export** to download Markdown, PDF, Word, or an image.
 
@@ -76,6 +76,8 @@ If you go offline, keep editing an open personal note. Lutra caches edits in Ind
 Run **one Lutra server per data directory** behind an HTTPS reverse proxy with WebSocket support. The server keeps active editing sessions in memory.
 
 [Deployment guide](docs/deployment.md) · [Bare Node.js](docs/deployment.md#3-bare-nodejs) · [Backups and restore](docs/deployment.md#4-backups) · [Upgrades](docs/deployment.md#5-upgrades)
+
+External AI clients can connect over MCP independently of the built-in assistant. Open `/agents` on your instance for setup, `/skill.md` for agent instructions, or see the [MCP guide](docs/mcp.md). Public link management requires separate consent.
 
 The AI assistant is experimental and hidden by default. To try it, set `AI_ENABLED` to `true` in [`src/lib/ai-enabled.ts`](src/lib/ai-enabled.ts) and rebuild. It can then use Codex or Claude Code installed on your computer, as described in the [Local AI Bridge guide](docs/local-ai-bridge.md).
 

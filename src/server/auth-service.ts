@@ -1,10 +1,12 @@
-import { LutraAccounts } from "./lutra-account";
+import { contactEmail, guestDomain } from "../lib/account-profile";
 import { AiConnections } from "./ai-connections";
 import { Collaboration } from "./collaboration";
 import { randomInt } from "node:crypto";
 import { pinyin } from "pinyin-pro";
 import { betterAuth } from "better-auth";
 import { anonymous } from "better-auth/plugins";
+import { APIError, createAuthMiddleware } from "better-auth/api";
+import { consumeRegistrationCode, sendRegistrationCode } from "./registration-email";
 import { passkey } from "@better-auth/passkey";
 import { drizzleAdapter } from "better-auth/adapters/drizzle";
 import * as schema from "./auth-schema";
@@ -75,7 +77,6 @@ export interface ShareRow {
 
 export class AuthService {
     private readonly handle_: SqliteHandle;
-    readonly lutra: LutraAccounts;
     readonly connections: AiConnections;
     readonly collaboration: Collaboration;
     private authInstance: { handler: (request: Request) => Promise<Response> } | null = null;
@@ -83,7 +84,6 @@ export class AuthService {
 
     constructor(dbPath: string, options: AuthServiceOptions = {}) {
         this.handle_ = openSqlite(dbPath);
-        this.lutra = new LutraAccounts(this.handle_);
         this.onAnonymousLink = options.onAnonymousLink;
         const sql = this.handle_.sql;
         sql.exec(`
@@ -130,6 +130,10 @@ export class AuthService {
                 "created_at" INTEGER,
                 "updated_at" INTEGER
             );
+            CREATE TABLE IF NOT EXISTS registration_code (
+                email TEXT PRIMARY KEY, digest TEXT NOT NULL, expires_at INTEGER NOT NULL, attempts INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS registration_expiry ON registration_code(expires_at);
             CREATE TABLE IF NOT EXISTS "passkey" (
                 "id" TEXT PRIMARY KEY NOT NULL,
                 "name" TEXT,
@@ -178,7 +182,6 @@ export class AuthService {
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "source_token" TEXT`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "folder_id" TEXT`);
         migrateSafe(`ALTER TABLE "share" ADD COLUMN "unread" INTEGER NOT NULL DEFAULT 0`);
-        migrateSafe(`ALTER TABLE "account" ADD COLUMN "recovery_hash" TEXT`);
         this.connections = new AiConnections(this.handle_);
         this.collaboration = new Collaboration(this.handle_);
     }
@@ -205,7 +208,7 @@ export class AuthService {
         }
         const linkHandler = this.onAnonymousLink;
         const anonymousPlugin = anonymous({
-            generateRandomEmail: () => this.lutra.newAddress(),
+            emailDomainName: guestDomain,
             generateName: () => {
                 const names = ["Otter", "Maple", "Cedar", "Willow", "Finch", "Sage", "Robin", "Pine"];
                 return `${names[randomInt(names.length)]} ${randomInt(1000, 10000)}`;
@@ -223,9 +226,39 @@ export class AuthService {
         });
         this.authInstance = betterAuth({
             database: drizzleAdapter(this.handle_.orm, { provider: "sqlite", schema }),
-            plugins: [anonymousPlugin, passkey({ rpName: "Lutra", rpID: passkeyRpId() })],
+            plugins: [
+                anonymousPlugin,
+                passkey({ rpName: "Lutra", rpID: passkeyRpId() }),
+            ],
             socialProviders,
-            emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 15 },
+            logger: {
+                log(level, message) {
+                    if (level !== "error" || ["Invalid password", "User not found", "Credential account not found"].includes(message)) return;
+                    console.error("[auth] request failed");
+                },
+            },
+            emailAndPassword: { enabled: true, minPasswordLength: 8, maxPasswordLength: 128 },
+            hooks: {
+                before: createAuthMiddleware(async ctx => {
+                    if (ctx.path !== "/sign-up/email" && ctx.path !== "/sign-in/email") return;
+                    const email = ctx.body.email.toLowerCase();
+                    if (!contactEmail(email) || email.length > 254) throw new APIError("BAD_REQUEST", { code: "INVALID_EMAIL" });
+                    if (ctx.path !== "/sign-up/email") return;
+                    const name = typeof ctx.body.name === "string" ? ctx.body.name.trim() : "";
+                    if (!name || name.length > 48) throw new APIError("BAD_REQUEST", { code: "INVALID_NAME" });
+                    ctx.body.name = name;
+                    const code = ctx.headers?.get("x-registration-code");
+                    if (typeof code !== "string" || !/^[0-9]{6}$/.test(code) || !consumeRegistrationCode(this.handle_, email, code)) {
+                        throw new APIError("BAD_REQUEST", { code: "INVALID_CODE" });
+                    }
+                }),
+            },
+            databaseHooks: {
+                user: { create: { before: async (user, ctx) => {
+                    if (ctx?.path === "/sign-up/email") return { data: { ...user, emailVerified: true } };
+                } } },
+            },
+            disabledPaths: ["/change-password", "/set-password", "/verify-password", "/request-password-reset", "/reset-password"],
             secret: betterAuthSecret(),
             baseURL: authBaseUrl(),
             trustedOrigins: trustedOrigins(),
@@ -233,6 +266,10 @@ export class AuthService {
             onAPIError: { errorURL: `${publicOrigin()}/` },
         });
         return this.authInstance;
+    }
+
+    async sendRegistrationCode(email: string, language?: string) {
+        await sendRegistrationCode(this.handle_, email, language);
     }
 
     async handle(request: Request): Promise<Response> {
