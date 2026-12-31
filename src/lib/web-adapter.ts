@@ -195,13 +195,12 @@ export class WebAdapter implements KernAdapter {
             const res = await this.request("/api/notes/list");
             await assertOk(res, "errors.adapter.fetchNotes");
             let rows: Note[] = await res.json();
-            if (rows.length === 0 && window.location.pathname === "/" && res.headers.get("X-Lutra-Tutorials") === "pending") {
+            if (res.headers.get("X-Lutra-Tutorials") === "pending") {
                 const shelf = await this.request("/api/notes/initialize", {
                     method: "POST", headers: { "Content-Type": "application/json" },
                     body: JSON.stringify({ language: getLanguage() }),
                 });
-                await assertOk(shelf, "errors.adapter.fetchNotes");
-                rows = await shelf.json();
+                if (shelf.ok) rows = await shelf.json();
             }
             const list = rows.map(note => ({ ...note, content: "" }));
             const existing = await getCachedNotes(owner);

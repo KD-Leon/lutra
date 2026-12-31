@@ -58,11 +58,20 @@ function body(text, image) {
     return JSON.stringify({ type: 'doc', content });
 }
 
-test('tutorials belong to a fresh shelf only, even after permanent deletion', async t => {
+function guideImages(guide) {
+    return JSON.parse(guide.content).content[0].content.flatMap(block => block.content)
+        .filter(node => node.type === 'image').map(node => node.attrs.url);
+}
+
+test('each shelf receives both guides once, even after permanent deletion', async t => {
     const { request, store } = fixture(t);
     const initialize = language => request('/notes/initialize', { language });
     const books = await initialize('zh');
-    assert.equal(books.length, 3);
+    assert.equal(books.length, 2);
+    assert.ok(books.some(book => book.title.includes('User Guide')));
+    const guide = await request('/notes/' + books.find(book => book.title.includes('使用指南')).id);
+    assert.deepEqual(guideImages(guide), ['/tutorial/lutra.png']);
+    assert.match(guide.title, /使用指南/);
     assert.deepEqual(await initialize('en'), books);
     for (const book of books) {
         assert.ok(book.preview);
@@ -78,7 +87,14 @@ test('tutorials belong to a fresh shelf only, even after permanent deletion', as
 test('initializing a shelf leaves existing writing alone', async t => {
     const { request } = fixture(t);
     await request('/notes', { id: 'mine', title: 'My draft', content: body('First line') });
-    assert.deepEqual(await request('/notes/initialize', { language: 'en' }), await request('/notes/list'));
+    const before = await request('/notes/list');
+    const after = await request('/notes/initialize', { language: 'en' });
+    assert.equal(after.length, 3);
+    assert.deepEqual(after.filter(n => n.id === 'mine'), before);
+    const guide = await request('/notes/' + after.find(n => n.title.includes('User Guide')).id);
+    assert.deepEqual(guideImages(guide), ['/tutorial/lutra.png']);
+    assert.match(guide.title, /User Guide/);
+    assert.deepEqual(await request('/notes/initialize', { language: 'zh' }), after);
 });
 
 test('first sync before HTTP creation is readable by a new viewer', async t => {

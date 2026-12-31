@@ -1,5 +1,5 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
-import { lutraNumber } from "../lib/lutra-account";
+import { contactEmail } from "../lib/account-profile";
 import { OAuthError, redirectHost } from "./ai-connections";
 import { publicOrigin } from "./config";
 import { handleMcpMessage } from "./mcp-tools";
@@ -8,13 +8,15 @@ import type { Services } from "./services";
 
 type Options = {
     services: Services;
+    shares: import("./mcp-tools").ShareActions;
+    uploadImage: (ownerId: string, bytes: Buffer) => Promise<Response>;
     limiter: RateLimiter;
     allowedOrigins: Set<string>;
     getSession: (req: FastifyRequest) => Promise<{ user: any } | null>;
 };
 
 /** MCP endpoint for the user's own AI tools, plus the OAuth flow that connects them. */
-export async function mcpRoutes(app: FastifyInstance, { services, limiter, allowedOrigins, getSession }: Options) {
+export async function mcpRoutes(app: FastifyInstance, { services, limiter, allowedOrigins, getSession, uploadImage, shares }: Options) {
     const origin = new URL(publicOrigin()).origin;
     const { connections } = services.auth;
 
@@ -104,7 +106,8 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
             }
             if (req.method !== "POST") return reply.code(405).header("Allow", "POST").send({ error: "method_not_allowed" });
             if (limited(reply, `mcp:${connection.id}`, 120)) return reply;
-            const response = await handleMcpMessage(req.body, () => services.store(connection.userId), origin, connection.canEdit);
+            const response = await handleMcpMessage(req.body, () => services.store(connection.userId), origin, connection,
+                (tool, ok) => connections.recordActivity(connection.id, tool, ok), bytes => uploadImage(connection.userId, bytes), shares);
             reply.header("Cache-Control", "no-store");
             return response ? reply.send(response) : reply.code(202).send();
         },
@@ -128,10 +131,11 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
         if (!user) return reply;
         const request = connections.checkRequest(req.query as Record<string, unknown>);
         return {
+            folders: services.store(user.id).folderOptions(),
             client: request.client.name,
             host: redirectHost(request.redirectUri),
             account: {
-                name: user.name, number: lutraNumber(user.email), email: lutraNumber(user.email) ? null : user.email,
+                name: user.name, email: contactEmail(user.email),
                 temporary: Boolean(user.isAnonymous), notes: services.store(user.id).activeNoteIds().size,
             },
         };
@@ -140,10 +144,14 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
     app.post("/api/ai/authorize", async (req, reply) => {
         const user = await pageUser(req, reply);
         if (!user) return reply;
-        const { approve, canEdit } = (req.body ?? {}) as { approve?: unknown; canEdit?: unknown };
+        const { approve, canEdit, canCreate = true, canCreateFolder, canUpload, canShare, folderId = null } = (req.body ?? {}) as Record<string, unknown>;
         const request = connections.checkRequest(req.query as Record<string, unknown>);
         const redirect = new URL(request.redirectUri);
-        if (approve === true) redirect.searchParams.set("code", connections.createCode(request, user.id, canEdit === true));
+        if (approve === true && folderId !== null && (typeof folderId !== "string" || !folderId || !services.store(user.id).getFolder(folderId))) {
+            return reply.code(400).send({ error: "invalid_folder" });
+        }
+        if (approve === true) redirect.searchParams.set("code", connections.createCode(request, user.id, canEdit === true, canCreate === true,
+            !folderId && canCreateFolder === true, canUpload === true, canShare === true, typeof folderId === "string" ? folderId : null));
         else redirect.searchParams.set("error", "access_denied");
         if (request.state !== undefined) redirect.searchParams.set("state", request.state);
         redirect.searchParams.set("iss", origin);
@@ -152,7 +160,9 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
 
     app.get("/api/ai/connections", async (req, reply) => {
         const user = await pageUser(req, reply);
-        return user ? connections.list(user.id) : reply;
+        if (!user) return reply;
+        const store = services.store(user.id);
+        return connections.list(user.id).map(item => ({ ...item, folderName: item.folderId ? store.getFolder(item.folderId)?.name ?? null : null }));
     });
 
     app.get("/api/ai/endpoint", async (req, reply) => {
@@ -164,9 +174,12 @@ export async function mcpRoutes(app: FastifyInstance, { services, limiter, allow
         const user = await pageUser(req, reply);
         if (!user) return reply;
         const { id } = req.params as { id: string };
-        const { canEdit } = (req.body ?? {}) as { canEdit?: unknown };
-        if (typeof canEdit !== "boolean") return reply.code(400).send({ error: "invalid_request" });
-        return connections.setCanEdit(user.id, id, canEdit) ? { ok: true, canEdit } : reply.code(404).send({ error: "not_found" });
+        const flags = req.body;
+        if (!flags || typeof flags !== "object" || !Object.keys(flags).length || Object.entries(flags).some(([key, value]) =>
+            !["canCreate", "canCreateFolder", "canEdit", "canUpload", "canShare"].includes(key) || typeof value !== "boolean")) {
+            return reply.code(400).send({ error: "invalid_request" });
+        }
+        return connections.setPermissions(user.id, id, flags) ? { ok: true, ...flags } : reply.code(404).send({ error: "not_found" });
     });
 
     app.delete("/api/ai/connections/:id", async (req, reply) => {

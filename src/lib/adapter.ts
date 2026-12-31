@@ -1,6 +1,7 @@
 export type AccessLevel = "view" | "comment" | "edit";
 
 export type Note = {
+    kind?: "artifact" | "note";
     id: string;
     permission?: "owner" | AccessLevel;
     owner?: ResolvedUser | null;

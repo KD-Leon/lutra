@@ -61,6 +61,15 @@ export const codeBlockSpec: typeof spec = {
                 select.setAttribute("aria-label", t("editor.codeLanguage"));
                 const plain = select.querySelector<HTMLOptionElement>('option[value="text"]');
                 if (plain) plain.text = t("editor.plainText");
+                if (args[0].props.language === "html") {
+                    const preview = document.createElement("button");
+                    preview.type = "button";
+                    preview.className = "ui-btn ui-btn-sm ui-btn-secondary absolute top-1 right-2";
+                    preview.dataset.artifactPreview = "";
+                    preview.textContent = t("editor.htmlPreview");
+                    preview.onmousedown = event => event.preventDefault();
+                    select.after(preview);
+                }
             }
             return view;
         },

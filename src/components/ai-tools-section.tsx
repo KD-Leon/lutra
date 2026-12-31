@@ -4,9 +4,9 @@ import { toast } from "sonner";
 import { Card, Group, Row, SecondaryButton } from "@/components/settings-ui";
 import { languageLocales } from "@/i18n/translate";
 import { useLanguage, useT } from "@/i18n";
-import { apiUrl, WEB_API_URL } from "@/lib/cloud-config";
+import { apiUrl, mcpUrl } from "@/lib/cloud-config";
 
-type Connection = { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: boolean };
+type Connection = { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: boolean; canCreate: boolean; canCreateFolder: boolean; canUpload: boolean; canShare: boolean; folderId: string | null; folderName: string | null; activity: { at: number; tool: string; ok: boolean }[] };
 type Client = "claude" | "codex" | "cursor" | "other";
 
 const CLIENTS: { key: Client; label?: string }[] = [
@@ -16,7 +16,7 @@ const CLIENTS: { key: Client; label?: string }[] = [
     { key: "other" },
 ];
 
-function isLocal(url: string) {
+export function isLocal(url: string) {
     const { hostname } = new URL(url);
     return hostname === "localhost" || hostname === "127.0.0.1" || hostname === "[::1]";
 }
@@ -31,7 +31,7 @@ export function AiToolsSection() {
     const language = useLanguage();
     const [connections, setConnections] = useState<Connection[] | null>(null);
     const [failed, setFailed] = useState(false);
-    const [url, setUrl] = useState(() => `${WEB_API_URL || window.location.origin}/mcp`);
+    const [url, setUrl] = useState(mcpUrl);
     const [client, setClient] = useState<Client>("claude");
     const [pending, setPending] = useState<string | null>(null);
     const prompt = t("connect.prompt", { url });
@@ -80,20 +80,20 @@ export function AiToolsSection() {
         }
     }
 
-    async function setCanEdit(id: string, canEdit: boolean) {
+    async function setPermission(id: string, key: "canCreate" | "canCreateFolder" | "canUpload" | "canShare" | "canEdit", enabled: boolean) {
         if (pending) return;
         const apply = (value: boolean) => setConnections(current =>
-            current?.map(connection => connection.id === id ? { ...connection, canEdit: value } : connection) ?? null);
+            current?.map(connection => connection.id === id ? { ...connection, [key]: value } : connection) ?? null);
         setPending(id);
-        apply(canEdit);
+        apply(enabled);
         try {
             const res = await fetch(apiUrl(`/api/ai/connections/${id}`), {
-                method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ canEdit }),
+                method: "PATCH", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ [key]: enabled }),
             });
             if (!res.ok) throw new Error(String(res.status));
-            toast.success(t(canEdit ? "connect.editOn" : "connect.editOff"));
+            toast.success(t("connect.permissionSaved"));
         } catch {
-            apply(!canEdit);
+            apply(!enabled);
             toast.error(t("connect.editFailed"));
         } finally {
             setPending(null);
@@ -103,15 +103,11 @@ export function AiToolsSection() {
     const formatDate = (seconds: number) => new Intl.DateTimeFormat(languageLocales[language], { month: "short", day: "numeric" })
         .format(new Date(seconds * 1000));
 
-    const snippet = {
-        claude: `claude mcp add --transport http --scope user lutra ${url}\nclaude mcp login lutra`,
-        codex: `codex mcp add lutra --url ${url}`,
-        cursor: JSON.stringify({ mcpServers: { lutra: { url } } }, null, 2),
-        other: JSON.stringify({ mcpServers: { lutra: { type: "http", url } } }, null, 2),
-    }[client];
+    const snippet = clientSetup(client, url);
 
     return (
         <div className="space-y-6">
+            <a className="ui-btn ui-btn-ghost" href="/agents">{t("connect.agents")} ↗</a>
             <Group label={t("connect.setup")}>
                 <div className="space-y-3 pt-3">
                     <div>
@@ -170,22 +166,43 @@ export function AiToolsSection() {
                         <Row
                             key={connection.id}
                             title={<span className="wrap-anywhere">{connection.name}</span>}
-                            description={t("connect.used", { created: formatDate(connection.createdAt), used: formatDate(connection.lastUsedAt) })}
+                            description={
+                                <>
+                                    {t("connect.used", { created: formatDate(connection.createdAt), used: formatDate(connection.lastUsedAt) })}
+                                    <div>{t("connect.scopeName", { name: connection.folderId ? connection.folderName ?? t("connect.folderGone") : t("connect.allNotes") })}</div>
+                                    {!!connection.activity?.length && (
+                                        <details className="mt-1">
+                                            <summary className="cursor-pointer">{t("connect.activity")}</summary>
+                                            <ol className="mt-1 space-y-1">
+                                                {connection.activity.map((entry, index) => (
+                                                    <li key={index}>
+                                                        {new Date(entry.at * 1000).toLocaleString(languageLocales[language])}
+                                                        {" · "}{entry.tool}{" · "}{t(entry.ok ? "connect.succeeded" : "connect.callFailed")}
+                                                    </li>
+                                                ))}
+                                            </ol>
+                                        </details>
+                                    )}
+                                </>
+                            }
                             trailing={
-                                <div className="flex items-center gap-3">
-                                    <label className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--color-ink-muted)]">
-                                        {t("connect.editShort")}
-                                        <button
-                                            type="button"
-                                            role="switch"
-                                            aria-checked={connection.canEdit}
-                                            aria-label={t("connect.editFor", { client: connection.name })}
-                                            onClick={() => void setCanEdit(connection.id, !connection.canEdit)}
-                                            className="ui-switch"
-                                        >
-                                            <span aria-hidden />
-                                        </button>
-                                    </label>
+                                <div className="flex flex-wrap items-center gap-3">
+                                    {([
+                                        ["canCreate", "connect.createShort", "connect.createFor"],
+                                        ["canCreateFolder", "connect.folderShort", "connect.folderFor"],
+                                        ["canUpload", "connect.uploadShort", "connect.uploadFor"],
+                                        ["canShare", "connect.shareShort", "connect.shareFor"],
+                                        ["canEdit", "connect.editShort", "connect.editFor"],
+                                    ] as const).filter(([key]) => !connection.folderId || key !== "canCreateFolder").map(([key, label, accessible]) => (
+                                        <label key={key} className="flex cursor-pointer items-center gap-2 text-[12px] text-[var(--color-ink-muted)]">
+                                            {t(label)}
+                                            <button type="button" role="switch" disabled={pending !== null}
+                                                aria-checked={connection[key]} aria-label={t(accessible, { client: connection.name })}
+                                                onClick={() => void setPermission(connection.id, key, !connection[key])} className="ui-switch">
+                                                <span aria-hidden />
+                                            </button>
+                                        </label>
+                                    ))}
                                     <SecondaryButton onClick={() => void disconnect(connection.id)}>{t("connect.disconnect")}</SecondaryButton>
                                 </div>
                             }
@@ -243,12 +260,21 @@ function useCopy(text: string) {
     return { copied, copy, live: <span role="status" className="sr-only">{status}</span> };
 }
 
-function CopyButton({ text, label }: { text: string; label: string }) {
+export function clientSetup(client: Client, url: string) {
+    return {
+        claude: `claude mcp add --transport http --scope user lutra ${url}\nclaude mcp login lutra`,
+        codex: `codex mcp add lutra --url ${url}`,
+        cursor: JSON.stringify({ mcpServers: { lutra: { url } } }, null, 2),
+        other: JSON.stringify({ mcpServers: { lutra: { type: "http", url } } }, null, 2),
+    }[client];
+}
+
+export function CopyButton({ text, label, primary = false }: { text: string; label: string; primary?: boolean }) {
     const t = useT();
     const { copied, copy, live } = useCopy(text);
     return (
         <>
-            <button type="button" onClick={() => void copy()} className="ui-btn ui-btn-sm ui-btn-secondary">
+            <button type="button" onClick={() => void copy()} className={primary ? "ui-btn ui-btn-primary" : "ui-btn ui-btn-sm ui-btn-secondary"}>
                 {copied ? <Check size={13} aria-hidden /> : <Copy size={13} aria-hidden />}
                 {copied ? t("connect.copied") : label}
             </button>
@@ -257,7 +283,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
     );
 }
 
-function CopyField({ text, label, primary, block }: { text: string; label: string; primary?: boolean; block?: boolean }) {
+export function CopyField({ text, label, primary, block }: { text: string; label: string; primary?: boolean; block?: boolean }) {
     const t = useT();
     const { copied, copy, live } = useCopy(text);
     const Icon = copied ? Check : Copy;

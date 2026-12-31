@@ -6,6 +6,10 @@ const configuredWeb = (viteEnv.VITE_WEB_URL || "").trim().replace(/\/+$/, "");
 // Vite proxy (and production single-origin builds) stay same-origin.
 export const WEB_API_URL = configuredApi;
 
+export function mcpUrl() {
+    return (configuredWeb || configuredApi || window.location.origin) + "/mcp";
+}
+
 export function apiUrl(path: string): string {
     return `${WEB_API_URL}${path}`;
 }

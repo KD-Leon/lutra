@@ -1,4 +1,5 @@
-import { collaboratorImage } from "@/lib/lutra-account";
+import { createPortal } from "react-dom";
+import { collaboratorImage } from "@/lib/account-profile";
 import { lazy, memo, Suspense, useState, useEffect, useLayoutEffect, useMemo, useRef, useCallback } from "react";
 import { FormattingToolbarController, LinkToolbarController, SideMenuController, useCreateBlockNote, RenderInPortalElement, SuggestionMenuController, getDefaultReactSlashMenuItems } from "@blocknote/react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
@@ -21,6 +22,7 @@ import { isMultilineMarkdownList } from "@/lib/note-paste";
 import { columnTitleToText, isDocTitleMigrated, markDocTitleMigrated, readDocTitle, textToColumnTitle, writeDocTitle } from "@/lib/note-title-doc";
 import { uploadImageFile } from "@/lib/upload-media";
 import { syntaxHighlighter } from "./code-block";
+import { ArtifactPaper, ArtifactPreview } from "./artifact-preview";
 import { createEditorSchema, UNSUPPORTED_FILE_BLOCKS } from "./editor-schema";
 import { SaveIndicator } from "./sync-status";
 import { WordCount } from "./word-count";
@@ -235,7 +237,7 @@ function hasMeaningfulContent(json: any): boolean {
     return found;
 }
 
-function EditorComponent({ noteId, shareToken, readOnly = false, canComment = !readOnly, isOwner, onCommentCountChange, focusThread, changedBlocks, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onTitleChange, onCloseAssistant, aiContextRef }: { noteId: string; shareToken?: string; readOnly?: boolean; canComment?: boolean; isOwner?: boolean; onCommentCountChange?: (count: number) => void; focusThread?: string | null; changedBlocks?: string[]; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onTitleChange?: (title: string) => void; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
+function EditorComponent({ titleSlot, noteId, shareToken, readOnly = false, canComment = !readOnly, isOwner, onCommentCountChange, focusThread, changedBlocks, folderId, saveGuardRef, initialMeta, onContentReset, onCollaboratorsChange, onAccessRevoked, commentsOpen = false, assistantOpen = false, noteTitle, onTitleChange, onCloseAssistant, aiContextRef }: { titleSlot?: HTMLElement | null; noteId: string; shareToken?: string; readOnly?: boolean; canComment?: boolean; isOwner?: boolean; onCommentCountChange?: (count: number) => void; focusThread?: string | null; changedBlocks?: string[]; folderId?: string | null; saveGuardRef?: React.MutableRefObject<boolean>; initialMeta?: Partial<Note> | null; onContentReset?: () => void; onCollaboratorsChange?: (collaborators: Collaborator[]) => void; onAccessRevoked?: () => void; commentsOpen?: boolean; assistantOpen?: boolean; noteTitle?: string; onTitleChange?: (title: string) => void; onCloseAssistant?: () => void; aiContextRef?: React.MutableRefObject<EditorAiContext | null> }) {
     const t = useT();
     const language = useLanguage();
     const dark = useIsDark();
@@ -263,6 +265,8 @@ function EditorComponent({ noteId, shareToken, readOnly = false, canComment = !r
     const ownerRef = useRef(isOwner ?? !shared);
     ownerRef.current = isOwner ?? !shared;
     const [saveState, setSaveState] = useState<"idle" | "saving" | "saved" | "error">("idle");
+    const [sharedHtml, setSharedHtml] = useState<string | null>(null);
+    const [artifact, setArtifact] = useState<{ source: string; trigger: HTMLElement } | null>(null);
     const [titleText, setTitleText] = useState(() => columnTitleToText(noteTitle ?? initialMeta?.title));
     const initialTitlePropRef = useRef(noteTitle ?? initialMeta?.title);
     const titleTextRef = useRef(titleText);
@@ -976,6 +980,24 @@ function EditorComponent({ noteId, shareToken, readOnly = false, canComment = !r
         return () => cancelAnimationFrame(frame);
     }, [ready, changedBlocks, editor]);
 
+    const showSharedPaper = initialMeta?.kind === "artifact" || (!!shareToken && readOnly && !canComment);
+    useLayoutEffect(() => {
+        if (!ready || !showSharedPaper) return;
+        const refresh = () => {
+            const blocks = editor.document;
+            const first = blocks[0];
+            if (!first || first.type !== "codeBlock" || first.props.language !== "html" || first.children.length ||
+                blocks.slice(1).some(block => block.type !== "paragraph" || block.content.length || block.children.length)) {
+                setSharedHtml(null);
+                return;
+            }
+            setSharedHtml(first.content.map(part => part.type === "text" ? part.text : "").join(""));
+        };
+        refresh();
+        return editor.onChange(refresh);
+    }, [editor, ready, showSharedPaper]);
+    const paperVisible = initialMeta?.kind === "artifact" || (showSharedPaper && sharedHtml !== null);
+
     if (!ready) {
         if (!syncDelayed) return <NoteLoading title={titleText} font={editorFont} label={t("editor.loading")} />;
         return (
@@ -990,13 +1012,39 @@ function EditorComponent({ noteId, shareToken, readOnly = false, canComment = !r
 
     return (
         <div
-            className="relative mx-auto w-full"
+            className={paperVisible ? "relative mx-auto flex w-full flex-1 flex-col p-2 sm:p-3" : "relative mx-auto w-full"}
             data-font={editorFont}
         >
-            <div className="flex flex-col items-start gap-3 md:flex-row">
+            <ArtifactPreview artifact={artifact} title={titleText} onClose={() => setArtifact(null)} />
+            {paperVisible && titleSlot && !readOnly && createPortal(
+                <input value={titleText} aria-label={t("editor.titleLabel")} placeholder={t("common.untitled")}
+                    className="max-w-full bg-transparent" size={Math.max(6, Math.min(32, titleText.length + 2))}
+                    onChange={event => applyLocalTitle(event.target.value)}
+                    onKeyDown={event => {
+                        if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                    }}
+                    onBlur={() => {
+                        const clean = normalizeNoteTitle(titleTextRef.current);
+                        if (clean !== titleTextRef.current) applyLocalTitle(clean);
+                        saveNow().catch(e => console.error("Save failed:", e));
+                    }} />, titleSlot)}
+            <div className={paperVisible ? "flex flex-1 flex-col gap-3 md:flex-row" : "flex flex-col items-start gap-3 md:flex-row"}>
+                {paperVisible && (
+                    <div className="relative min-h-48 min-w-0 flex-1 overflow-hidden rounded-2xl bg-white">
+                        <div className="absolute inset-0">
+                            <ArtifactPaper title={titleText || t("editor.htmlPreview")} source={sharedHtml ?? ""} />
+                        </div>
+                    </div>
+                )}
                 <div
+                    onClickCapture={event => {
+                        const trigger = event.target instanceof Element && event.target.closest<HTMLElement>("[data-artifact-preview]");
+                        if (!trigger) return;
+                        const source = trigger.closest('[data-content-type="codeBlock"]')?.querySelector("pre")?.textContent;
+                        if (source != null) setArtifact({ source, trigger });
+                    }}
                     onMouseDown={handleCanvasMouseDown}
-                    className={`note-canvas relative min-h-[500px] w-full md:flex-1 min-w-0 mx-auto ${readOnly ? "" : "cursor-text"}`}
+                    className={paperVisible ? "hidden" : `note-canvas relative min-h-[500px] w-full md:flex-1 min-w-0 mx-auto ${readOnly ? "" : "cursor-text"}`}
                 >
                     {!onCollaboratorsChange && collaborators.length > 0 && (
                         <div className="absolute top-5 right-6 z-20 flex items-center -space-x-2">

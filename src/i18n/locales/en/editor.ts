@@ -23,6 +23,7 @@ const editor = {
 	underline: "Underline",
 	strike: "Strike",
 	code: "Code",
+	htmlPreview: "Preview HTML",
 	plainText: "Plain text",
 	codeLanguage: "Code language",
 	wordCount: "{words} words",

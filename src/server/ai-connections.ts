@@ -17,7 +17,7 @@ export class OAuthError extends Error {
 }
 
 export type AiClient = { id: string; name: string; redirectUris: string[] };
-export type AiConnection = { id: string; userId: string; canEdit: boolean };
+export type AiConnection = { id: string; userId: string; canEdit: boolean; canCreate: boolean; canCreateFolder: boolean; canUpload: boolean; canShare: boolean; folderId: string | null };
 export type AuthorizationRequest = { client: AiClient; redirectUri: string; state?: string; challenge: string };
 
 const REMOTE_REDIRECT_HOSTS = new Set([
@@ -100,6 +100,12 @@ export class AiConnections {
                 last_used_at INTEGER NOT NULL,
                 expires_at INTEGER NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS ai_activity (
+                id INTEGER PRIMARY KEY,
+                connection_id TEXT NOT NULL REFERENCES ai_connection(id) ON DELETE CASCADE,
+                tool TEXT NOT NULL, ok INTEGER NOT NULL, created_at INTEGER NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS ai_activity_recent ON ai_activity(connection_id, id DESC);
             CREATE INDEX IF NOT EXISTS ai_connection_user ON ai_connection (user_id);
             CREATE TABLE IF NOT EXISTS ai_token (
                 hash TEXT PRIMARY KEY NOT NULL,
@@ -113,8 +119,11 @@ export class AiConnections {
         // Connections approved before editing existed stay without it.
         for (const table of ["ai_code", "ai_connection"]) {
             const columns = storage.db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
-            if (!columns.some(column => column.name === "can_edit")) {
-                storage.db.exec(`ALTER TABLE ${table} ADD COLUMN can_edit INTEGER NOT NULL DEFAULT 0`);
+            if (!columns.some(c => c.name === "folder_id")) storage.db.exec(`ALTER TABLE ${table} ADD COLUMN folder_id TEXT`);
+            for (const column of ["can_edit", "can_create", "can_create_folder", "can_upload", "can_share"]) {
+                if (!columns.some(c => c.name === column)) {
+                    storage.db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} INTEGER NOT NULL DEFAULT ${column === "can_create" ? 1 : 0}`);
+                }
             }
         }
     }
@@ -155,11 +164,11 @@ export class AiConnections {
         };
     }
 
-    createCode(request: AuthorizationRequest, userId: string, canEdit = false) {
+    createCode(request: AuthorizationRequest, userId: string, canEdit: boolean, canCreate: boolean, canCreateFolder: boolean, canUpload: boolean, canShare: boolean, folderId: string | null) {
         const code = newSecret();
-        this.storage.db.prepare(`INSERT INTO ai_code (hash, client_id, user_id, redirect_uri, challenge, expires_at, can_edit)
-            VALUES (?, ?, ?, ?, ?, ?, ?)`)
-            .run(hash(code), request.client.id, userId, request.redirectUri, request.challenge, now() + CODE_TTL, canEdit ? 1 : 0);
+        this.storage.db.prepare(`INSERT INTO ai_code (hash, client_id, user_id, redirect_uri, challenge, expires_at, can_edit, can_create, can_create_folder, can_upload, can_share, folder_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+            .run(hash(code), request.client.id, userId, request.redirectUri, request.challenge, now() + CODE_TTL, Number(canEdit), Number(canCreate), Number(canCreateFolder), Number(canUpload), Number(canShare), folderId);
         return code;
     }
 
@@ -168,7 +177,7 @@ export class AiConnections {
         if (!this.client(client_id)) throw new OAuthError("invalid_client", "Unknown client", 401);
         const { db } = this.storage;
         const row = typeof code === "string" ? db.prepare("DELETE FROM ai_code WHERE hash = ? RETURNING *").get(hash(code)) as
-            { client_id: string; user_id: string; redirect_uri: string; challenge: string; expires_at: number; can_edit: number } | undefined : undefined;
+            { client_id: string; user_id: string; redirect_uri: string; challenge: string; expires_at: number; can_edit: number; can_create: number; can_create_folder: number; can_upload: number; can_share: number; folder_id: string | null } | undefined : undefined;
         if (!row || row.expires_at <= now() || row.client_id !== client_id || row.redirect_uri !== redirect_uri ||
             typeof code_verifier !== "string" || createHash("sha256").update(code_verifier).digest("base64url") !== row.challenge) {
             throw new OAuthError("invalid_grant", "Authorization code is invalid or expired");
@@ -176,8 +185,8 @@ export class AiConnections {
         return db.transaction(() => {
             const id = randomUUID();
             const time = now();
-            db.prepare(`INSERT INTO ai_connection (id, client_id, user_id, created_at, last_used_at, expires_at, can_edit)
-                VALUES (?, ?, ?, ?, ?, ?, ?)`).run(id, row.client_id, row.user_id, time, time, time + CONNECTION_TTL, row.can_edit);
+            db.prepare(`INSERT INTO ai_connection (id, client_id, user_id, created_at, last_used_at, expires_at, can_edit, can_create, can_create_folder, can_upload, can_share, folder_id)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, row.client_id, row.user_id, time, time, time + CONNECTION_TTL, row.can_edit, row.can_create, row.can_create_folder, row.can_upload, row.can_share, row.folder_id);
             db.prepare(`DELETE FROM ai_connection WHERE id IN (SELECT id FROM ai_connection WHERE user_id = ?
                 ORDER BY last_used_at DESC, rowid DESC LIMIT -1 OFFSET ?)`).run(row.user_id, MAX_CONNECTIONS_PER_USER);
             return this.issueTokens(id, row.client_id);
@@ -219,30 +228,49 @@ export class AiConnections {
 
     authenticate(accessToken: string): AiConnection | null {
         const { db } = this.storage;
-        const row = db.prepare(`SELECT c.id, c.user_id AS userId, c.last_used_at AS lastUsedAt, c.can_edit AS canEdit
+        const row = db.prepare(`SELECT c.id, c.user_id AS userId, c.last_used_at AS lastUsedAt, c.can_edit AS canEdit, c.can_create AS canCreate, c.can_create_folder AS canCreateFolder, c.can_upload AS canUpload, c.can_share AS canShare, c.folder_id AS folderId
             FROM ai_token t JOIN ai_connection c ON c.id = t.connection_id
             WHERE t.hash = ? AND t.kind = 'access' AND t.expires_at > ?`)
-            .get(hash(accessToken), now()) as { id: string; userId: string; lastUsedAt: number; canEdit: number } | undefined;
+            .get(hash(accessToken), now()) as { id: string; userId: string; lastUsedAt: number; canEdit: number; canCreate: number; canCreateFolder: number; canUpload: number; canShare: number; folderId: string | null } | undefined;
         if (!row) return null;
         if (row.lastUsedAt < now() - 60) db.prepare("UPDATE ai_connection SET last_used_at = ? WHERE id = ?").run(now(), row.id);
-        return { id: row.id, userId: row.userId, canEdit: row.canEdit === 1 };
+        return { id: row.id, userId: row.userId, canEdit: row.canEdit === 1, canCreate: row.canCreate === 1, canCreateFolder: row.canCreateFolder === 1, canUpload: row.canUpload === 1, canShare: row.canShare === 1, folderId: row.folderId };
     }
 
     revokeToken(token: string) {
         this.storage.db.prepare("DELETE FROM ai_connection WHERE id = (SELECT connection_id FROM ai_token WHERE hash = ?)").run(hash(token));
     }
 
-    list(userId: string) {
-        const rows = this.storage.db.prepare(`SELECT c.id, a.name, c.created_at AS createdAt, c.last_used_at AS lastUsedAt, c.can_edit AS canEdit
-            FROM ai_connection c JOIN ai_client a ON a.id = c.client_id
-            WHERE c.user_id = ? AND c.expires_at > ? ORDER BY c.created_at DESC, c.rowid DESC`).all(userId, now()) as
-            { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: number }[];
-        return rows.map(row => ({ ...row, canEdit: row.canEdit === 1 }));
+    recordActivity(id: string, tool: string, ok: boolean) {
+        const { db } = this.storage;
+        db.transaction(() => {
+            db.prepare("INSERT INTO ai_activity(connection_id, tool, ok, created_at) SELECT id, ?, ?, ? FROM ai_connection WHERE id = ?")
+                .run(tool, Number(ok), now(), id);
+            db.prepare(`DELETE FROM ai_activity WHERE connection_id = ? AND id <= (
+                SELECT id FROM ai_activity WHERE connection_id = ? ORDER BY id DESC LIMIT 1 OFFSET 10)`).run(id, id);
+        })();
     }
 
-    setCanEdit(userId: string, id: string, canEdit: boolean) {
-        return this.storage.db.prepare("UPDATE ai_connection SET can_edit = ? WHERE id = ? AND user_id = ? AND expires_at > ?")
-            .run(canEdit ? 1 : 0, id, userId, now()).changes > 0;
+    list(userId: string) {
+        const rows = this.storage.db.prepare(`SELECT c.id, a.name, c.created_at AS createdAt, c.last_used_at AS lastUsedAt, c.can_edit AS canEdit, c.can_create AS canCreate, c.can_create_folder AS canCreateFolder, c.can_upload AS canUpload, c.can_share AS canShare, c.folder_id AS folderId
+            FROM ai_connection c JOIN ai_client a ON a.id = c.client_id
+            WHERE c.user_id = ? AND c.expires_at > ? ORDER BY c.created_at DESC, c.rowid DESC`).all(userId, now()) as
+            { id: string; name: string; createdAt: number; lastUsedAt: number; canEdit: number; canCreate: number; canCreateFolder: number; canUpload: number; canShare: number; folderId: string | null }[];
+        const recent = this.storage.db.prepare("SELECT tool, ok, created_at AS at FROM ai_activity WHERE connection_id = ? ORDER BY id DESC LIMIT 10");
+        return rows.map(row => {
+            const activity = recent.all(row.id) as { tool: string; ok: number; at: number }[];
+            return {
+                ...row, canEdit: row.canEdit === 1, canCreate: row.canCreate === 1, canCreateFolder: row.canCreateFolder === 1, canUpload: row.canUpload === 1, canShare: row.canShare === 1,
+                activity: activity.map(entry => ({ ...entry, ok: entry.ok === 1 })),
+            };
+        });
+    }
+
+    setPermissions(userId: string, id: string, flags: { canEdit?: boolean; canCreate?: boolean; canCreateFolder?: boolean; canUpload?: boolean; canShare?: boolean }) {
+        const flag = (value?: boolean) => value === undefined ? null : Number(value);
+        return this.storage.db.prepare(`UPDATE ai_connection SET can_edit = COALESCE(?, can_edit), can_create = COALESCE(?, can_create),
+            can_create_folder = CASE WHEN folder_id IS NULL THEN COALESCE(?, can_create_folder) ELSE 0 END, can_upload = COALESCE(?, can_upload), can_share = COALESCE(?, can_share) WHERE id = ? AND user_id = ? AND expires_at > ?`)
+            .run(flag(flags.canEdit), flag(flags.canCreate), flag(flags.canCreateFolder), flag(flags.canUpload), flag(flags.canShare), id, userId, now()).changes > 0;
     }
 
     disconnect(userId: string, id: string) {

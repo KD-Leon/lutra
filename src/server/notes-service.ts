@@ -109,7 +109,6 @@ export class UserNotesService {
         this.hub = hub;
         this.handle = openSqlite(dbPath);
         this.sql = this.handle.sql;
-        const newShelf = !this.handle.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notes'").get();
         {
             this.sql.exec(`
                 CREATE TABLE IF NOT EXISTS notes (
@@ -141,6 +140,7 @@ export class UserNotesService {
                     return false;
                 }
             };
+            migrate("ALTER TABLE notes ADD COLUMN kind TEXT NOT NULL DEFAULT 'note'");
             const previewAdded = migrate("ALTER TABLE notes ADD COLUMN preview TEXT NOT NULL DEFAULT ''");
             // Flattened body text backing the full-text index. Kept as a plain
             // column (not derived at query time) so search never has to parse
@@ -196,6 +196,9 @@ export class UserNotesService {
                 }
             })();
             migrate("ALTER TABLE notes ADD COLUMN deleted_at INTEGER");
+            this.sql.exec("CREATE INDEX IF NOT EXISTS idx_active_artifacts ON notes(updated_at DESC, id DESC) WHERE deleted_at IS NULL AND kind = 'artifact'");
+            this.sql.exec("CREATE INDEX IF NOT EXISTS idx_active_notes_recent ON notes(updated_at DESC, id DESC) WHERE deleted_at IS NULL");
+            this.sql.exec("CREATE INDEX IF NOT EXISTS idx_active_notes_folder ON notes(folder_id, updated_at DESC, id DESC) WHERE deleted_at IS NULL");
             migrate("ALTER TABLE notes ADD COLUMN yjs_initialized_at INTEGER");
             migrate("ALTER TABLE notes ADD COLUMN published_content TEXT");
             migrate("ALTER TABLE notes ADD COLUMN published_title TEXT");
@@ -238,12 +241,6 @@ export class UserNotesService {
             migrate("ALTER TABLE media ADD COLUMN orphaned_at INTEGER");
             // Notes trashed before retention existed get a full period from its start.
             this.sql.exec("CREATE TABLE IF NOT EXISTS store_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL)");
-            if (newShelf) {
-                this.sql.exec("INSERT INTO store_meta (key, value) VALUES ('tutorial_pending', 1)");
-                this.sql.exec(`CREATE TRIGGER finish_onboarding AFTER INSERT ON notes BEGIN
-                    DELETE FROM store_meta WHERE key = 'tutorial_pending';
-                END`);
-            }
             this.sql.exec("INSERT OR IGNORE INTO store_meta (key, value) VALUES ('trash_retention_since', unixepoch())");
             migrate("ALTER TABLE note_versions ADD COLUMN media_ids TEXT");
             // Full-text index over note bodies. `trigram` is the only tokenizer
@@ -986,7 +983,7 @@ export class UserNotesService {
      * Change a note through its live document, so open editors update in place.
      * The previous state is kept in version history.
      */
-    editLiveNote<T>(noteId: string, edit: (current: { title: string; blocks: any[] }) => { title?: string; splices: { index: number; remove: number; insert: unknown[] }[]; result: T }): Promise<T | null> {
+    editLiveNote<T>(noteId: string, edit: (current: { title: string; blocks: any[] }) => { title?: string; splices: { index: number; remove: number; insert: unknown[] }[]; result: T }, folderId?: string): Promise<T | null> {
         return this.withNoteLock(noteId, async () => {
             const before = this.readLiveNote(noteId);
             if (!before) return null;
@@ -1006,12 +1003,14 @@ export class UserNotesService {
                     (top.length && (doc.getXmlFragment("default").get(0) as Y.XmlElement).length !== current.blocks.length)) {
                     throw new Error("Unsupported note layout");
                 }
+                if (folderId && this.getNoteMeta(noteId)?.folder_id !== folderId) throw new NoteChangedError();
                 const plan = edit({ title, blocks: current.blocks });
                 if (plan.title === undefined && !plan.splices.length) return plan.result;
 
                 await this.createVersion(noteId, title, current.content || before.content, "auto-backup", "backup", "Auto-backup before AI edit");
                 // Someone may have typed while the backup was written.
-                if ((this.documentContent(doc) ?? "") !== current.content ||
+                if ((folderId && this.getNoteMeta(noteId)?.folder_id !== folderId) ||
+                    (this.documentContent(doc) ?? "") !== current.content ||
                     (normalizeNoteTitle(readDocTitle(doc)) || DEFAULT_NOTE_TITLE) !== title) throw new NoteChangedError();
                 doc.transact(() => {
                     if (plan.title !== undefined) setDocTitle(doc, plan.title);
@@ -1082,7 +1081,7 @@ export class UserNotesService {
         if (request.method === "GET" && path === "/notes/list") {
             const notes = this.getNotesList();
             const response = Response.json(notes);
-            if (!notes.length && this.handle.db.prepare("SELECT 1 FROM store_meta WHERE key = 'tutorial_pending'").get()) {
+            if (!this.handle.db.prepare("SELECT 1 FROM store_meta WHERE key = 'bilingual_guide_v1'").get()) {
                 response.headers.set("X-Lutra-Tutorials", "pending");
             }
             return response;
@@ -1108,7 +1107,7 @@ export class UserNotesService {
             return Response.json(note);
         }
         if (request.method === "POST" && path === "/notes") {
-            const body = (await request.json()) as { id?: string; title?: string; content?: string; folder_id?: string | null; sync_mode?: string; fromEditor?: boolean };
+            const body = (await request.json()) as { kind?: string; id?: string; title?: string; content?: string; folder_id?: string | null; sync_mode?: string; fromEditor?: boolean };
             const id = body.id || crypto.randomUUID();
             // An editor opened inside a since-deleted folder still sends its id.
             if (body.folder_id && !this.sql.exec("SELECT 1 FROM folders WHERE id = ?", body.folder_id).toArray().length) body.folder_id = null;
@@ -1159,8 +1158,8 @@ export class UserNotesService {
                     const content = withoutDuplicateTitleHeading(body.content || "", nextTitle);
                     const fields = deriveNoteFields(content);
                     this.sql.exec(
-                        `INSERT INTO notes (id, title, preview, search_text, content, folder_id, sync_mode, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, unixepoch())`,
-                        id, nextTitle, fields.preview, fields.searchText, content, body.folder_id ?? null, body.sync_mode || "cloud"
+                        `INSERT INTO notes (id, title, preview, search_text, content, folder_id, sync_mode, kind, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, unixepoch())`,
+                        id, nextTitle, fields.preview, fields.searchText, content, body.folder_id ?? null, body.sync_mode || "cloud", body.kind === "artifact" ? "artifact" : "note"
                     );
                 }
                 const note = this.getNote(id);
@@ -1728,10 +1727,15 @@ export class UserNotesService {
     private initializeShelf(language: "zh" | "en") {
         const db = this.handle.db;
         db.transaction(() => {
-            if (!db.prepare("DELETE FROM store_meta WHERE key = 'tutorial_pending'").run().changes) return;
-            if (db.prepare("SELECT 1 FROM notes UNION ALL SELECT 1 FROM folders LIMIT 1").get()) return;
+            if (!db.prepare("INSERT OR IGNORE INTO store_meta (key, value) VALUES ('bilingual_guide_v1', unixepoch())").run().changes) return;
+            const previous = db.prepare("SELECT 1 FROM store_meta WHERE key = 'illustrated_guide_v1'").get();
+            const books = tutorialBooks(language);
+            const existing = db.prepare("SELECT 1 FROM notes WHERE id GLOB 'tutorial-0-*' AND title = ? AND deleted_at IS NULL");
+            const delivered = previous ? books.find(book => existing.get(book.title)) : undefined;
+            if (previous && !delivered) return;
             const insert = db.prepare("INSERT INTO notes (id, title, preview, search_text, content) VALUES (?, ?, ?, ?, ?)");
-            for (const [index, book] of tutorialBooks(language).entries()) {
+            for (const [index, book] of books.entries()) {
+                if (book === delivered) continue;
                 const fields = deriveNoteFields(book.content);
                 insert.run(`tutorial-${index}-${crypto.randomUUID()}`, book.title, fields.preview, fields.searchText, book.content);
             }
@@ -1740,14 +1744,14 @@ export class UserNotesService {
 
     private getNotesList() {
         return this.sql
-            .exec("SELECT id, title, preview, folder_id, sync_mode, published, published_at, published_title, favorite, created_at, updated_at FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC")
+            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, sync_mode, published, published_at, published_title, favorite, created_at, updated_at FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC")
             .toArray()
             .map((row: any) => ({ ...row, title: row.title || DEFAULT_NOTE_TITLE }));
     }
 
     private getTrashNotes() {
         return this.sql
-            .exec("SELECT id, title, preview, folder_id, sync_mode, published, published_at, favorite, deleted_at, created_at, updated_at FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
+            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, sync_mode, published, published_at, favorite, deleted_at, created_at, updated_at FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
             .toArray();
     }
 
@@ -1763,20 +1767,50 @@ export class UserNotesService {
         return this.searchNotes(rawQuery, limit, ids);
     }
 
-    private searchNotes(rawQuery: string, limit: number, only?: string[]) {
+    folderOptions() {
+        return this.sql.exec("SELECT id, name FROM folders ORDER BY sort_order, created_at").toArray() as { id: string; name: string }[];
+    }
+
+    imageForNote(id: string) {
+        return this.handle.db.prepare("SELECT width FROM media WHERE id = ? AND type = 'image'").get(id) as { width: number | null } | undefined;
+    }
+
+    noteCountsByFolder() {
+        const rows = this.sql.exec("SELECT folder_id, count(*) AS total FROM notes WHERE deleted_at IS NULL GROUP BY folder_id").toArray();
+        return new Map<string, number>(rows.map(row => [row.folder_id ?? "", row.total]));
+    }
+
+    findNotes(query: string, limit: number, folder: string | null | undefined, after: number, before?: [number, string], artifacts = false) {
+        if (query) return this.searchNotes(query, limit, undefined, folder, after);
+        const scope = folder === undefined ? "" : " AND folder_id IS ?";
+        const cursor = before ? " AND (updated_at, id) < (?, ?)" : "";
+        return this.sql.exec(`SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, updated_at FROM notes
+            WHERE deleted_at IS NULL AND updated_at > ?${artifacts ? " AND kind = 'artifact'" : ""}${scope}${cursor} ORDER BY updated_at DESC, id DESC LIMIT ?`,
+            after, ...folder === undefined ? [] : [folder], ...before ?? [], limit).toArray();
+    }
+
+    private searchNotes(rawQuery: string, limit: number, only?: string[], folder?: string | null, after?: number) {
         const query = rawQuery.trim();
         if (!query) return [];
         const terms = query.split(/\s+/).filter(Boolean).slice(0, 8);
         if (terms.length === 0) return [];
 
-        const columns = "n.id, n.title, n.folder_id, n.sync_mode, n.published, n.published_at, n.favorite, n.created_at, n.updated_at, n.preview, n.search_text";
+        const columns = "n.id, n.kind, n.title, n.folder_id, n.sync_mode, n.published, n.published_at, n.favorite, n.created_at, n.updated_at, n.preview, n.search_text";
         const withSnippets = (rows: Record<string, any>[]) => rows.map(({ search_text, ...row }) => ({
             ...row,
-            preview: searchSnippet(String(search_text || ""), terms) ?? row.preview,
+            preview: row.kind === "artifact" ? "" : searchSnippet(String(search_text || ""), terms) ?? row.preview,
         }));
 
-        const scope = only ? ` AND n.id IN (${only.map(() => "?").join(",")})` : "";
-        const scopeArgs = only ?? [];
+        let scope = only ? ` AND n.id IN (${only.map(() => "?").join(",")})` : "";
+        const scopeArgs: (string | number | null)[] = [...only ?? []];
+        if (folder !== undefined) {
+            scope += " AND n.folder_id IS ?";
+            scopeArgs.push(folder);
+        }
+        if (after !== undefined) {
+            scope += " AND n.updated_at > ?";
+            scopeArgs.push(after);
+        }
         const useFts = terms.every((t) => [...t].length >= 3);
         if (useFts) {
             const match = terms.map((t) => `"${t.replace(/"/g, '""')}"`).join(" AND ");
@@ -1816,7 +1850,7 @@ export class UserNotesService {
     }
 
     folderNotes(folderId: string): Record<string, any>[] {
-        return this.sql.exec("SELECT id, title, preview, folder_id, created_at, updated_at FROM notes WHERE folder_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC", folderId).toArray();
+        return this.sql.exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, created_at, updated_at FROM notes WHERE folder_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC", folderId).toArray();
     }
 
     notePreview(noteId: string): string {
@@ -1836,7 +1870,7 @@ export class UserNotesService {
 
     getNoteMeta(noteId: string): Record<string, any> | null {
         const rows = this.sql.exec(
-            "SELECT id, title, published, folder_id, sync_mode, favorite, yjs_initialized_at, created_at, updated_at FROM notes WHERE id = ? AND deleted_at IS NULL",
+            "SELECT id, kind, title, published, folder_id, sync_mode, favorite, yjs_initialized_at, created_at, updated_at FROM notes WHERE id = ? AND deleted_at IS NULL",
             noteId
         ).toArray() as Record<string, any>[];
         return rows[0] ?? null;
@@ -1852,7 +1886,7 @@ export class UserNotesService {
 
     private getNote(id: string) {
         const rows = this.sql
-            .exec("SELECT id, title, preview, content, folder_id, sync_mode, published, published_at, published_title, favorite, deleted_at, created_at, updated_at FROM notes WHERE id = ?", id)
+            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, content, folder_id, sync_mode, published, published_at, published_title, favorite, deleted_at, created_at, updated_at FROM notes WHERE id = ?", id)
             .toArray();
         return rows[0] || null;
     }

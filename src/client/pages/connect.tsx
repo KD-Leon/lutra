@@ -1,15 +1,16 @@
 import { usePageTitle } from "@/lib/use-page-title";
 import { useEffect, useState, type ReactNode } from "react";
 import { Check, Loader2, X } from "lucide-react";
-import { LutraDialog } from "@/components/lutra-credentials";
+import { InlineSignIn } from "@/components/auth-section";
 import { useAuth } from "@/context/auth-context";
 import { useT } from "@/i18n";
 import { apiUrl } from "@/lib/cloud-config";
 
 type Details = {
+    folders: { id: string; name: string }[];
     client: string;
     host: string | null;
-    account: { name: string; number: string | null; email: string | null; temporary: boolean; notes: number };
+    account: { name: string; email: string | null; temporary: boolean; notes: number };
 };
 type State = "loading" | "ready" | "sending" | "allowed" | "denied" | "invalid" | "failed";
 
@@ -18,8 +19,12 @@ export function ConnectPage() {
     const { user, loading } = useAuth();
     const [details, setDetails] = useState<Details | null>(null);
     const [state, setState] = useState<State>("loading");
-    const [loggingIn, setLoggingIn] = useState(false);
     const [attempt, setAttempt] = useState(0);
+    const [folderId, setFolderId] = useState("");
+    const [canShare, setCanShare] = useState(false);
+    const [canUpload, setCanUpload] = useState(false);
+    const [canCreate, setCanCreate] = useState(true);
+    const [canCreateFolder, setCanCreateFolder] = useState(false);
     const [canEdit, setCanEdit] = useState(false);
     usePageTitle(details ? t("connect.title", { client: details.client }) : undefined);
     const endpoint = apiUrl(`/api/ai/authorize${window.location.search}`);
@@ -38,7 +43,11 @@ export function ConnectPage() {
                 if (!res.ok) throw new Error(String(res.status));
                 const next = await res.json() as Details;
                 setDetails(next);
-                setCanEdit(!next.host);
+                setFolderId("");
+                setCanCreate(true);
+                setCanEdit(false);
+                setCanUpload(false);
+                setCanCreateFolder(false);
                 setState("ready");
             })
             .catch(() => { if (!controller.signal.aborted) setState("failed"); });
@@ -49,7 +58,7 @@ export function ConnectPage() {
         setState("sending");
         try {
             const res = await fetch(endpoint, {
-                method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approve, canEdit }),
+                method: "POST", credentials: "include", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ approve, canEdit, canCreate, canCreateFolder, canUpload, canShare, folderId: folderId || null }),
             });
             if (res.status === 400) return setState("invalid");
             if (!res.ok) throw new Error(String(res.status));
@@ -96,43 +105,44 @@ export function ConnectPage() {
                     <div className="min-w-0 wrap-anywhere">
                         <p className="text-[13px] font-medium text-[var(--color-ink)]">{account.name}</p>
                         <p className="text-[12px] text-[var(--color-ink-muted)]">
-                            {account.temporary ? t("connect.temporary") : account.number ?? account.email} · {t("connect.noteCount", { count: account.notes })}
+                            {account.temporary ? t("connect.temporary") : account.email ?? account.name} · {t("connect.noteCount", { count: account.notes })}
                         </p>
                     </div>
-                    {account.temporary && (
-                        <button type="button" onClick={() => setLoggingIn(true)} className="ui-btn ui-btn-sm ui-btn-secondary shrink-0">
-                            {t("auth.lutra.login")}
-                        </button>
-                    )}
+                    {account.temporary && <InlineSignIn />}
                 </div>
                 {account.notes === 0 && <p role="status" className="mt-2 text-[12.5px] leading-relaxed text-amber-700 dark:text-amber-400">{t("connect.empty")}</p>}
             </div>
 
             <div className="mt-3.5 border-t border-[var(--color-border-warm)] pt-3.5 text-[13px] leading-relaxed text-[var(--color-ink)]">
                 <h2 className={labelClass}>{t("connect.can")}</h2>
-                <ul className="mt-1.5 space-y-1">
-                    {[t("connect.canRead"), t("connect.canCreate")].map(item => (
-                        <li key={item} className="flex gap-2"><Check size={14} aria-hidden className="mt-[3px] shrink-0 text-[var(--color-ink-muted)]" />{item}</li>
-                    ))}
-                </ul>
-                <div className="mt-2.5 flex items-start gap-3 rounded-[8px] border border-[var(--color-border-warm)] bg-[var(--color-paper)] px-2.5 py-2">
-                    <label htmlFor="connect-can-edit" className="min-w-0 flex-1 cursor-pointer">
-                        <span id="connect-can-edit-label" className="block font-medium leading-snug">{t("connect.canEdit")}</span>
-                        <span id="connect-can-edit-hint" className="mt-0.5 block text-[12px] leading-normal text-pretty text-[var(--color-ink-muted)]">{t("connect.canEditHint")}</span>
+                <p className="mt-1.5 flex gap-2"><Check size={14} aria-hidden className="shrink-0" />{t(folderId ? "connect.readFolder" : "connect.canRead")}</p>
+                {!!details.folders?.length && (
+                    <label className="mt-2 flex items-center justify-between gap-2">
+                        {t("connect.accessScope")}
+                        <select className="ui-btn ui-btn-sm ui-btn-secondary ui-btn-field max-w-2/3" value={folderId} disabled={state === "sending"}
+                            onChange={event => setFolderId(event.target.value)}>
+                            <option value="">{t("connect.allNotes")}</option>
+                            {details.folders.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
+                        </select>
                     </label>
-                    <button
-                        id="connect-can-edit"
-                        type="button"
-                        role="switch"
-                        aria-checked={canEdit}
-                        aria-labelledby="connect-can-edit-label"
-                        aria-describedby="connect-can-edit-hint"
-                        disabled={state === "sending"}
-                        onClick={() => setCanEdit(value => !value)}
-                        className="ui-switch mt-0.5"
-                    >
-                        <span aria-hidden />
-                    </button>
+                )}
+                <div className="mt-2.5 grid gap-3 rounded-[8px] border border-[var(--color-border-warm)] bg-[var(--color-paper)] px-2.5 py-2">
+                    {([
+                        ["connect.canCreate", canCreate, setCanCreate],
+                        ["connect.folderShort", canCreateFolder, setCanCreateFolder],
+                        ["connect.uploadShort", canUpload, setCanUpload],
+                        ["connect.shareShort", canShare, setCanShare],
+                        ["connect.canEdit", canEdit, setCanEdit],
+                    ] as const).filter(([key]) => !folderId || key !== "connect.folderShort").map(([key, checked, change]) => (
+                        <label key={key} className="flex cursor-pointer items-center gap-3">
+                            <span className="min-w-0 flex-1 font-medium leading-snug">{t(key)}</span>
+                            <button type="button" role="switch" aria-label={t(key)} aria-checked={checked}
+                                disabled={state === "sending"} onClick={() => change(value => !value)} className="ui-switch">
+                                <span aria-hidden />
+                            </button>
+                        </label>
+                    ))}
+                    {canEdit && <p className="text-[12px] leading-normal text-pretty text-[var(--color-ink-muted)]">{t("connect.canEditHint")}</p>}
                 </div>
                 <p className="mt-2.5 flex gap-2 text-[var(--color-ink-muted)]"><X size={14} aria-hidden className="mt-[3px] shrink-0" />{t("connect.cannot")}</p>
                 <p className="mt-2 text-[12px] leading-normal text-pretty text-[var(--color-ink-muted)]">{t("connect.privacy")}</p>
@@ -146,7 +156,6 @@ export function ConnectPage() {
                     {t("connect.allow")}
                 </button>
             </div>
-            {loggingIn && <LutraDialog mode="login" temporary onClose={() => setLoggingIn(false)} />}
         </Shell>
     );
 }

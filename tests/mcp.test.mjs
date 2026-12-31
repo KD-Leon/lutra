@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { BlockNoteEditor } from '@blocknote/core';
 import Database from 'better-sqlite3';
+import sharp from 'sharp';
 import * as Y from 'yjs';
 import { markdownToNoteContent } from '../src/lib/markdown-note.ts';
 import { noteContentToMarkdown } from '../src/lib/note-export.ts';
@@ -47,8 +48,8 @@ async function fixture(t) {
         return { client, verifier, query };
     }
     const page = (method, query, cookie, payload, headers) => send(method, `/api/ai/authorize?${new URLSearchParams(query)}`, { cookie, payload, headers });
-    async function approve(user, flow, canEdit = false) {
-        const { redirect } = (await page('POST', flow.query, user.cookie, { approve: true, canEdit })).json();
+    async function approve(user, flow, canEdit = false, permissions = {}) {
+        const { redirect } = (await page('POST', flow.query, user.cookie, { approve: true, canEdit, ...permissions })).json();
         return { grant_type: 'authorization_code', code: new URL(redirect).searchParams.get('code'), client_id: flow.client.client_id, redirect_uri: flow.query.redirect_uri, code_verifier: flow.verifier };
     }
     async function connect(user, canEdit = false) {
@@ -79,7 +80,7 @@ test('an AI tool can discover, connect, then search, read and create notes', asy
     const { access_token } = await connect(owner);
     assert.equal((await mcp(access_token, 'initialize', { protocolVersion: '2025-06-18' })).json().result.protocolVersion, '2025-06-18');
     assert.equal((await mcp(access_token, 'notifications/initialized')).statusCode, 202);
-    assert.deepEqual((await mcp(access_token, 'tools/list')).json().result.tools.map(item => item.name), ['list_folders', 'search_notes', 'read_note', 'create_note']);
+    assert.deepEqual((await mcp(access_token, 'tools/list')).json().result.tools.map(item => item.name), ['list_folders', 'list_notes', 'search_notes', 'read_note', 'create_note', 'list_artifacts', 'get_artifact', 'create_artifact']);
 
     const created = await tool(access_token, 'create_note', { title: '周报', markdown: '本周完成 **登录** 功能。' });
     assert.equal(created.url, `${origin}/note/${created.id}`);
@@ -108,7 +109,7 @@ test('an AI tool allowed to edit changes only the passages it touches', async t 
     const owner = await guest();
     const limited = await connect(owner);
     const { access_token } = await connect(owner, true);
-    assert.deepEqual((await mcp(access_token, 'tools/list')).json().result.tools.map(item => item.name), ['list_folders', 'search_notes', 'read_note', 'create_note', 'update_note']);
+    assert.deepEqual((await mcp(access_token, 'tools/list')).json().result.tools.map(item => item.name), ['list_folders', 'list_notes', 'search_notes', 'read_note', 'create_note', 'list_artifacts', 'get_artifact', 'create_artifact', 'update_artifact', 'update_note']);
     assert.equal((await mcp(limited.access_token, 'tools/call', { name: 'update_note', arguments: {} })).json().error.code, -32602);
 
     const block = (id, inner) => ({ type: 'blockContainer', attrs: { id }, content: [inner] });
@@ -307,4 +308,182 @@ test('AI tools can find and file notes by folder', async t => {
     assert.equal(moved.changed, true);
     const both = await tool(access_token, 'update_note', { id: filed.id, revision: moved.revision, folder: 'Work', append: 'Done' });
     assert.equal(both.folder, 'Work');
+});
+
+test('connection permissions and folder pagination apply on every MCP request', async t => {
+    const { send, guest, connect, mcp, tool } = await fixture(t);
+    const owner = await guest();
+    const { access_token: access } = await connect(owner);
+    const [{ id }] = (await send('GET', '/api/ai/connections', { cookie: owner.cookie })).json();
+    const change = async payload => assert.equal((await send('PATCH', '/api/ai/connections/' + id, { cookie: owner.cookie, payload })).statusCode, 200);
+    const denied = async name => assert.equal((await mcp(access, 'tools/call', { name, arguments: {} })).json().error.code, -32602);
+    await denied('create_folder');
+    await change({ canCreateFolder: true });
+    const folder = (await tool(access, 'create_folder', { name: '资料' })).id;
+    assert.ok(folder);
+    const ids = [];
+    for (const title of ['甲', '乙', '丙']) ids.push((await tool(access, 'create_note', { folder, title, markdown: '正文' })).id);
+    const first = await tool(access, 'list_notes', { folder, limit: 2 });
+    assert.ok(first.next_cursor);
+    const last = await tool(access, 'list_notes', { folder, limit: 2, cursor: first.next_cursor });
+    assert.equal(last.next_cursor, null);
+    assert.deepEqual([...first.notes, ...last.notes].map(n => n.id).sort(), ids.sort());
+    await change({ canCreate: false, canCreateFolder: false });
+    await denied('create_note');
+    await denied('create_folder');
+    assert.ok(!(await mcp(access, 'tools/list')).json().result.tools.some(item => item.name.startsWith('create_')));
+});
+
+test('OAuth can start read-only or allow folder creation independently', async t => {
+    const { guest, request, approve, token, mcp } = await fixture(t);
+    const user = await guest();
+    for (const canCreateFolder of [false, true]) {
+        const grant = await approve(user, await request(), false, { canCreate: false, canCreateFolder });
+        const { access_token } = (await token(grant)).json();
+        const { tools } = (await mcp(access_token, 'tools/list')).json().result;
+        assert.equal(tools.some(tool => tool.name === 'create_note'), false);
+        assert.equal(tools.some(tool => tool.name === 'create_folder'), canCreateFolder);
+    }
+});
+
+test('recent MCP activity is bounded and excludes note data', async t => {
+    const { guest, send, connect, tool } = await fixture(t);
+    const user = await guest();
+    const { access_token } = await connect(user);
+    for (let i = 0; i < 11; i++) await tool(access_token, 'search_notes', { query: 'private phrase' });
+    await tool(access_token, 'read_note', { id: 'missing' });
+    const [connection] = (await send('GET', '/api/ai/connections', { cookie: user.cookie })).json();
+    assert.equal(connection.activity.length, 10);
+    assert.equal(connection.activity[0].tool, 'read_note');
+    assert.equal(connection.activity[0].ok, false);
+    assert.equal(connection.activity[1].ok, true);
+    assert.doesNotMatch(JSON.stringify(connection.activity), /private phrase|missing/);
+});
+
+test('HTML notes preserve source and require a fresh revision on replacement', async t => {
+    const { guest, connect, tool } = await fixture(t);
+    const { access_token } = await connect(await guest(), true);
+    const html = '<h1>例子</h1>\n<pre>```</pre>';
+    const { id } = await tool(access_token, 'create_note', { title: 'HTML', html });
+    const note = await tool(access_token, 'read_note', { id });
+    assert.ok(note.markdown.includes(html));
+    const change = { id, revision: note.revision, html: '<p>新版本</p>' };
+    assert.equal((await tool(access_token, 'update_note', change)).changed, true);
+    assert.match((await tool(access_token, 'read_note', { id })).markdown, /<p>新版本<\/p>/);
+    assert.match((await tool(access_token, 'update_note', change)).error, /changed/);
+    assert.ok((await tool(access_token, 'create_note', { title: 'HTML', markdown: 'a', html })).error);
+});
+
+test('image uploads require consent and embed private media in new notes', async t => {
+    const { guest, request, approve, token, mcp, tool, send } = await fixture(t);
+    const user = await guest();
+    const grant = await approve(user, await request(), true, { canUpload: true });
+    const { access_token } = (await token(grant)).json();
+    const png = await sharp({ create: { width: 40, height: 30, channels: 3, background: 'teal' } }).png().toBuffer();
+    const image = await tool(access_token, 'upload_image', { base64: png.toString('base64') });
+    assert.equal((await send('GET', image.url, { cookie: user.cookie })).statusCode, 200);
+    const note = await tool(access_token, 'create_note', { title: 'Photo', markdown: '![Photo](' + image.url + ')' });
+    const first = await tool(access_token, 'read_note', { id: note.id });
+    assert.ok(first.markdown.includes(image.url));
+    const example = await tool(access_token, 'create_note', { title: 'Example', html: '<code>/api/media/00000000-0000-0000-0000-000000000000/file</code>' });
+    assert.ok(example.id);
+    const target = await tool(access_token, 'create_note', { title: 'Append', markdown: 'Text' });
+    const { revision } = await tool(access_token, 'read_note', { id: target.id });
+    await tool(access_token, 'update_note', { id: target.id, revision, append: image.markdown });
+    assert.ok((await tool(access_token, 'read_note', { id: target.id })).markdown.includes(image.url));
+    const [connection] = (await send('GET', '/api/ai/connections', { cookie: user.cookie })).json();
+    await send('PATCH', '/api/ai/connections/' + connection.id, { cookie: user.cookie, payload: { canUpload: false } });
+    assert.equal((await mcp(access_token, 'tools/call', { name: 'upload_image', arguments: {} })).json().error.code, -32602);
+});
+
+test('folder-only consent limits discovery, reads, edits, moves and new notes', async t => {
+    const { guest, request, approve, token, send, connect, tool, mcp } = await fixture(t);
+    const user = await guest();
+    const owner = (await connect(user)).access_token;
+    await send('POST', '/api/folders', { cookie: user.cookie, payload: { id: 'selected', name: 'Selected' } });
+    const outside = await tool(owner, 'create_note', { title: 'outside', markdown: 'secret' });
+    const { revision } = await tool(owner, 'read_note', outside);
+    const grant = await approve(user, await request(), true, { folderId: 'selected', canCreateFolder: true, canShare: true });
+    const access = (await token(grant)).json().access_token;
+    assert.ok((await tool(access, 'read_note', outside)).error);
+    assert.ok((await tool(access, 'create_share_link', { id: outside.id })).error);
+    const work = await tool(owner, 'create_artifact', { title: 'private', html: '<p>test</p>' });
+    assert.ok((await tool(access, 'get_artifact', { id: work.id })).error);
+    assert.deepEqual((await tool(access, 'list_artifacts', {})).artifacts, []);
+    assert.ok((await tool(access, 'update_note', { id: outside.id, revision, append: 'no' })).error);
+    assert.equal((await tool(access, 'list_folders', {})).uncategorized_notes, 0);
+    assert.equal((await tool(access, 'search_notes', { query: 'secret' })).notes.length, 0);
+    const inside = await tool(access, 'create_note', { title: 'inside', markdown: 'ok' });
+    assert.equal(inside.folder, 'Selected');
+    assert.deepEqual((await tool(access, 'list_notes', {})).notes.map(n => n.id), [inside.id]);
+    const note = await tool(access, 'read_note', inside);
+    assert.ok((await tool(access, 'update_note', { id: inside.id, revision: note.revision, folder: 'none' })).error);
+    assert.ok(!(await mcp(access, 'tools/list')).json().result.tools.some(item => item.name === 'create_folder'));
+    await send('DELETE', '/api/folders/selected', { cookie: user.cookie });
+    assert.ok((await tool(access, 'list_notes', {})).error);
+});
+
+test('folder search applies its scope before the result limit', async t => {
+    const { dir, guest, connect, send, tool } = await fixture(t);
+    const user = await guest();
+    await send('POST', '/api/folders', { cookie: user.cookie, payload: { id: 'research', name: 'Research' } });
+    const { access_token } = await connect(user);
+    const db = new Database(join(dir, 'users', user.id + '.db'));
+    try {
+        const insert = db.prepare('INSERT INTO notes(id, title, folder_id, updated_at) VALUES (?, ?, ?, ?)');
+        for (let i = 0; i < 101; i++) insert.run('outside' + i, '资料', null, 100 + i);
+        insert.run('inside', '资料', 'research', 1);
+    } finally {
+        db.close();
+    }
+    const result = await tool(access_token, 'search_notes', { query: '资料', folder: 'research' });
+    assert.deepEqual(result.notes.map(note => note.id), ['inside']);
+});
+
+test('artifact URLs, listing, revisions and history', async t => {
+    const { guest, connect, tool, send } = await fixture(t);
+    const user = await guest();
+    const { access_token: access } = await connect(user, true);
+    const ordinary = await tool(access, 'create_note', { title: 'Plan', markdown: 'keep' });
+    const html = '<h1>Spring</h1>';
+    const work = await tool(access, 'create_artifact', { title: 'Gallery', html });
+    assert.equal(work.url, origin + '/artifact/' + work.id);
+    const first = await tool(access, 'get_artifact', { id: work.url });
+    assert.equal(first.html, html);
+    assert.ok((await tool(access, 'get_artifact', { id: ordinary.id })).error);
+    const update = { id: work.id, revision: first.revision, html: '<h1>Summer</h1>' };
+    assert.equal((await tool(access, 'update_artifact', update)).url, work.url);
+    assert.match((await tool(access, 'update_artifact', update)).error, /changed/);
+    assert.deepEqual((await tool(access, 'list_artifacts', {})).artifacts.map(x => x.id), [work.id]);
+    const search = await tool(access, 'search_notes', { query: 'Gallery' });
+    assert.equal(search.notes[0].url, work.url);
+    assert.equal(search.notes[0].preview, '');
+    const path = '/api/notes/' + work.id + '/history';
+    const backup = (await send('GET', path, { cookie: user.cookie })).json().find(x => x.kind === 'backup');
+    assert.equal((await send('POST', path + '/restore', { cookie: user.cookie, payload: { version_id: backup.id } })).statusCode, 200);
+    assert.equal((await tool(access, 'get_artifact', { id: work.id })).html, html);
+});
+
+test('sharing requires consent and only manages links on the selected document', async t => {
+    const { guest, request, approve, token, send, tool, mcp, connect } = await fixture(t);
+    const user = await guest();
+    const { access_token: basic } = await connect(user);
+    const work = await tool(basic, 'create_artifact', { title: 'Page', html: '<p>Hello</p>' });
+    const other = await tool(basic, 'create_note', { title: 'Other', markdown: 'Body' });
+    const args = { id: work.id };
+    const call = { name: 'create_share_link', arguments: args };
+    assert.ok((await mcp(basic, 'tools/call', call)).json().error);
+    const { access_token: access } = (await token(await approve(user, await request(), false, { canShare: true }))).json();
+    const link = await tool(access, call.name, args);
+    assert.equal(link.permission, 'view');
+    assert.ok(link.expires_at);
+    assert.equal((await tool(access, 'list_share_links', args)).links[0].url, link.url);
+    const change = { ...args, link_id: link.link_id, permission: 'comment', expires_in: 3600 };
+    assert.ok((await tool(access, 'update_share_link', { ...change, id: other.id })).error);
+    assert.equal((await tool(access, 'update_share_link', change)).permission, 'comment');
+    assert.ok((await tool(access, 'revoke_share_link', { ...args, link_id: link.link_id })).revoked);
+    assert.deepEqual((await tool(access, 'list_share_links', args)).links, []);
+    const list = (await send('GET', '/api/ai/connections', { cookie: user.cookie })).json();
+    await send('PATCH', '/api/ai/connections/' + list.find(c => c.canShare).id, { cookie: user.cookie, payload: { canShare: false } });
+    assert.ok((await mcp(access, 'tools/call', call)).json().error);
 });

@@ -183,6 +183,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
     const [editorKey, setEditorKey] = useState(0);
     const [noteState, setNoteState] = useState<"checking" | "ready" | "not-found" | "failed">("checking");
     const [noteMeta, setNoteMeta] = useState<Partial<Note> | null>(null);
+    const [titleSlot, setTitleSlot] = useState<HTMLSpanElement | null>(null);
     const [liveTitle, setLiveTitle] = useState<string | undefined>(undefined);
     const [accessRevoked, setAccessRevoked] = useState(false);
     const [openComments, setOpenComments] = useState(0);
@@ -478,9 +479,10 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                                     <span className="text-[var(--color-ink-muted)]/40">/</span>
                                 </>
                             )}
+                            {noteMeta?.kind === "artifact" && canEdit && !accessRevoked ? <span ref={setTitleSlot} className="min-w-0" /> :
                             <span className={`max-w-[360px] truncate ${!isDefaultNoteTitle(noteTitle) ? "font-medium text-[var(--color-ink-muted)]" : "text-[var(--color-ink-muted)]"}`}>
                                 {isDefaultNoteTitle(noteTitle) ? t("common.untitled") : noteTitle!.trim()}
-                            </span>
+                            </span>}
                         </div>
                     </div>
                 )}
@@ -661,6 +663,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                             folderId={folderId}
                             saveGuardRef={saveGuardRef}
                             initialMeta={noteMeta}
+                            titleSlot={titleSlot}
                             onContentReset={handleContentReset}
                             onCollaboratorsChange={setCollaborators}
                             onAccessRevoked={handleAccessRevoked}

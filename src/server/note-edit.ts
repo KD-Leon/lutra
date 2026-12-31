@@ -1,4 +1,4 @@
-import { markdownChunks, markdownToBlocks } from "../lib/markdown-note";
+import { type KnownImages, markdownChunks, markdownToBlocks } from "../lib/markdown-note";
 import { noteMarkdownBlocks } from "../lib/note-export";
 
 type Node = { type?: string; attrs?: Record<string, any>; text?: string; content?: Node[] };
@@ -38,13 +38,13 @@ function keepStyle(previous: Node, next: Node) {
  * Blocks whose Markdown is untouched are left alone, so comments, colors and
  * images in them survive the edit.
  */
-export function planBodyEdit(items: Node[], next: string): BlockSplice[] {
+export function planBodyEdit(items: Node[], next: string, uploaded?: KnownImages): BlockSplice[] {
     const { markdown, spans } = noteMarkdownBlocks(items);
     const target = next.replace(/\r\n?/g, "\n").trim();
     if (target === markdown) return [];
 
     const old = spans.flatMap((span, index) => span ? [{ index, text: markdown.slice(span.start, span.end).trim() }] : []);
-    const images = collectImages(items) as Map<string, any>;
+    const images = collectImages(items, new Map<string, Node>(uploaded)) as KnownImages;
 
     // Chunks of the new body, merging those that together form one old block,
     // such as an image with its caption or a paragraph with nested children.

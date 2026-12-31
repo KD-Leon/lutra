@@ -61,14 +61,6 @@ export class SocketHub {
         }
     }
 
-    revokeUser(userId: string) {
-        for (const [ws, meta] of this.sockets) {
-            if (meta.userId !== userId) continue;
-            meta.permission = "revoked";
-            try { ws.close(1001, "password-reset"); } catch {}
-        }
-    }
-
     closeAll(code: number, reason: string) {
         for (const ws of this.all()) {
             try { ws.close(code, reason); } catch {}

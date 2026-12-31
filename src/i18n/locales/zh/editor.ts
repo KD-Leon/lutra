@@ -25,6 +25,7 @@ export default {
 	underline: "下划线",
 	strike: "删除线",
 	code: "代码",
+	htmlPreview: "预览 HTML",
 	plainText: "纯文本",
 	codeLanguage: "代码语言",
 	wordCount: "{words} 字",
