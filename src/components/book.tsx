@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useRef, useState, type CSSProperties,
 import { BookOpenCheck, Ellipsis, MessageSquare, Star, Users, X } from "lucide-react";
 import { toast } from "sonner";
 import type { Folder as NoteFolder, Note } from "@/lib/adapter";
+import { ArtifactPaper } from "./artifact-preview";
 import { useAdapter } from "@/context/adapter-context";
 import { useLanguage, useT } from "@/i18n";
 import { formatShortDate } from "@/lib/date-utils";
@@ -33,6 +34,31 @@ function setTilt(el: HTMLButtonElement, clientX: number, clientY: number) {
     el.style.setProperty("--glint", `${(x * 70).toFixed(1)}%`);
 }
 
+function ArtifactCover({ id, title }: { id: string; title: string }) {
+    const adapter = useAdapter();
+    const ref = useRef<HTMLSpanElement>(null);
+    const [html, setHtml] = useState("");
+    useEffect(() => {
+        let live = true;
+        const observer = new IntersectionObserver(([entry]) => {
+            if (!entry?.isIntersecting) return;
+            observer.disconnect();
+            adapter.getNote(id).then(note => {
+                if (!live || !note?.content) return;
+                const block = JSON.parse(note.content).content?.[0]?.content?.[0]?.content?.[0];
+                if (block?.attrs?.language === "html") setHtml(block.content?.[0]?.text ?? "");
+            }).catch(() => { if (live) setHtml(""); });
+        });
+        observer.observe(ref.current!);
+        return () => { live = false; observer.disconnect(); };
+    }, [adapter, id]);
+    return <span ref={ref} inert className="pointer-events-none absolute inset-0 overflow-hidden bg-white">
+        <span className="block h-[500%] w-[500%] origin-top-left scale-[0.2]">
+            {html && <ArtifactPaper source={html} title={title} />}
+        </span>
+    </span>;
+}
+
 export function Book({ note, index, selected, folder, shared, storageKey, edition, onOpen, onChoose, prefetch, style }: {
     note: Note; index: number; selected: boolean; folder?: NoteFolder; shared: boolean;
     storageKey: string; edition?: Edition; onOpen: () => void; onChoose: () => void; prefetch: () => void; style: CSSProperties;
@@ -62,7 +88,8 @@ export function Book({ note, index, selected, folder, shared, storageKey, editio
         });
     }
     const title = isDefaultNoteTitle(note.title) ? t("common.untitled") : note.title.trim();
-    const preview = note.preview?.trim();
+    const thumbnail = note.kind === "artifact" && !choice;
+    const preview = note.kind === "artifact" ? undefined : note.preview?.trim();
     const size = details?.size ?? preview?.length ?? 0;
     const depth = size > 3500 ? 4 : size > 500 ? 3 : size > 100 ? 2 : size > 12 ? 1 : 0;
     return (
@@ -70,17 +97,17 @@ export function Book({ note, index, selected, folder, shared, storageKey, editio
             <button type="button" className="note-card" data-note-index={index} data-note-id={note.id}
                 aria-label={title} data-selected={selected || undefined} data-depth={depth} data-preview={preview ? "" : undefined}
                 {...noteDragProps(note.id)} onFocus={prefetch} onMouseEnter={prefetch} onPointerMove={move} onPointerLeave={stopTilt} onClick={onOpen}>
-                <BookVolume cover={cover} title={title} preview={preview} tabs={<>
+                <BookVolume cover={cover} title={thumbnail ? "" : title} preview={preview} tabs={<>
                     {shared && <span className="book-tab book-shared" aria-label={t("sidebar.sharedByMe")}><Users size={12} /></span>}
                     {!!details?.comments && <span className="book-tab book-comments" aria-label={t("home.cover.comments")}><MessageSquare size={12} /></span>}
                 </>} badges={<>
                     {!!note.published && <span className="book-seal" aria-label={t("sidebar.published")}><BookOpenCheck size={15} /></span>}
                     {!!note.favorite && <span className="book-ribbon" aria-label={t("sidebar.favorite")}><Star size={10} fill="currentColor" /></span>}
                 </>}>
-                    <CoverArt key={cover} cover={cover} />
+                    {thumbnail ? <ArtifactCover key={note.updated_at} id={note.id} title={title} /> : <CoverArt key={cover} cover={cover} />}
                 </BookVolume>
                 <span className="book-meta">
-                    <span className="shrink-0 tabular-nums">{formatShortDate(note.updated_at, language)}</span>
+                    {thumbnail ? <span className="truncate">{title}</span> : <span className="shrink-0 tabular-nums">{formatShortDate(note.updated_at, language)}</span>}
                     {folder && <><span className="shrink-0" style={{ color: folder.color }}><FolderIcon name={folder.icon} size={12} /></span>
                         <span className="truncate">{folder.name}</span></>}
                 </span>

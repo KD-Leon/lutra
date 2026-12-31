@@ -13,6 +13,7 @@ import { apiUrl } from "@/lib/cloud-config";
 import { WifiOff } from "lucide-react";
 import { UnavailableState } from "@/components/unavailable-state";
 import { NoteWorkspace } from "./note";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
 
 export function SharedResolvePage() {
     const { token } = useParams<{ token: string }>();
@@ -157,9 +158,5 @@ function SharedDocument({ token }: { token?: string }) {
         );
     }
 
-    return (
-        <div className="min-h-dvh flex items-center justify-center bg-[var(--color-paper)]">
-            <p role="status" className="text-[13px] text-[var(--color-ink-muted)]">{t("share.openingSharedNote")}</p>
-        </div>
-    );
+    return <LoadingSkeleton label={t("share.openingSharedNote")} />;
 }

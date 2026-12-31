@@ -1,7 +1,7 @@
 // Server-side HTML rendering for public pages — no React, no JS needed for readers
 
 import { countWords, DEFAULT_NOTE_TITLE, getEntityBlockTexts, isDefaultNoteTitle } from "../lib/note-preview";
-import { lutraAvatar } from "../lib/lutra-account";
+import { lutraAvatar } from "../lib/account-profile";
 import { DARK_NOTE_COLORS_CSS, renderContentHtml, resolvePublicImageSrc } from "../lib/content-html";
 import { mediaThumbnailUrl } from "../lib/media-image";
 import { languageLocales, translate, type Language, type TranslationKey, type TranslationParams } from "../i18n/translate";

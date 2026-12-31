@@ -76,7 +76,7 @@ export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose
             <fieldset>
                 <legend className={labelClassName}>{t("sidebar.folderIcon")}</legend>
                 <button ref={iconButtonRef} type="button" onClick={() => setIconPickerOpen(true)} aria-haspopup="dialog" aria-expanded={iconPickerOpen} aria-label={t("sidebar.selectedIcon", { name: icon })}
-                    className="ui-btn ui-btn-secondary group h-8 w-full justify-start gap-2 px-1.5 font-normal aria-expanded:border-[var(--color-accent)]">
+                    className="ui-btn ui-btn-secondary ui-btn-field group h-8 w-full justify-start gap-2 px-1.5 font-normal aria-expanded:border-[var(--color-accent)]">
                     <span className="ui-tile size-5 rounded-[5px]" style={{ color, background: `color-mix(in srgb, ${color} 12%, transparent)` }}><FolderIcon name={icon} size={13} /></span>
                     <span className="flex-1 truncate text-left">{t("sidebar.chooseIcon")}</span>
                     <ChevronRight size={14} aria-hidden="true" className="text-[var(--color-ink-muted)] motion-safe:transition-transform group-hover:translate-x-0.5" />

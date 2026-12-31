@@ -15,6 +15,7 @@ export function Dialog({
     panelClassName = "",
     align = "center",
     instant = false,
+    variant = "default",
     title,
     children,
 }: {
@@ -24,6 +25,7 @@ export function Dialog({
     panelClassName?: string;
     align?: "center" | "top";
     instant?: boolean;
+    variant?: "default" | "preview";
     title?: string;
     children: ReactNode;
 }) {
@@ -47,10 +49,16 @@ export function Dialog({
                                 align === "top" ? "items-start pt-[14vh]" : "items-center"
                             }`}
                         >
-                            <RadixDialog.Content asChild forceMount onCloseAutoFocus={onCloseAutoFocus}>
+                            <RadixDialog.Content asChild forceMount onCloseAutoFocus={onCloseAutoFocus}
+                                onOpenAutoFocus={variant === "preview" ? event => {
+                                    if (event.target instanceof HTMLElement) {
+                                        event.preventDefault();
+                                        event.target.focus({ preventScroll: true });
+                                    }
+                                } : undefined}>
                                 <motion.div
                                     key="panel"
-                                    className={`pointer-events-auto bg-[var(--color-card)] border border-line rounded-[12px] shadow-[var(--shadow-floating)] outline-none ${panelClassName}`}
+                                    className={`pointer-events-auto outline-none ${variant === "preview" ? "overflow-hidden rounded-2xl bg-white" : "bg-[var(--color-card)] border border-line rounded-[12px] shadow-[var(--shadow-floating)]"} ${panelClassName}`}
                                     variants={instant ? undefined : dialogPanel}
                                     initial="hidden"
                                     animate="show"

@@ -3,6 +3,7 @@ import type { Folder } from "@/lib/adapter";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { FilePlus, FolderPlus, Moon, PanelLeft, X } from "lucide-react";
 import { Sidebar } from "./sidebar";
+import { LoadingSkeleton } from "./loading-skeleton";
 import { Dialog } from "./dialog";
 import { FolderCreateForm } from "./folder-create-form";
 import { CommandPalette } from "./command-palette";
@@ -111,7 +112,7 @@ function AppLayoutContent() {
                     </div>
                 )}
                 <div className="flex-1 min-h-0 overflow-y-auto">
-                    <Suspense fallback={<div className="min-h-full" aria-busy="true" />}>
+                    <Suspense fallback={<LoadingSkeleton variant={isNoteRoute || location.pathname.startsWith("/artifact/") ? "page" : "list"} />}>
                         <Outlet />
                     </Suspense>
                 </div>

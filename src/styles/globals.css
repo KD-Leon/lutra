@@ -9,6 +9,8 @@
     --font-editor: "Noto Sans SC", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
     --font-serif: Georgia, "Times New Roman", serif;
     --text-sidebar-row: 0.84375rem;
+    --text-account-name: 0.8125rem;
+    --text-account-hint: 0.6875rem;
     --color-paper: #F3F4F5;
     --color-ink: #1F2125;
     --color-ink-muted: #6B7078;
@@ -703,7 +705,7 @@ body {
         height: 30px;
         padding: 0 11px;
         border: 1px solid transparent;
-        border-radius: 7px;
+        border-radius: var(--radius-full);
         font-size: 13px;
         font-weight: 500;
         line-height: 1;
@@ -713,12 +715,17 @@ body {
     }
     .ui-btn:active:not(:disabled) { scale: 0.97; }
     .ui-btn:disabled { cursor: not-allowed; opacity: 0.45; }
-    .ui-btn-sm { height: 26px; padding: 0 9px; font-size: 12px; border-radius: 6px; }
+    .ui-btn-sm { height: 26px; padding: 0 9px; font-size: 12px; }
+    .ui-btn-field { border-radius: var(--radius-md); }
 
     .ui-btn-primary {
         background: var(--color-ink);
         color: var(--color-card);
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 1px 2px rgba(17, 19, 24, 0.2);
+    }
+    .ui-btn-pill {
+        height: calc(var(--spacing) * 8.5);
+        padding-inline: calc(var(--spacing) * 3.5);
     }
     .ui-btn-share {
         height: 2.125rem;
@@ -906,7 +913,7 @@ body {
         align-items: center;
         gap: 2px;
         padding: 2px;
-        border-radius: 8px;
+        border-radius: var(--radius-full);
         background: var(--ui-hover);
         box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--color-ink) 5%, transparent);
     }
@@ -917,15 +924,15 @@ body {
         gap: 5px;
         height: 24px;
         padding: 0 9px;
-        border-radius: 6px;
+        border-radius: var(--radius-full);
         color: var(--color-ink-muted);
         font-size: 12px;
         font-weight: 500;
         white-space: nowrap;
         transition: background-color 120ms ease, color 120ms ease, box-shadow 120ms ease;
     }
-    .ui-segmented-tabs { border-radius: var(--radius-full); padding: .1875rem; }
-    .ui-segmented-tabs > button { flex: 1; height: 1.75rem; border-radius: var(--radius-full); }
+    .ui-segmented-tabs { padding: .1875rem; }
+    .ui-segmented-tabs > button { flex: 1; height: 1.75rem; }
     .ui-segmented > button:is([aria-selected="true"], [aria-checked="true"], [aria-pressed="true"], [aria-current="page"]) {
         background: var(--color-card);
         color: var(--color-ink);

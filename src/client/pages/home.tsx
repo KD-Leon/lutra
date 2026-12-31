@@ -62,7 +62,7 @@ export function HomePage() {
         document.querySelector(`[data-note-index="${selectedIndex}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
     }, [selectedIndex]);
 
-    const openBook = (id: string) => turnBook(id, "open", () => navigate(`/note/${id}`, { state: { fromShelf: true } }));
+    const openBook = (id: string) => turnBook(id, "open", () => navigate(`/${notes.find(n => n.id === id)?.kind === "artifact" ? "artifact" : "note"}/${id}`, { state: { fromShelf: true } }));
     const layout = useLayoutControls();
     useHotkeys([
         { key: "n", handler: createAndNavigate },
@@ -109,7 +109,7 @@ export function HomePage() {
                 <div className={isFavoritesView ? "ui-page library-page" : "ui-page note-grid-page"}>
                     <header className="mb-4 flex items-start justify-between gap-3">
                         <div className="min-w-0 flex-1">
-                            <div className="group/title flex min-h-[30px] items-center gap-2">
+                            <div className="group/title flex min-h-8.5 items-center gap-2">
                                 {selectedFolder && (
                                     <span className="ui-tile size-6 rounded-md" style={{ color: selectedFolder.color, background: `color-mix(in srgb, ${selectedFolder.color} 12%, transparent)` }}>
                                         <FolderIcon name={selectedFolder.icon} size={14} />
@@ -163,7 +163,7 @@ export function HomePage() {
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
                             {sorted.length > 1 && (
-                                <div role="group" className="ui-segmented @max-lg:hidden">
+                                <div role="group" className="ui-segmented ui-segmented-tabs @max-lg:hidden">
                                     {(["recent", "created"] as const).map((mode) => (
                                         <button key={mode} type="button" aria-pressed={sortMode === mode} onClick={() => setSortMode(mode)}>
                                             {mode === "recent" ? t("home.recentlyModified") : t("home.dateCreated")}
@@ -171,7 +171,7 @@ export function HomePage() {
                                     ))}
                                 </div>
                             )}
-                            <button onClick={createAndNavigate} className="ui-btn ui-btn-primary pl-2.5">
+                            <button onClick={createAndNavigate} className="ui-btn ui-btn-primary ui-btn-pill">
                                 <Plus size={14} strokeWidth={2.2} />
                                 <span>{t("home.newNote")}</span>
                             </button>
@@ -179,7 +179,7 @@ export function HomePage() {
                     </header>
 
                     {sorted.length > 1 && (
-                        <div role="group" className="ui-segmented mb-3 @lg:hidden">
+                        <div role="group" className="ui-segmented ui-segmented-tabs mb-3 @lg:hidden">
                             {(["recent", "created"] as const).map((mode) => (
                                 <button key={mode} type="button" aria-pressed={sortMode === mode} onClick={() => setSortMode(mode)}>
                                     {mode === "recent" ? t("home.recentlyModified") : t("home.dateCreated")}
@@ -189,7 +189,7 @@ export function HomePage() {
                     )}
 
                     {isFavoritesView && sorted.length === 0 ? (
-                        loading ? <p role="status" className="py-24 text-center text-sm text-[var(--color-ink-muted)]">{t("common.loading")}</p>
+                        loading ? <NoteGridSkeleton />
                             : <LibraryEmpty icon={Star} title={t("sidebar.favoritesEmpty")} hint={t("sidebar.favoritesHint")} />
                     ) : loading && sorted.length === 0 ? (
                         <NoteGridSkeleton />

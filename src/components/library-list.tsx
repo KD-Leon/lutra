@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
-import { Loader2, type LucideIcon } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+import { LoadingSkeleton } from "./loading-skeleton";
 import { useT } from "@/i18n";
 import { usePageTitle } from "@/lib/use-page-title";
 import { noteDragProps } from "@/lib/note-drag";
@@ -33,7 +34,7 @@ export function LibraryList({ title, description, status, count, empty, icon: Ic
             </header>
             {description && <p className="-mt-2 mb-4 text-xs text-[var(--color-ink-muted)]">{description}</p>}
             {status === "loading" ? (
-                <p role="status" className="flex items-center justify-center gap-2 py-24 text-[13px] text-[var(--color-ink-muted)]"><Loader2 size={14} className="motion-safe:animate-spin" />{t("common.loading")}</p>
+                <LoadingSkeleton variant="list" />
             ) : status === "error" ? (
                 <div role="alert" className="py-24 text-center text-[13px]">
                     <p className="mb-3 text-[var(--color-ink-muted)]">{t("home.loadFailed")}</p>

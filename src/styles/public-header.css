@@ -1,0 +1,52 @@
+.public-page {
+    --release-header: clamp(3.6rem, 10dvh, 6rem);
+    padding-top: env(safe-area-inset-top);
+}
+.public-header {
+    display: flex;
+    align-items: center;
+    gap: clamp(.8rem, 2vw, 2rem);
+    height: var(--release-header);
+    padding-inline: 4vw;
+    font-size: var(--text-sm);
+    color: var(--color-ink-muted);
+    background: var(--color-card);
+    position: sticky;
+    top: 0;
+    z-index: 20;
+}
+.public-header :is(a, button) {
+    display: flex;
+    align-items: center;
+    gap: .5em;
+    min-height: 2.5rem;
+    font-weight: 550;
+    cursor: pointer;
+    white-space: nowrap;
+}
+.public-header svg { width: 1.2em; height: 1.2em; }
+.public-header :is(a, button):hover, .public-header [aria-current] { color: var(--color-ink); }
+.public-header [aria-current]:not(.public-brand) { font-weight: 700; }
+.public-header .public-brand {
+    margin-right: auto;
+    gap: .32em;
+    color: var(--color-ink);
+    font-size: var(--text-2xl);
+    letter-spacing: -.05em;
+    font-weight: 750;
+}
+.public-header .public-open, .public-header .public-open:hover {
+    background: var(--color-ink);
+    color: var(--color-card);
+    border-radius: var(--radius-full);
+    padding: .65em 1.2em;
+}
+@media (max-width: 700px) {
+    .public-header { font-size: var(--text-xs); }
+    .public-header .public-brand { font-size: var(--text-xl); }
+    .public-header .public-brand img { width: 1.55em; }
+    .public-header .public-github { display: none; }
+}
+@media (max-height: 540px) {
+    .public-page { --release-header: 2.6rem; }
+}

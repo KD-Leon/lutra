@@ -11,6 +11,7 @@ import type { KernAdapter } from "@/lib/adapter";
 import { WebAdapter } from "@/lib/web-adapter";
 import { HomePage } from "./pages/home";
 import { AppLayout } from "@/components/app-layout";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { Toaster } from "sonner";
 import { TooltipLayer } from "@/components/tooltip-layer";
 import { ErrorBoundary, NotFoundPage } from "@/components/error-boundary";
@@ -19,15 +20,12 @@ import "@/styles/globals.css";
 
 const NotePage = lazy(() => import("./pages/note").then((m) => ({ default: m.NotePage })));
 const TrashPage = lazy(() => import("./pages/trash").then((m) => ({ default: m.TrashPage })));
+const UpdatesPage = lazy(() => import("./pages/updates"));
 const LibraryPage = lazy(() => import("./pages/library").then((m) => ({ default: m.LibraryPage })));
 const SharedWithMePage = lazy(() => import("./pages/shared-with-me").then((m) => ({ default: m.SharedWithMePage })));
 const SharedResolvePage = lazy(() => import("./pages/shared-resolve").then((m) => ({ default: m.SharedResolvePage })));
 const SettingsPage = lazy(() => import("./pages/settings").then((m) => ({ default: m.SettingsPage })));
 const ConnectPage = lazy(() => import("./pages/connect").then((m) => ({ default: m.ConnectPage })));
-
-function PageFallback() {
-    return <div className="min-h-screen bg-[var(--color-paper)]" aria-busy="true" />;
-}
 
 const isSettingsPath = (pathname: string) => pathname === "/settings" || pathname.startsWith("/settings/");
 
@@ -56,17 +54,19 @@ function AppRoutes() {
 
     return (
         <>
-        <Suspense fallback={<PageFallback />}>
+        <Suspense fallback={<LoadingSkeleton />}>
             <Routes location={workspace}>
                 <Route element={<AppLayout />}>
                     <Route path="/" element={<HomePage />} />
                     <Route path="/trash" element={<TrashPage />} />
+                    <Route path="/changelog" element={<UpdatesPage />} />
                     <Route path="/recent" element={<LibraryPage view="recent" />} />
                     <Route path="/shared-with-me" element={<SharedWithMePage />} />
                     <Route path="/shared-by-me" element={<LibraryPage view="shared-by-me" />} />
                     <Route path="/published" element={<LibraryPage view="published" />} />
                     <Route path="/tasks" element={<Navigate to="/" replace />} />
                     <Route path="/calendar" element={<Navigate to="/" replace />} />
+                    <Route path="/artifact/:id" element={<NotePage />} />
                     <Route path="/note/:id" element={<NotePage newNoteId={navigationType === "PUSH" ? workspace.state?.newNoteId : undefined} />} />
                     <Route path="*" element={<NotFoundPage />} />
                 </Route>

@@ -5,8 +5,16 @@ initTheme();
 
 window.addEventListener("vite:preloadError", () => { reloadForNewVersion(); });
 
-const page = /^\/welcome\/?$/.test(location.pathname) ? import("./pages/welcome") : import("./main");
-page.catch((error) => {
+function loadPage() {
+    switch (location.pathname.replace(/\/$/, "")) {
+        case "/agents": return import("./pages/agents");
+        case "/welcome": return import("./pages/welcome");
+        case "/changelog": return import("./pages/changelog");
+        default: return import("./main");
+    }
+}
+
+loadPage().catch((error) => {
     if (isChunkError(error) && reloadForNewVersion()) return;
     throw error;
 });

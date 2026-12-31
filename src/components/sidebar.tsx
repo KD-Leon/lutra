@@ -432,7 +432,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 <button
                     onClick={openSearch}
                     aria-label={t("sidebar.search")}
-                    className="ui-btn ui-btn-secondary min-w-0 flex-1 shrink justify-start px-2 font-normal text-[var(--color-ink-muted)]"
+                    className="ui-btn ui-btn-secondary ui-btn-field min-w-0 flex-1 shrink justify-start px-2 font-normal text-[var(--color-ink-muted)]"
                 >
                     <Search size={14} strokeWidth={1.8} className="shrink-0" />
                     <span className="flex-1 truncate text-left">{t("sidebar.search")}</span>
@@ -679,7 +679,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 </div>
                 <div className="sidebar-divider" />
                 <div className="flex flex-wrap items-center justify-between px-2.5 pb-2.5">
-                    <AuthSection hasNotes={notes.length > 0} />
+                    <AuthSection />
                     {user && (
                         <button
                             onClick={() => navigate("/settings")}
@@ -687,7 +687,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                             aria-label={t("sidebar.settings")}
                             data-tip={t("sidebar.settings")}
                         >
-                            <Settings size={15} strokeWidth={1.7} />
+                            <Settings size={16} strokeWidth={1.7} />
                         </button>
                     )}
                 </div>

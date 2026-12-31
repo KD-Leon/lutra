@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { collaboratorImage } from "@/lib/lutra-account";
+import { collaboratorImage } from "@/lib/account-profile";
 import { hashStr } from "@/lib/note-style";
 
 export type Collaborator = {

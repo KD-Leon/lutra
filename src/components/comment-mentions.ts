@@ -1,7 +1,7 @@
 import { BlockNoteSchema, createExtension, createInlineContentSpec, createParagraphBlockSpec, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
 import { Plugin, PluginKey, type EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
-import { collaboratorImage } from "@/lib/lutra-account";
+import { collaboratorImage } from "@/lib/account-profile";
 import { getLanguage, translate } from "@/i18n";
 
 export type MentionPerson = { id: string; name: string; image?: string | null };

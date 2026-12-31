@@ -30,7 +30,7 @@ export default {
 		intro: "Lutra 是一款笔记应用。本政策说明我们收集哪些信息以及为什么收集。",
 		collectTitle: "我们收集的信息",
 		accountTitle: "账户信息",
-		accountBody: "我们使用账户标识符和昵称关联你的文档。启用 Lutra 账号时，我们会保存密码和恢复码的哈希值，无需真实邮箱。使用 Google 或 GitHub 登录时，我们还会保存服务商提供的姓名和邮箱。",
+		accountBody: "我们使用账户标识符和昵称关联你的文档。使用邮箱注册时，我们会通过 Resend 发送验证码，并保存邮箱地址和密码哈希。使用 Google 或 GitHub 登录时，我们还会保存服务商提供的姓名和邮箱。",
 		contentTitle: "你的内容",
 		contentBody: "你创建的文档、文件夹和图片会被存储，以便在你的设备之间同步。",
 		usageTitle: "内容的使用方式",

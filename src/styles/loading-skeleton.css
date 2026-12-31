@@ -1,0 +1,23 @@
+.loading-ink {
+    color: var(--paper-type, var(--color-ink));
+    opacity: .1;
+}
+
+.loading-ink span { background: currentColor; }
+
+@media (prefers-reduced-motion: no-preference) {
+    .loading-ink {
+        mask-image: linear-gradient(110deg, black 38%, rgb(0 0 0 / 40%) 50%, black 62%);
+        mask-size: 300% 100%;
+        animation: ink-arrive 220ms ease-out both, ink-glide 2.4s ease-in-out infinite;
+    }
+}
+
+@keyframes ink-arrive {
+    from { opacity: 0; transform: translateY(var(--spacing)); }
+}
+
+@keyframes ink-glide {
+    from { mask-position: 100% 0; }
+    85%, to { mask-position: 0 0; }
+}

@@ -55,7 +55,7 @@ export function UnavailableState({
                 </div>
                 <h1 role={alert ? "alert" : undefined} className="text-xl leading-snug font-semibold tracking-[-0.01em] text-balance">{title}</h1>
                 {description && <p className="mt-2 max-w-[22rem] text-sm leading-relaxed text-balance text-[var(--color-ink-muted)]">{description}</p>}
-                <div className="mt-[22px] flex flex-wrap justify-center gap-2 [&>.ui-btn]:h-[34px] [&>.ui-btn]:rounded-lg [&>.ui-btn]:px-3.5">{children}</div>
+                <div className="mt-[22px] flex flex-wrap justify-center gap-2 [&>.ui-btn]:h-[34px] [&>.ui-btn]:px-3.5">{children}</div>
                 {footer}
             </div>
         </div>

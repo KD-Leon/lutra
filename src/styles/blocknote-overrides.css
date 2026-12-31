@@ -214,10 +214,6 @@ main[data-note-wallpaper] {
     }
 }
 
-.note-loading-status {
-    animation: ui-fade-in 0s 200ms backwards;
-}
-
 .kern-note-title-row {
     margin-bottom: 18px;
 }

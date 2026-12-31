@@ -20,7 +20,7 @@ import {
     exportNoteImage, exportNotePdf, printNote, exportNoteWord, exportNoteMarkdown,
 } from "@/lib/note-export";
 import type { Share, Profile, AccessLevel, AccessRequest, ResolvedUser } from "@/lib/adapter";
-import { lutraEmail } from "@/lib/lutra-account";
+import { contactEmail } from "@/lib/account-profile";
 import { popover, dialogPanel, backdrop, collapse, enter } from "@/lib/motion";
 import { useLanguage, useT } from "@/i18n";
 import { formatClockTime, formatShortDate } from "@/lib/date-utils";
@@ -280,7 +280,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
     const handleInvite = () => {
         const recipient = email.trim();
         if ((!recipient && !picked) || pending) return;
-        if (!picked && !lutraEmail(recipient) && !/^[^\s@]+@[^\s@]+$/.test(recipient)) {
+        if (!picked && (!contactEmail(recipient.toLowerCase()) || !/^[^\s@]+@[^\s@]+$/.test(recipient))) {
             setInviteError(t("share.invalidRecipient"));
             return;
         }

@@ -1,4 +1,5 @@
 import type { EditorFont } from "@/lib/editor-style";
+import { LoadingSkeleton } from "./loading-skeleton";
 import { isDefaultNoteTitle, normalizeNoteTitle } from "@/lib/note-preview";
 
 export function NoteLoading({ title, font, label }: { title?: string; font: EditorFont; label: string }) {
@@ -10,7 +11,7 @@ export function NoteLoading({ title, font, label }: { title?: string; font: Edit
                         <div className="kern-note-title-input break-words">{normalizeNoteTitle(title)}</div>
                     </div>
                 )}
-                <div role="status" className="note-loading-status text-sm text-[var(--color-ink-muted)]">{label}</div>
+                <LoadingSkeleton variant="body" title={isDefaultNoteTitle(title)} label={label} />
             </div>
         </div>
     );

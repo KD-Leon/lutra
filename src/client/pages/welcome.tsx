@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties } from "react";
 import { createRoot } from "react-dom/client";
-import { ArrowUpRight, Check, Clock, Globe, Link2, MessageCircle, MousePointer2, Pause, Play, Wifi, BatteryFull, Palette, MessageSquare, X, Plus, ArrowLeft, History, Star, PanelLeft, Share2, ArrowUp } from "lucide-react";
+import { ArrowUpRight, Check, Clock, Link2, MessageCircle, MousePointer2, Pause, Play, Wifi, BatteryFull, Palette, MessageSquare, X, Plus, ArrowLeft, History, Star, PanelLeft, Share2, ArrowUp } from "lucide-react";
 import { BookVolume, EditionArt } from "@/components/book-volume";
 import { PersonAvatar } from "@/components/collaborator-avatar";
 import { LinkAccess } from "@/components/link-access";
@@ -8,10 +8,9 @@ import { editions } from "@/lib/book-cover";
 import { formatShortDate } from "@/lib/date-utils";
 import { gridStyle, shelfSlot, META_HEIGHT } from "@/lib/shelf-layout";
 import { wallpaperImage } from "@/lib/editor-style";
-import { BrandMark } from "@/components/brand";
-import { Dialog } from "@/components/dialog";
+import { PublicHeader } from "@/components/public-header";
 import { BookArt } from "@/components/book-art";
-import { setLanguage, useLanguage, useT } from "@/i18n";
+import { useT } from "@/i18n";
 import "@/styles/globals.css";
 import "@/styles/blocknote-overrides.css";
 import "@/styles/welcome.css";
@@ -30,11 +29,11 @@ const books = [
 function Shelf({ step, phone }: Pick<Frame, "step" | "phone">) {
     const t = useT();
     const changed = !phone && step >= 2;
-    const sort = <div className="ui-segmented"><button aria-pressed>{t("home.recentlyModified")}</button><button>{t("home.dateCreated")}</button></div>;
+    const sort = <div className="ui-segmented ui-segmented-tabs"><button aria-pressed>{t("home.recentlyModified")}</button><button>{t("home.dateCreated")}</button></div>;
     return <div className="shelf-demo note-grid-page">
         <div className="flex items-center gap-2 mb-4">
             <h2 className="ui-page-title">{t("common.allNotes")}</h2><span className="ui-count mr-auto">{books.length}</span>
-            {!phone && sort}<button className="ui-btn ui-btn-primary"><Plus size={14}/>{t("home.newNote")}</button>
+            {!phone && sort}<button className="ui-btn ui-btn-primary ui-btn-pill"><Plus size={14}/>{t("home.newNote")}</button>
         </div>
         {phone && sort}
         <div className="volumes grid" style={{...gridStyle, "--book-meta": META_HEIGHT + "px"} as CSSProperties}>
@@ -159,9 +158,6 @@ function Screen({ scene, step, phone = false }: Frame) {
 
 function Welcome() {
     const t = useT();
-    const language = useLanguage();
-    const [updatesOpen, setUpdatesOpen] = useState(false);
-    const updatesButton = useRef<HTMLButtonElement>(null);
     const [scene, select] = useState<Scene>(scenes[0]);
     const [paused, pause] = useState(motion.matches);
     const [step, advance] = useState(motion.matches ? 3 : 0);
@@ -181,36 +177,13 @@ function Welcome() {
         select(next);
         advance(paused ? lastStep(next) : 0);
     }
-    return <main className="showcase" data-paused={paused || hidden || updatesOpen} data-static={paused && step === lastStep(scene)}>
+    return <main className="showcase public-page" data-paused={paused || hidden} data-static={paused && step === lastStep(scene)}>
         <title>{t("common.appName")} · {t("home.welcome.title").replace("\n", " ")}</title>
         <meta name="description" content={t("home.welcome.description")}/>
         <link rel="preload" as="image" href="/wallpapers/spring.webp"/>
         <link rel="preload" as="image" href="/wallpapers/thumb/spring.webp"/>
-        <header>
-            <h1><BrandMark size={36}/>{t("common.appName")}</h1>
-            <button ref={updatesButton} aria-haspopup="dialog" aria-label={t("home.welcome.updates")} onClick={() => setUpdatesOpen(true)}>
-                <History className="min-[701px]:hidden"/><span className="max-[701px]:hidden">{t("home.welcome.updates")}</span>
-            </button>
-            <a href="https://github.com/KD-Leon/lutra">GitHub <ArrowUpRight/></a>
-            <button onClick={() => setLanguage(language === "zh" ? "en" : "zh")}><Globe/>{t("home.welcome.switchLanguage")}</button>
-            <a className="open" href="/">{t("home.welcome.open")}<ArrowUpRight/></a>
-        </header>
-        <Dialog open={updatesOpen} onClose={() => setUpdatesOpen(false)} onCloseAutoFocus={() => updatesButton.current?.focus()}
-            title={t("home.welcome.updates")} panelClassName="w-full max-w-md max-h-[85dvh] overflow-y-auto">
-            <div className="ui-dialog-head">
-                <h2 className="font-semibold">{t("home.welcome.updates")}</h2>
-                <button className="ui-icon-btn" aria-label={t("common.close")} onClick={() => setUpdatesOpen(false)}><X size={16}/></button>
-            </div>
-            <ol className="px-5 divide-y divide-line">
-                {([ ["2026-12-27", "titles"], ["2026-12-26", "library"] ] as const).map(([date, key]) => (
-                    <li key={date} className="py-4">
-                        <time className="text-xs text-ink-muted" dateTime={date}>{date}</time>
-                        <h3 className="mt-1 font-semibold">{t(`home.welcome.changes.${key}.title`)}</h3>
-                        <p className="mt-1 text-sm leading-relaxed text-ink-muted">{t(`home.welcome.changes.${key}.body`)}</p>
-                    </li>
-                ))}
-            </ol>
-        </Dialog>
+        <PublicHeader />
+        <h1 className="sr-only">{t("home.welcome.title")}</h1>
         <nav aria-label={t("home.welcome.featuresNav")}>
             {scenes.map(item => <button key={item} aria-pressed={item === scene} onClick={() => show(item)}>
                 {t(`home.welcome.showcase.${item}`)}

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router";
-import { ChevronLeft, Folder, LogOut, Loader2, Search, Users, X } from "lucide-react";
+import { ChevronLeft, Folder, LogOut, Search, Users, X } from "lucide-react";
+import { LoadingSkeleton } from "@/components/loading-skeleton";
 import { LevelBadge } from "@/components/access-request";
 import { toast } from "sonner";
 import { PersonAvatar } from "@/components/collaborator-avatar";
@@ -118,7 +119,7 @@ export function SharedWithMePage() {
             )}
 
             {status === "loading" ? (
-                <p role="status" className="flex items-center justify-center gap-2 py-24 text-[13px] text-[var(--color-ink-muted)]"><Loader2 size={14} className="motion-safe:animate-spin" />{t("common.loading")}</p>
+                <LoadingSkeleton variant="list" />
             ) : status === "error" ? (
                 <div role="alert" className="py-24 text-center text-[13px]">
                     <p className="mb-3 text-[var(--color-ink-muted)]">{t("home.loadFailed")}</p>
