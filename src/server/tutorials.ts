@@ -5,8 +5,8 @@ function paragraph(text: string, type = "paragraph", attrs = {}) {
     return { type, attrs, content: [{ type: "text", text }] };
 }
 
-function heading(text: string) {
-    return paragraph(text, "heading", { level: 2 });
+function heading(text: string, level = 2) {
+    return paragraph(text, "heading", { level });
 }
 
 function book(title: string, blocks: object[]) {
@@ -20,31 +20,14 @@ function book(title: string, blocks: object[]) {
 }
 
 export function tutorialBooks(language: "en" | "zh") {
-    const copy = language === "zh" ? chinese : english;
-    return [
+    const editions = language === "zh" ? [chinese, english] : [english, chinese];
+    return editions.map(copy =>
         book(copy.writing, [
-            paragraph(copy.intro),
-            heading(copy.format), paragraph(copy.select), paragraph(copy.sample),
-            { type: "image", attrs: { url: "/spring-walk.webp", name: copy.sample, previewWidth: 690 } },
-            heading(copy.insert), paragraph(copy.slash),
-            heading(copy.style), paragraph(copy.palette),
-            heading(copy.create), paragraph(copy.blank),
-            heading(copy.account), paragraph(copy.activate),
+            { type: "image", attrs: { url: "/tutorial/lutra.png", name: copy.writing, previewWidth: 690 } },
+            heading(copy.edit), paragraph(copy.create), paragraph(copy.format), paragraph(copy.style),
+            heading(copy.organize), paragraph(copy.find), paragraph(copy.search),
+            heading(copy.share), paragraph(copy.access), paragraph(copy.publish),
+            heading(copy.ai), paragraph(copy.connect), paragraph(copy.artifact),
         ]),
-        book(copy.organize, [
-            paragraph(copy.overview),
-            heading(copy.folder), paragraph(copy.makeFolder), paragraph(copy.move),
-            heading(copy.find), paragraph(copy.star), paragraph(copy.search),
-            heading(copy.tasks), paragraph(copy.checklist),
-            ...[copy.taskFolder, copy.taskStar, copy.taskSearch].map(task =>
-                paragraph(task, "checkListItem", { checked: false })),
-            heading(copy.restore), paragraph(copy.trash),
-        ]),
-        book(copy.sharing, [
-            paragraph(copy.overviewShare),
-            heading(copy.comment), paragraph(copy.sentence), paragraph(copy.annotate),
-            heading(copy.link), paragraph(copy.access), paragraph(copy.send), paragraph(copy.revoke),
-            heading(copy.publish), paragraph(copy.publicPage), paragraph(copy.exportFile),
-        ]),
-    ];
+    );
 }
