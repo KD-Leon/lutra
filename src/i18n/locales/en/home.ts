@@ -8,7 +8,7 @@ const home = {
 			agentGuide: "The new Agent guide walks you through MCP setup for Claude Code, Codex and Cursor.",
 			agentAccess: "Limit an agent to a folder, review its activity and grant separate permissions to create notes, edit, upload images and create folders.",
 			agentShare: "Allow agents to create, change and revoke public links with a separate permission. Links default to read-only access for seven days.",
-			workspaceTools: "Browse HTML artifacts in one place and start notes from meeting, project and weekly report templates.",
+			workspaceTools: "Browse HTML artifacts in one place.",
 			noteIndex: "Jump to headings in the outline and use [[note title]] to see links and backlinks.",
 			fileTools: "Import Markdown folders with local images and upload custom covers.",
 			linkActivity: "View public link opens in the sharing panel. Open version history from AI edits to review and restore earlier content.",

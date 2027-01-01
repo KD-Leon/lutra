@@ -10,7 +10,7 @@ export default {
 			agentGuide: "新增 Agent 接入指南，提供 Claude Code、Codex 和 Cursor 的 MCP 配置步骤。",
 			agentAccess: "可限定 AI 能访问的文件夹，分别授权创建、编辑、上传图片和新建文件夹，并查看操作记录。",
 			agentShare: "单独开启分享权限后，AI 可以创建、调整和撤销公开链接。新链接默认只读，7 天后到期。",
-			workspaceTools: "在作品中心浏览 HTML 作品，或从模板中心创建会议纪要、项目计划和周报。",
+			workspaceTools: "在作品中心集中浏览 HTML 作品。",
 			noteIndex: "在大纲中跳转到标题，使用 [[文档标题]] 查看文档之间的引用关系。",
 			fileTools: "支持导入 Markdown 文件夹和本地图片，也可以上传自定义封面。",
 			linkActivity: "分享面板显示公开链接的打开次数。可从 AI 编辑记录进入版本历史，查看并恢复之前的内容。",

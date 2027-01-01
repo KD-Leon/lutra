@@ -4,7 +4,6 @@ import { FileText, FolderOpen, Pencil, Plus, Star } from "lucide-react";
 import { FolderIcon } from "@/components/folder-icon";
 import { NoteFileList, NoteGridSkeleton } from "@/components/note-file-list";
 import { LibraryEmpty, LibraryError } from "@/components/library-list";
-import { TemplateMenu } from "@/components/template-menu";
 import { useNotes } from "@/context/notes-context";
 import { useFolders, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID, isSystemFolderId } from "@/context/folders-context";
 import { isControlFocused, isImeComposing, useHotkeys } from "@/lib/hotkeys";
@@ -174,13 +173,14 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
                                     ))}
                                 </div>
                             )}
-                            {artifacts ? <a className="ui-btn ui-btn-primary" href="/agents">{t("sidebar.agentGuide")}</a> : <>
-                            <TemplateMenu folder={selectedFolder?.id} />
-                            <button onClick={createAndNavigate} className="ui-btn ui-btn-primary ui-btn-pill">
-                                <Plus size={14} strokeWidth={2.2} />
-                                <span>{t("home.newNote")}</span>
-                            </button>
-                            </>}
+                            {artifacts ? (
+                                <a className="ui-btn ui-btn-primary" href="/agents">{t("sidebar.agentGuide")}</a>
+                            ) : (
+                                <button onClick={createAndNavigate} className="ui-btn ui-btn-primary ui-btn-pill">
+                                    <Plus size={14} strokeWidth={2.2} />
+                                    <span>{t("home.newNote")}</span>
+                                </button>
+                            )}
                         </div>
                     </header>
 
