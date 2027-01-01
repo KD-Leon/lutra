@@ -419,6 +419,10 @@ export class AuthService {
         ).toArray().map((row: any) => ({ ownerId: row.owner_id, folderId: row.folder_id, permission: row.permission, expiresAt: row.expires_at }));
     }
 
+    sharedSpaceIds(ownerId: string) {
+        return this.handle_.sql.exec('SELECT DISTINCT folder_id FROM "share" WHERE owner_id = ? AND folder_id IS NOT NULL', ownerId).toArray().map(row => String(row.folder_id));
+    }
+
     hasFolderShares(ownerId: string): boolean {
         return this.handle_.sql.exec(`SELECT 1 FROM "share" WHERE owner_id = ? AND folder_id IS NOT NULL LIMIT 1`, ownerId).toArray().length > 0;
     }

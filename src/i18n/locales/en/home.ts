@@ -4,6 +4,7 @@ const home = {
 		backHome: "Back to home",
 		releaseDates: "Release dates",
 		changes: {
+			spaces: "Create and share spaces. Existing shared folders become spaces with the same names, members and links.",
 			artifacts: "View static HTML artifacts on their own pages and restore previous versions. Anyone with a public link can view them without an account.",
 			agentGuide: "The new Agent guide walks you through MCP setup for Claude Code, Codex and Cursor.",
 			agentAccess: "Limit an agent to a folder, review its activity and grant separate permissions to create notes, edit, upload images and create folders.",

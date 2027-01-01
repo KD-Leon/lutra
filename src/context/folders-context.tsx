@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState, useCallback, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useCallback, useMemo, type ReactNode } from "react";
 import { toast } from "sonner";
 import { useAdapter } from "./adapter-context";
 import { useAuth } from "./auth-context";
@@ -21,6 +21,13 @@ export type FolderEdit = Partial<Pick<Folder, "name" | "description" | "color" |
 
 type FoldersContextType = {
     folders: Folder[];
+    allFolders: Folder[];
+    spaces: Folder[];
+    space: Folder | null;
+    switchSpace: (id: string | null) => void;
+    createSpace: (name: string) => Promise<Folder>;
+    destination: string | null;
+    includesNote: (note: { folder_id?: string | null }) => boolean;
     selectedFolderId: string | null;
     loading: boolean;
     deletedFolderIds: ReadonlySet<string>;
@@ -50,6 +57,34 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
     }, []);
     const [selectedFolderId, setSelectedFolderId] = useState<string | null>(null);
     const [loading, setLoading] = useState(true);
+    const key = user?.id ? "lutra.space." + user.id : null;
+    const [activeId, setActiveId] = useState<string | null>(null);
+    useEffect(() => {
+        setSelectedFolderId(null);
+        try { setActiveId(key ? sessionStorage.getItem(key) : null); }
+        catch { setActiveId(null); }
+    }, [key]);
+    const spaces = useMemo(() => folders.filter(f => f.is_space), [folders]);
+    const space = spaces.find(f => f.id === activeId) ?? null;
+    const root = space?.id ?? null;
+    const visible = useMemo(() => folders.filter(f => !f.is_space && (f.space_id ?? null) === root), [folders, root]);
+    const includesNote = useMemo(() => {
+        const ids = new Set(visible.map(f => f.id));
+        return (note: { folder_id?: string | null }) => (note.folder_id ?? null) === root || ids.has(note.folder_id ?? "");
+    }, [visible, root]);
+    const switchSpace = useCallback((id: string | null) => {
+        setActiveId(id);
+        setSelectedFolderId(null);
+        if (key) {
+            try { if (id) sessionStorage.setItem(key, id); else sessionStorage.removeItem(key); }
+            catch { /* Storage may be unavailable in private browsing. */ }
+        }
+    }, [key]);
+    const selectFolder = useCallback((id: string | null) => {
+        const target = foldersRef.current.find(f => f.id === id);
+        if (target) switchSpace(target.is_space ? target.id : target.space_id ?? null);
+        setSelectedFolderId(target?.is_space ? null : id);
+    }, [switchSpace]);
 
     const fetchFolders = useCallback(async () => {
         const data = await adapter.getFolders();
@@ -116,7 +151,7 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
             if (gone.length) {
                 setDeletedFolderIds((prev) => new Set([...prev, ...gone]));
                 setSelectedFolderId((id) => id && gone.includes(id) ? null : id);
-                for (const id of gone) void releaseFolder(id);
+                for (const id of gone) void releaseFolder(id, before.find(f => f.id === id)?.space_id);
             }
         };
         const schedule = () => {
@@ -133,17 +168,18 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
         };
     }, [user, adapter, applyFolders, releaseFolder]);
 
-    const createFolder = useCallback(async (name: string, color: string, description = "", icon = "folder") => {
+    const createFolder = useCallback(async (name: string, color: string, description = "", icon = "folder", asSpace = false) => {
         const folder: Folder = {
             id: crypto.randomUUID(),
             name, color, description, icon,
+            is_space: asSpace ? 1 : 0, space_id: asSpace ? null : root,
             sort_order: foldersRef.current.reduce((max, f) => Math.max(max, (f.sort_order ?? 0) + 1), 0),
             created_at: Date.now(), updated_at: Date.now(),
         };
         await track(adapter.saveFolder(folder));
         applyFolders([...foldersRef.current.filter((f) => f.id !== folder.id), folder]);
         return folder;
-    }, [adapter, applyFolders, track]);
+    }, [adapter, applyFolders, track, root]);
 
     const deleteFolder = useCallback(async (id: string) => {
         if (isSystemFolderId(id)) return;
@@ -160,7 +196,7 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
         }
         // The server moved this folder's notes to uncategorized.
         setDeletedFolderIds((prev) => new Set(prev).add(id));
-        await releaseFolder(id);
+        await releaseFolder(id, removed?.space_id);
     }, [adapter, applyFolders, selectedFolderId, releaseFolder, track]);
 
     const updateFolder = useCallback(async (id: string, changes: FolderEdit) => {
@@ -186,10 +222,10 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
     const moveFolder = useCallback(async (id: string, index: number) => {
         const before = foldersRef.current;
         const from = before.findIndex((f) => f.id === id);
-        const to = Math.max(0, Math.min(index, before.length - 1));
-        if (from < 0 || from === to) return;
+        const target = visible[index];
+        if (from < 0 || !target || target.id === id) return;
         const next = before.filter((f) => f.id !== id);
-        next.splice(to, 0, before[from]!);
+        next.splice(before.indexOf(target), 0, before[from]!);
         const ordered = next.map((f, i) => ({ ...f, sort_order: i }));
         applyFolders(ordered);
         try {
@@ -198,12 +234,15 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
             toast.error(t("errors.adapter.saveFolder"));
             if (foldersRef.current === ordered) applyFolders(before);
         }
-    }, [adapter, applyFolders, track]);
+    }, [adapter, applyFolders, track, visible]);
 
     return (
         <FoldersContext.Provider value={{
-            folders, selectedFolderId, loading, deletedFolderIds,
-            selectFolder: setSelectedFolderId,
+            folders: visible, allFolders: folders, spaces, space, switchSpace, includesNote,
+            destination: visible.find(f => f.id === selectedFolderId)?.id ?? root,
+            createSpace: name => createFolder(name, DEFAULT_FOLDER_COLOR, "", "folder", true),
+            selectedFolderId, loading, deletedFolderIds,
+            selectFolder,
             createFolder, deleteFolder, renameFolder, updateFolderDescription, updateFolderColor,
             editFolder: updateFolder, moveFolder,
         }}>

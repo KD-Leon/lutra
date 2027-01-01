@@ -9,6 +9,7 @@ import { useLanguage, useT } from "@/i18n";
 import { formatShortDate } from "@/lib/date-utils";
 import { isDefaultNoteTitle } from "@/lib/note-preview";
 import { useContextMenu, type ContextMenuItem } from "./context-menu";
+import { useSpaceMoves } from "./space-picker";
 import { useFolders } from "@/context/folders-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useAuth } from "@/context/auth-context";
@@ -182,7 +183,8 @@ function NoteFileListComponent({
     const t = useT();
     const language = useLanguage();
     const { openMenu } = useContextMenu();
-    const { folders } = useFolders();
+    const { folders, space } = useFolders();
+    const spaceMoves = useSpaceMoves();
     const { notes: library, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
 
     const { user } = useAuth();
@@ -210,11 +212,12 @@ function NoteFileListComponent({
         e.stopPropagation();
 
         const moveTargets: ContextMenuItem[] = [
-            ...(note.folder_id ? [{
+            ...spaceMoves(note.id, note.folder_id),
+            ...(note.folder_id && note.folder_id !== space?.id ? [{
                 type: "action" as const,
                 label: t("sidebar.moveOutOfFolder"),
                 icon: <FolderMinus size={14} />,
-                onSelect: () => moveNoteToFolder(note.id, null),
+                onSelect: () => moveNoteToFolder(note.id, space?.id ?? null),
             }] : []),
             ...folders.filter((f) => f.id !== note.folder_id).map((f) => ({
                 type: "action" as const,
@@ -288,7 +291,7 @@ function NoteFileListComponent({
         const key = coverKey(owner, note.id);
         return (
             <Book key={key + ":" + (revisions[key] ?? 0)} storageKey={key} note={note} index={index} selected={index === selectedIndex}
-                folder={folder} shared={!!(note.shared || outgoing?.has(note.id) || (folder && outgoing?.has("folder:" + folder.id)))}
+                folder={folder} shared={!!(note.shared || outgoing?.has(note.id) || (space && outgoing?.has("folder:" + space.id)))}
                 edition={defaults.get(note.id)} style={style} prefetch={prefetchEditor} onChoose={() => setEditingCover(note)}
                 onOpen={() => { onSelect?.(index); onOpen(note); }} />
         );

@@ -63,6 +63,8 @@ Open a note you own in your workspace and select the clock icon at the top right
 
 Organize notes in folders, star favorites, or press <kbd>⌘ K</kbd> / <kbd>Ctrl K</kbd> to search.
 
+Select **My space** in the sidebar to create a space. Choose **Share space** to invite people or create a link. Access covers current and future documents at the root and in its folders. Moving a document changes inherited access and preserves direct shares. Personal space cannot be shared as a whole. Previously shared folders become spaces with their existing links and members. Search and recent activity remain account-wide.
+
 - **Recently accessed** lists the last 100 distinct notes you opened with this account on this device. Clearing the list keeps your notes. **Recently modified** sorts by edit time.
 - In the web app, expand **Sharing & publishing** at the bottom of the sidebar. **Shared with me** appears when you receive shared notes. **Shared by me** groups links and invitations by note. Select **Manage access** to change link permissions or revoke access. **Published** shows live titles and publication dates. Select **Manage publication** to open, update, or unpublish the public copy.
 - **Trash** lets you restore or permanently delete notes. Moving a published note to Trash takes it offline immediately. Restoring it, including with **Undo**, leaves it unpublished. Existing collaboration links work again after restoration. Permanent deletion removes links and invitations.
@@ -124,9 +126,9 @@ Desktop and mobile browsers share one React app. It uses [BlockNote](src/compone
 | `npm run start` | Serve the built app. Set `NODE_ENV=production` for production. |
 | `npm run backup` | Back up the Node.js server's data directory. |
 
-</details>
-
 `npm run dev` and `npm run dev:server` load Google sign-in settings from the project `.env` even when a local preview uses `DOTENV_CONFIG_PATH=/dev/null`. Set `LUTRA_SKIP_LOCAL_GOOGLE=1` alongside that override for isolated tests.
+
+</details>
 
 ## Acknowledgements
 

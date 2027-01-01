@@ -19,8 +19,9 @@ type SortMode = "recent" | "created";
 export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
     const t = useT();
     const navigate = useNavigate();
-    const { notes, loading, loadFailed, revalidate, deleteNote } = useNotes();
-    const { folders, selectedFolderId: activeFolderId, selectFolder, renameFolder, updateFolderDescription } = useFolders();
+    const { notes: library, loading, loadFailed, revalidate, deleteNote } = useNotes();
+    const { folders, space, destination, includesNote, selectedFolderId: activeFolderId, selectFolder, renameFolder, updateFolderDescription } = useFolders();
+    const notes = useMemo(() => library.filter(includesNote), [library, includesNote]);
     const [sortMode, setSortMode] = useState<SortMode>("recent");
     const [selectedIndex, setSelectedIndex] = useState(-1);
 
@@ -39,10 +40,10 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
     const filtered = useMemo(() => {
         if (artifacts) return notes.filter(note => note.kind === "artifact");
         if (isFavoritesView) return notes.filter((n) => !!n.favorite);
-        if (isUncategorizedView) return notes.filter((n) => !n.folder_id);
+        if (isUncategorizedView) return notes.filter((n) => (n.folder_id ?? null) === (space?.id ?? null));
         if (selectedFolderId) return notes.filter((n) => n.folder_id === selectedFolderId);
         return notes;
-    }, [artifacts, notes, selectedFolderId, isFavoritesView, isUncategorizedView]);
+    }, [artifacts, notes, space, selectedFolderId, isFavoritesView, isUncategorizedView]);
 
     const sorted = useMemo(() =>
         [...filtered].sort((a, b) => {
@@ -55,9 +56,9 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
 
     const createAndNavigate = useCallback(() => {
         const id = crypto.randomUUID();
-        const folderParam = selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : "";
+        const folderParam = destination ? `?folder=${destination}` : "";
         navigate(`/note/${id}${folderParam}`, { state: { fromShelf: true, newNoteId: id } });
-    }, [navigate, selectedFolderId]);
+    }, [navigate, destination]);
 
     useEffect(() => {
         if (selectedIndex < 0) return;
@@ -80,7 +81,7 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
         { key: "g", handler: () => { selectFolder(null); navigate("/"); } },
     ].map((hotkey) => ({ ...hotkey, page: true })));
 
-    const heading = artifacts ? t("sidebar.artifacts") : isFavoritesView ? t("sidebar.favorites") : isUncategorizedView ? t("sidebar.uncategorized") : selectedFolder?.name || t("common.allNotes");
+    const heading = artifacts ? t("sidebar.artifacts") : isFavoritesView ? t("sidebar.favorites") : isUncategorizedView ? t("sidebar.uncategorized") : selectedFolder?.name || space?.name || t("common.allNotes");
 
     usePageTitle(artifacts || selectedFolderId ? heading : undefined);
 

@@ -29,20 +29,23 @@ async function fixture(t) {
         const id = req.headers.get('x-test-user');
         return id ? { user: { id, email: `${id}@example.invalid`, name: id } } : null;
     });
-    const request = (user, method, url, payload) => app.inject({ method, url, payload, headers: { 'x-test-user': user } });
-    return { request, services };
+    const request = (user, method, url, payload, headers = {}) => app.inject({ method, url, payload, headers: { 'x-test-user': user, ...headers } });
+    return { request, services, dir };
 }
 
 const doc = (...lines) => JSON.stringify({ type: 'doc', content: [{ type: 'blockGroup', content: lines.map((text, i) => ({
     type: 'blockContainer', attrs: { id: `b${i}` }, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 })) }] });
 
-test('folder shares cover notes inside the folder and can be searched', async t => {
+test('space grants cover child folders, exclude personal notes and follow moves', async t => {
     const { request } = await fixture(t);
-    await request('owner', 'POST', '/api/folders', { id: 'f1', name: 'Plans' });
+    await request('owner', 'POST', '/api/folders', { id: 'space', name: 'Plans', is_space: 1 });
+    await request('owner', 'POST', '/api/folders', { id: 'f1', name: 'Design', space_id: 'space' });
+    assert.equal((await request('owner', 'POST', '/api/shares', { folderId: 'f1', permission: 'view' })).statusCode, 400);
+    assert.equal((await request('owner', 'POST', '/api/shares', { spaceId: 'f1', permission: 'view' })).statusCode, 404);
     await request('owner', 'POST', '/api/notes', { id: 'n1', title: 'Roadmap', folder_id: 'f1', content: doc('quarterly goals') });
     await request('owner', 'POST', '/api/notes', { id: 'n2', title: 'Private', content: doc('quarterly secret') });
-    const share = await request('owner', 'POST', '/api/shares', { folderId: 'f1', email: 'reader@example.invalid', permission: 'comment' });
+    const share = await request('owner', 'POST', '/api/shares', { spaceId: 'space', email: 'reader@example.invalid', permission: 'comment' });
     assert.equal(share.statusCode, 200);
 
     const folders = (await request('reader', 'GET', '/api/shared-folders')).json();
@@ -60,6 +63,49 @@ test('folder shares cover notes inside the folder and can be searched', async t 
     assert.equal((await request('reader', 'GET', '/api/shared-folders')).json()[0].unread, false);
     const recent = (await request('owner', 'GET', '/api/collaborators')).json();
     assert.equal(recent[0].id, 'reader');
+    await request('owner', 'POST', '/api/notes', { id: 'n3', title: 'New', folder_id: 'space', content: doc('new') });
+    assert.equal((await request('reader', 'GET', '/api/notes/n3/meta')).json().permission, 'comment');
+    await request('owner', 'DELETE', '/api/folders/f1');
+    assert.equal((await request('reader', 'GET', '/api/notes/n1/meta')).json().permission, 'comment');
+    await request('owner', 'DELETE', '/api/shares/' + share.json().id);
+    assert.equal((await request('reader', 'GET', '/api/notes/n1/meta')).statusCode, 404);
+});
+
+test('legacy space links retain only their original documents on reopen', async t => {
+    const { services, request, dir } = await fixture(t);
+    const previous = new Services(dir);
+    try {
+        const store = previous.store('owner');
+        const post = (path, data) => store.fetch(new Request('https://local/' + path, { method: 'POST', body: JSON.stringify(data) }));
+        await post('folders', { id: 'old', name: 'Original' });
+        await post('notes', { id: 'included', title: 'Inside', folder_id: 'old', content: doc('inside') });
+        await post('notes', { id: 'private', title: 'Outside', content: doc('outside') });
+    } finally { previous.close(); }
+    const token = crypto.randomUUID();
+    services.auth.createShare({ ownerId: 'owner', noteId: 'folder:old', folderId: 'old', token, permission: 'view' });
+    const response = await request('reader', 'GET', '/api/shared/' + token, undefined, { accept: 'application/json' });
+    assert.deepEqual(response.json().notes.map(note => note.id), ['included']);
+    assert.equal(services.store('owner').isSpace('old'), true);
+    assert.equal((await request('reader', 'GET', '/api/notes/private/meta')).statusCode, 404);
+});
+
+test('moving between spaces replaces inherited access and rejects missing targets', async t => {
+    const { request } = await fixture(t);
+    for (const id of ['reader', 'other']) {
+        await request('owner', 'POST', '/api/folders', { id, name: id, is_space: 1 });
+        await request('owner', 'POST', '/api/shares', { spaceId: id, email: id + '@example.invalid', permission: 'view' });
+    }
+    await request('owner', 'POST', '/api/notes', { id: 'moving', title: 'Moving', folder_id: 'reader', content: doc('Draft') });
+    const read = async user => (await request(user, 'GET', '/api/notes/moving/meta')).statusCode;
+    const move = folder_id => request('owner', 'PUT', '/api/notes/moving/folder', { folder_id });
+    assert.equal(await read('reader'), 200);
+    assert.equal((await move('other')).statusCode, 200);
+    assert.equal(await read('reader'), 404);
+    assert.equal(await read('other'), 200);
+    assert.equal((await move('missing')).statusCode, 400);
+    assert.equal(await read('other'), 200);
+    await move(null);
+    assert.equal(await read('other'), 404);
 });
 
 test('access requests notify the owner and grant access once approved', async t => {

@@ -6,6 +6,7 @@ export default {
 		backHome: "返回首页",
 		releaseDates: "更新日期",
 		changes: {
+			spaces: "新增多空间管理。可以分享整个自建空间，原有共享文件夹自动转为同名空间，保留原成员和链接。",
 			artifacts: "AI 生成的静态 HTML 作品可以在独立页面查看、恢复历史版本，收到公开链接的人无需注册即可浏览。",
 			agentGuide: "新增 Agent 接入指南，提供 Claude Code、Codex 和 Cursor 的 MCP 配置步骤。",
 			agentAccess: "可限定 AI 能访问的文件夹，分别授权创建、编辑、上传图片和新建文件夹，并查看操作记录。",

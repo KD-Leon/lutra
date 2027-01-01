@@ -16,6 +16,7 @@ import { NoteHistory } from "@/components/note-history";
 import { NoteStylePanel } from "@/components/note-style-panel";
 import { useNotes } from "@/context/notes-context";
 import { useFolders } from "@/context/folders-context";
+import { useSpaceMoves } from "@/components/space-picker";
 import { useAdapter } from "@/context/adapter-context";
 import type { Note, NoteVisit } from "@/lib/adapter";
 import { useAuth } from "@/context/auth-context";
@@ -56,7 +57,11 @@ function NoteMenu({
 }) {
     const t = useT();
     const navigate = useNavigate();
-    const { folders } = useFolders();
+    const { allFolders } = useFolders();
+    const current = allFolders.find(f => f.id === currentFolderId);
+    const root = current?.is_space ? current.id : current?.space_id ?? null;
+    const folders = allFolders.filter(f => !f.is_space && (f.space_id ?? null) === root);
+    const spaceMoves = useSpaceMoves();
     const { deleteNote, moveNoteToFolder } = useNotes();
     const [showFolders, setShowFolders] = useState(false);
     const handleDelete = () => {
@@ -111,9 +116,12 @@ function NoteMenu({
                             <ChevronLeft size={14} /> {t("common.back")}
                         </button>
                         <div className="ui-menu-sep" />
-                        {folderRow(null, t("editor.note.noFolder"), <FolderMinus size={14} />)}
+                        {folderRow(root, t("editor.note.noFolder"), <FolderMinus size={14} />)}
                         {folders.map((f) => folderRow(f.id, f.name,
                             <span className="inline-flex shrink-0" style={{ color: f.color }}><FolderIcon name={f.icon} size={14} /></span>))}
+                        {spaceMoves(noteId, currentFolderId).map((item, index) => item.type === "action" && (
+                            <button key={index} className="ui-menu-item" onClick={() => { item.onSelect(); onClose(); }}>{item.icon}<span className="truncate">{item.label}</span></button>
+                        ))}
                     </>
                 ) : (
                     <>
@@ -158,7 +166,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
     const { notes, setNoteFavorite } = useNotes();
     const [params] = useSearchParams();
     const from = params.get("from");
-    const { folders, selectFolder, deletedFolderIds } = useFolders();
+    const { allFolders: folders, selectFolder, deletedFolderIds } = useFolders();
     const folderId = requestedFolderId && !deletedFolderIds.has(requestedFolderId) ? requestedFolderId : undefined;
     const adapter = useAdapter();
     const { user, loading: authLoading, failed: authFailed, retry: retryAuth } = useAuth();

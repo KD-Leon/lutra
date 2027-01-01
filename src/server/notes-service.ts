@@ -161,6 +161,9 @@ export class UserNotesService {
             migrate("ALTER TABLE notes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0");
             migrate("ALTER TABLE folders ADD COLUMN description TEXT NOT NULL DEFAULT ''");
             migrate("ALTER TABLE folders ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder'");
+            migrate("ALTER TABLE folders ADD COLUMN is_space INTEGER NOT NULL DEFAULT 0");
+            migrate("ALTER TABLE folders ADD COLUMN space_id TEXT");
+            this.sql.exec("CREATE INDEX IF NOT EXISTS folders_space ON folders(space_id)");
 
             // Version history: checkpoints (full content) + patches (diffs)
             this.sql.exec(`
@@ -1033,15 +1036,19 @@ export class UserNotesService {
         // Folder routes
         if (request.method === "GET" && path === "/folders") {
             return Response.json(
-                this.sql.exec("SELECT id, name, color, description, icon, sort_order, created_at, updated_at FROM folders ORDER BY sort_order, created_at").toArray()
+                this.sql.exec("SELECT id, name, color, description, icon, sort_order, created_at, updated_at, is_space, space_id FROM folders ORDER BY sort_order, created_at").toArray()
             );
         }
         if (request.method === "POST" && path === "/folders") {
-            const body = (await request.json()) as { id: string; name: string; color?: string; description?: string; icon?: string; sort_order?: number };
+            const body = (await request.json()) as { id: string; name: string; color?: string; description?: string; icon?: string; sort_order?: number; is_space?: number; space_id?: string | null };
+            if (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body.id) || typeof body.name !== "string" || !body.name.trim() || ![undefined, 0, 1].includes(body.is_space)) return new Response("Invalid folder", { status: 400 });
+            const space = body.space_id ?? null;
+            if (space !== null && (typeof space !== "string" || body.is_space || !this.isSpace(space))) return new Response("Invalid space", { status: 400 });
+            if (body.is_space && (!body.name?.trim() || body.name.length > 100 || this.getFolder(body.id) && !this.isSpace(body.id))) return new Response("Invalid space", { status: 400 });
             this.sql.exec(
-                `INSERT INTO folders (id, name, color, description, icon, sort_order, updated_at) VALUES (?, ?, ?, ?, COALESCE(?, 'folder'), ?, unixepoch())
+                `INSERT INTO folders (id, name, color, description, icon, sort_order, updated_at, is_space, space_id) VALUES (?, ?, ?, ?, COALESCE(?, 'folder'), ?, unixepoch(), ?, ?)
                  ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color, description = excluded.description, icon = COALESCE(?, folders.icon), sort_order = excluded.sort_order, updated_at = unixepoch()`,
-                body.id, body.name, body.color || "#8A8F98", body.description || "", body.icon ?? null, body.sort_order ?? 0, body.icon ?? null
+                body.id, body.name, body.color || "#8A8F98", body.description || "", body.icon ?? null, body.sort_order ?? 0, body.is_space === 1 ? 1 : 0, space, body.icon ?? null
             );
             this.broadcastJson({ type: "folders-changed" });
             this.hooks.folderChanged?.(body.id);
@@ -1058,10 +1065,13 @@ export class UserNotesService {
         }
         if (request.method === "DELETE" && path.startsWith("/folders/")) {
             const id = path.slice("/folders/".length);
+            if (this.isSpace(id)) return new Response("Space deletion is not supported", { status: 409 });
+            const parent = this.spaceOf(id);
             const members = this.folderNoteIds(id);
-            this.sql.exec("UPDATE notes SET folder_id = NULL WHERE folder_id = ?", id);
+            this.sql.exec("UPDATE notes SET folder_id = ? WHERE folder_id = ?", parent, id);
             this.sql.exec("DELETE FROM folders WHERE id = ?", id);
             this.hooks.folderDeleted?.(id, members);
+            if (parent) this.hooks.folderChanged?.(parent);
             this.broadcastJson({ type: "folders-changed" });
             return Response.json({ ok: true });
         }
@@ -1110,7 +1120,7 @@ export class UserNotesService {
             const body = (await request.json()) as { kind?: string; id?: string; title?: string; content?: string; folder_id?: string | null; sync_mode?: string; fromEditor?: boolean };
             const id = body.id || crypto.randomUUID();
             // An editor opened inside a since-deleted folder still sends its id.
-            if (body.folder_id && !this.sql.exec("SELECT 1 FROM folders WHERE id = ?", body.folder_id).toArray().length) body.folder_id = null;
+            if (body.folder_id != null && (typeof body.folder_id !== "string" || !this.getFolder(body.folder_id))) return new Response("Invalid folder", { status: 400 });
             return this.withNoteLock(id, async () => {
                 this.flushPendingSave(id);
                 const existing = this.getNote(id);
@@ -1215,6 +1225,8 @@ export class UserNotesService {
         if (request.method === "PATCH" && path.match(/^\/notes\/[^/]+\/folder$/)) {
             const id = path.split("/")[2];
             const { folder_id } = (await request.json()) as { folder_id: string | null };
+            if (folder_id !== null && (typeof folder_id !== "string" || !this.getFolder(folder_id))) return new Response("Invalid folder", { status: 400 });
+            if (!this.getNoteMeta(id)) return new Response("Not found", { status: 404 });
             const from = (this.getNote(id)?.folder_id as string | null) ?? null;
             this.sql.exec("UPDATE notes SET folder_id = ?, updated_at = unixepoch() WHERE id = ?", folder_id, id);
             if (from !== (folder_id ?? null)) this.hooks.folderMoved?.(id, from, folder_id ?? null);
@@ -1875,12 +1887,26 @@ export class UserNotesService {
         return this.sql.exec("SELECT id, name, color, icon, description FROM folders WHERE id = ?", folderId).toArray()[0] ?? null;
     }
 
+    isSpace(id: string) {
+        return !!this.sql.exec("SELECT 1 FROM folders WHERE id = ? AND is_space = 1", id).toArray().length;
+    }
+
+    spaceOf(id?: string | null): string | null {
+        if (!id) return null;
+        const row = this.sql.exec("SELECT is_space, space_id FROM folders WHERE id = ?", id).toArray()[0];
+        return row?.is_space ? id : (row?.space_id as string | null) ?? null;
+    }
+
+    preserveSharedSpace(id: string) {
+        this.sql.exec("UPDATE folders SET is_space = 1 WHERE id = ? AND is_space = 0 AND space_id IS NULL", id);
+    }
+
     folderNoteIds(folderId: string): string[] {
-        return this.sql.exec("SELECT id FROM notes WHERE folder_id = ? AND deleted_at IS NULL", folderId).toArray().map((row: any) => row.id as string);
+        return this.sql.exec("SELECT id FROM notes WHERE (folder_id = ? OR folder_id IN (SELECT id FROM folders WHERE space_id = ?)) AND deleted_at IS NULL", folderId, folderId).toArray().map((row: any) => row.id as string);
     }
 
     folderNotes(folderId: string): Record<string, any>[] {
-        return this.sql.exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, created_at, updated_at FROM notes WHERE folder_id = ? AND deleted_at IS NULL ORDER BY updated_at DESC", folderId).toArray();
+        return this.sql.exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, created_at, updated_at FROM notes WHERE (folder_id = ? OR folder_id IN (SELECT id FROM folders WHERE space_id = ?)) AND deleted_at IS NULL ORDER BY updated_at DESC", folderId, folderId).toArray();
     }
 
     notePreview(noteId: string): string {

@@ -2,9 +2,11 @@ import { toast } from "sonner";
 import { openCommandPalette } from "./command-palette";
 import { lazy, Suspense, useState, useRef, useEffect, useMemo } from "react";
 import { useCollaboration } from "@/context/collaboration-context";
+import { SpacePicker, useSpaceMoves } from "./space-picker";
 import { NotificationsButton } from "./notifications";
 import { useNavigate, useLocation } from "react-router";
 import {
+    ChevronDown,
     ArrowDown,
     ArrowUp,
     ChevronRight,
@@ -16,9 +18,9 @@ import {
     FolderOpen,
     FolderPlus,
     Globe,
+    LayoutGrid,
     Library,
     LockKeyhole,
-    LayoutGrid,
     MoreHorizontal,
     PanelLeft,
     Pencil,
@@ -32,7 +34,7 @@ import {
     UserMinus,
     Users,
 } from "lucide-react";
-import { useFolders, FOLDER_COLORS, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID, isSystemFolderId } from "@/context/folders-context";
+import { useFolders, FOLDER_COLORS, FAVORITES_VIEW_ID, UNCATEGORIZED_FOLDER_ID } from "@/context/folders-context";
 import { useNotes } from "@/context/notes-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useAuth } from "@/context/auth-context";
@@ -116,11 +118,14 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const t = useT();
     const navigate = useNavigate();
     const location = useLocation();
-    const { folders, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor, moveFolder } = useFolders();
-    const { notes, trash, trashStatus, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
+    const { folders, space, destination, includesNote, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor, moveFolder } = useFolders();
+    const { notes: library, trash, trashStatus, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
     const adapter = useAdapter();
     const { user } = useAuth();
     const { notes: sharedNotes, folders: sharedFolders, refresh: refreshShared } = useCollaboration();
+    const notes = useMemo(() => library.filter(includesNote), [library, includesNote]);
+    const spaceMoves = useSpaceMoves();
+    const [switching, setSwitching] = useState(false);
     const [sharingFolder, setSharingFolder] = useState<FolderType | null>(null);
     const search = new URLSearchParams(location.search);
     const sharedNoteActive = location.pathname.startsWith("/note/") && (!!search.get("share") || search.get("shared") === "1");
@@ -188,8 +193,8 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     }, [notes]);
 
     const uncategorizedNotes = useMemo(
-        () => notes.filter((n) => !n.folder_id).sort((a, b) => b.updated_at - a.updated_at),
-        [notes]
+        () => notes.filter((n) => (n.folder_id ?? null) === (space?.id ?? null)).sort((a, b) => b.updated_at - a.updated_at),
+        [notes, space]
     );
 
     const toggleFolder = (id: string) => {
@@ -210,7 +215,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     const createAndNavigate = () => {
         const id = crypto.randomUUID();
-        navigate(`/note/${id}${selectedFolderId && !isSystemFolderId(selectedFolderId) ? `?folder=${selectedFolderId}` : ""}`, { state: { newNoteId: id } });
+        navigate(`/note/${id}${destination ? `?folder=${destination}` : ""}`, { state: { newNoteId: id } });
         closeOnMobile();
     };
 
@@ -238,7 +243,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             type: "swatches", colors: FOLDER_COLORS, activeColor: folder.color,
             onSelectColor: (c) => { void updateFolderColor(folder.id, c); },
         },
-        { type: "action", label: t("collab.shareFolder"), icon: <Share2 size={14} />, onSelect: () => setSharingFolder(folder) },
+
         { type: "separator" },
         { type: "action", label: t("sidebar.renameFolder"), icon: <Pencil size={14} />, onSelect: () => startRename(folder.id, folder.name) },
         { type: "action", label: t("sidebar.editFolder"), icon: <Settings2 size={14} />, onSelect: () => layoutControls?.editFolder(folder) },
@@ -255,11 +260,12 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     const noteMenuItems = (noteId: string, noteFolderId?: string | null): ContextMenuItem[] => {
         const moveTargets: ContextMenuItem[] = [
-            ...(noteFolderId ? [{
+            ...spaceMoves(noteId, noteFolderId),
+            ...(noteFolderId && noteFolderId !== space?.id ? [{
                 type: "action" as const,
                 label: t("sidebar.moveOutOfFolder"),
                 icon: <FolderMinus size={14} />,
-                onSelect: () => moveNoteToFolder(noteId, null),
+                onSelect: () => moveNoteToFolder(noteId, space?.id ?? null),
             }] : []),
             ...folders.filter((f) => f.id !== noteFolderId).map((f) => ({
                 type: "action" as const,
@@ -353,7 +359,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 setDropTarget(null);
                 const id = draggedNoteId()!;
                 endNoteDrag();
-                moveNoteToFolder(id, folderId);
+                moveNoteToFolder(id, folderId ?? space?.id ?? null);
             },
         };
     };
@@ -406,12 +412,13 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             {/* Workspace */}
             <div className="group flex h-12 shrink-0 items-center justify-between px-2.5 pt-1.5">
                 <button
-                    onClick={() => browse("/")}
+                    onClick={() => setSwitching(true)}
                     className="flex h-8 min-w-0 items-center gap-2 rounded-md px-1.5 transition-colors duration-100 hover:bg-hover"
                 >
                     <BrandMark size={20} />
+                    <ChevronDown size={13} className="order-last shrink-0" />
                     <span className="truncate text-[13px] font-semibold tracking-tight text-[var(--color-ink)]">
-                        {t("sidebar.workspace")}
+                        {space?.name ?? t("sidebar.workspace")}
                     </span>
                 </button>
                 <div className="flex shrink-0 items-center gap-0.5">
@@ -534,8 +541,8 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                     <FolderToggle open={isOpen} onToggle={() => toggleFolder(UNCATEGORIZED_FOLDER_ID)} />
                                     <button
                                         onClick={() => browse("/", UNCATEGORIZED_FOLDER_ID)}
-                                        data-tip={t("sidebar.uncategorizedHint")}
-                                        aria-description={t("sidebar.uncategorizedHint")}
+                                        data-tip={space ? undefined : t("sidebar.uncategorizedHint")}
+                                        aria-description={space ? undefined : t("sidebar.uncategorizedHint")}
                                         className="flex h-full min-w-0 flex-1 items-center gap-2 rounded-lg pl-0.5 pr-2 text-left text-sm focus-visible:-outline-offset-2"
                                     >
                                         <span className="flex size-4 shrink-0 items-center justify-center text-[var(--color-ink-muted)]">
@@ -543,7 +550,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                         </span>
                                         <span className="flex min-w-0 flex-1 items-center gap-1.5">
                                             <span className="truncate font-medium">{t("sidebar.uncategorized")}</span>
-                                            <LockKeyhole aria-hidden size={12} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />
+                                            {!space && <LockKeyhole aria-hidden size={12} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />}
                                         </span>
                                         {uncategorizedNotes.length > 0 && (
                                             <span className={countTone}>{uncategorizedNotes.length}</span>
@@ -698,6 +705,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     )}
                 </div>
             </div>
+            {switching && <SpacePicker close={() => setSwitching(false)} onChoose={() => { navigate("/"); closeOnMobile(); }} share={setSharingFolder} />}
             <AnimatePresence>{sharingFolder && (
                 <Suspense key={sharingFolder.id} fallback={null}>
                     <ShareDialog noteId={`folder:${sharingFolder.id}`} documentTitle={sharingFolder.name} showDocumentTitle onClose={() => setSharingFolder(null)} />

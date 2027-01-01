@@ -388,7 +388,8 @@ export async function buildApp(services: Services) {
         const meta = services.store(ownerId).getNoteMeta(noteId);
         if (!meta) return null;
         const direct = services.auth.grantFor(noteId, ownerId, userId, userEmail);
-        const folder = meta.folder_id ? services.auth.grantFor(folderShareKey(meta.folder_id), ownerId, userId, userEmail) : null;
+        const spaceId = services.store(ownerId).spaceOf(meta.folder_id);
+        const folder = spaceId ? services.auth.grantFor(folderShareKey(spaceId), ownerId, userId, userEmail) : null;
         if (!direct) return folder;
         if (!folder) return direct;
         const permission = higherAccess(direct.permission, folder.permission);
@@ -408,7 +409,7 @@ export async function buildApp(services: Services) {
             if (!share) return null;
             const store = services.store(share.ownerId);
             const meta = store.getNoteMeta(noteId);
-            const covers = share.folderId ? meta?.folder_id === share.folderId : share.noteId === noteId;
+            const covers = share.folderId ? store.spaceOf(meta?.folder_id) === share.folderId : share.noteId === noteId;
             if (!covers || !meta) return null;
             if (share.ownerId === userId && check.ok) return { store: ownStore, ownerId: userId, permission: "owner" };
             if (share.sharedWithId ? share.sharedWithId !== userId :
@@ -892,7 +893,7 @@ export async function buildApp(services: Services) {
         const previous = collaboration.visit(user.id, access.ownerId, id, blockFingerprint(content));
         collaboration.markNoteRead(user.id, access.ownerId, id);
         if (access.ownerId !== user.id) {
-            const folderId = access.store.getNoteMeta(id)?.folder_id as string | null | undefined;
+            const folderId = access.store.spaceOf(access.store.getNoteMeta(id)?.folder_id);
             const keys = folderId ? [id, folderShareKey(folderId)] : [id];
             if (services.auth.markShareSeen(user.id, user.email, access.ownerId, keys)) notifyShares([user.id]);
         }
@@ -906,7 +907,7 @@ export async function buildApp(services: Services) {
         const shareToken = (req.query as any).share as string | undefined;
         const access = await resolveNoteAccess(user.id, user.email, id, shareToken);
         if (!access) return reply.send([]);
-        const folderId = access.store.getNoteMeta(id)?.folder_id as string | null | undefined;
+        const folderId = access.store.spaceOf(access.store.getNoteMeta(id)?.folder_id);
         const roles = new Map<string, string>([[access.ownerId, "owner"]]);
         for (const person of services.auth.participants(access.ownerId, id, folderId ?? null)) {
             if (!roles.has(person.id)) roles.set(person.id, person.permission);
@@ -995,9 +996,10 @@ export async function buildApp(services: Services) {
         const webReq = toWebRequest(req);
         const session = await services.auth.getSession(webReq);
         if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
-        const { noteId, folderId, email, userId: knownId, permission, expiresIn } = (req.body ?? {}) as {
-            noteId?: string; folderId?: string; email?: string; userId?: string; permission?: string; expiresIn?: number | null;
+        const { noteId, spaceId: folderId, email, userId: knownId, permission, expiresIn } = (req.body ?? {}) as {
+            noteId?: string; spaceId?: string; email?: string; userId?: string; permission?: string; expiresIn?: number | null;
         };
+        if (Object.hasOwn(req.body ?? {}, "folderId") || (folderId !== undefined && noteId !== undefined)) return reply.code(400).send();
         if (folderId !== undefined ? !isValidId(folderId) : !isValidId(noteId)) return reply.code(400).type("text/plain; charset=utf-8").send("Invalid noteId");
         if (email !== undefined && email !== null && (typeof email !== "string" || email.length > 254)) {
             return reply.code(400).type("text/plain; charset=utf-8").send("Invalid email");
@@ -1015,7 +1017,7 @@ export async function buildApp(services: Services) {
 
         const store = services.store(ownerId);
         if (folderId) {
-            if (!store.getFolder(folderId)) return reply.code(404).send();
+            if (!store.isSpace(folderId)) return reply.code(404).send();
         } else {
             const check = await store.fetch(new Request(`https://local/notes/${noteId}`, { method: "HEAD" }));
             if (check.status !== 200) {
@@ -1059,7 +1061,7 @@ export async function buildApp(services: Services) {
     app.get("/api/shares", async (req, reply) => {
         const session = await services.auth.getSession(toWebRequest(req));
         if (!session) return reply.code(401).type("text/plain; charset=utf-8").send("Unauthorized");
-        const { noteId, folderId } = req.query as { noteId?: string; folderId?: string };
+        const { noteId, spaceId: folderId } = req.query as { noteId?: string; spaceId?: string };
         if (folderId !== undefined) {
             if (!isValidId(folderId)) return reply.code(400).type("text/plain; charset=utf-8").send("Invalid folderId");
             return reply.send(services.auth.sharesForNote(folderShareKey(folderId), session.user.id));
@@ -1196,9 +1198,9 @@ export async function buildApp(services: Services) {
     app.get("/api/access-requests", async (req, reply) => {
         const session = await services.auth.getSession(toWebRequest(req));
         if (!session) return reply.code(401).send();
-        const query = req.query as { token?: string; noteId?: string; folderId?: string; mine?: string };
+        const query = req.query as { token?: string; noteId?: string; spaceId?: string; mine?: string };
         if (query.mine) {
-            const key = isValidId(query.folderId) ? folderShareKey(query.folderId) : isValidId(query.noteId) ? query.noteId : null;
+            const key = isValidId(query.spaceId) ? folderShareKey(query.spaceId) : isValidId(query.noteId) ? query.noteId : null;
             if (!key) return reply.code(400).send();
             return reply.send(services.auth.collaboration.requestsFor(session.user.id, key));
         }
@@ -1238,7 +1240,7 @@ export async function buildApp(services: Services) {
         services.hub.notifyUser(ownerId, { type: "notifications-changed" });
         if (!approve) return reply.send({ ok: true });
         const store = services.store(ownerId);
-        const exists = request.folder_id ? store.getFolder(request.folder_id) : store.getNoteMeta(request.note_id);
+        const exists = request.folder_id ? store.isSpace(request.folder_id) : store.getNoteMeta(request.note_id);
         if (!exists || !services.auth.userExists(request.actor_id)) return reply.code(404).send();
         const level = isAccessLevel(permission) ? permission : isAccessLevel(request.permission) ? request.permission : "view";
         services.auth.createShare({ noteId: request.note_id, folderId: request.folder_id, ownerId, userId: request.actor_id, permission: level, token: crypto.randomUUID() });

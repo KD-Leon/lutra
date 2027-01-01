@@ -28,7 +28,7 @@ type NotesContextType = {
     setNoteFavorite: (noteId: string, favorite: boolean) => void;
     loadTrash: () => void;
     revalidate: () => Promise<void>;
-    releaseFolder: (folderId: string) => Promise<void>;
+    releaseFolder: (folderId: string, parent?: string | null) => Promise<void>;
 };
 
 type NotesActionsType = Pick<NotesContextType,
@@ -344,11 +344,11 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         );
     }, []);
 
-    const releaseFolder = useCallback((folderId: string) => {
+    const releaseFolder = useCallback((folderId: string, parent: string | null = null) => {
         for (const [id, note] of localEditsRef.current) {
-            if (note.folder_id === folderId) localEditsRef.current.set(id, { ...note, folder_id: null });
+            if (note.folder_id === folderId) localEditsRef.current.set(id, { ...note, folder_id: parent });
         }
-        const release = (list: Note[]) => list.map((n) => (n.folder_id === folderId ? { ...n, folder_id: null } : n));
+        const release = (list: Note[]) => list.map((n) => (n.folder_id === folderId ? { ...n, folder_id: parent } : n));
         setNotes(release);
         setTrash(release);
         return fetchNotes();

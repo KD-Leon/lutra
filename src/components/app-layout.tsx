@@ -1,6 +1,7 @@
 import { Suspense, useCallback, useMemo, useState } from "react";
 import type { Folder } from "@/lib/adapter";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
+import { useFolders } from "@/context/folders-context";
 import { FilePlus, FolderPlus, Moon, PanelLeft, X } from "lucide-react";
 import { Sidebar } from "./sidebar";
 import { LoadingSkeleton } from "./loading-skeleton";
@@ -30,6 +31,7 @@ function AppLayoutContent() {
     const t = useT();
     const location = useLocation();
     const navigate = useNavigate();
+    const { destination } = useFolders();
     const { openMenu } = useContextMenu();
     const isNoteRoute = location.pathname.startsWith("/note/") || location.pathname.startsWith("/artifact/");
     const [sidebarVisible, setSidebarVisible] = useState(() => window.innerWidth >= 768);
@@ -64,7 +66,7 @@ function AppLayoutContent() {
 
     function createAndOpenNote() {
         const id = crypto.randomUUID();
-        navigate(`/note/${id}`, { state: { newNoteId: id } });
+        navigate(`/note/${id}${destination ? `?folder=${destination}` : ""}`, { state: { newNoteId: id } });
     }
 
     function handleGlobalContextMenu(e: React.MouseEvent) {

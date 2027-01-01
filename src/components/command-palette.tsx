@@ -42,7 +42,7 @@ export function CommandPalette() {
     const { notes } = useNotes();
     const { notes: sharedNotes } = useCollaboration();
     const adapter = useAdapter();
-    const { folders, selectFolder } = useFolders();
+    const { folders, selectFolder, destination } = useFolders();
     const { user, requestSignOut } = useAuth();
     const isAnonymous = user?.isAnonymous || !user?.email;
     const [bodyHits, setBodyHits] = useState<Note[]>([]);
@@ -67,9 +67,9 @@ export function CommandPalette() {
 
     const createNewNote = useCallback(() => {
         const id = crypto.randomUUID();
-        navigate(`/note/${id}`, { state: { newNoteId: id } });
+        navigate(`/note/${id}${destination ? `?folder=${destination}` : ""}`, { state: { newNoteId: id } });
         close();
-    }, [navigate, close]);
+    }, [navigate, close, destination]);
 
     const toggleDark = useCallback(() => {
         toggleDarkMode();

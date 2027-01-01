@@ -6,7 +6,7 @@ import { WEB_API_URL } from "./cloud-config";
 import { getLanguage, t, type TranslationKey } from "@/i18n";
 
 function shareTarget(id: string): Record<string, string> {
-    return id.startsWith("folder:") ? { folderId: id.slice(7) } : { noteId: id };
+    return id.startsWith("folder:") ? { spaceId: id.slice(7) } : { noteId: id };
 }
 
 function shareQuery(shareToken?: string) {

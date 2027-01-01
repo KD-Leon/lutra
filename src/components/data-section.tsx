@@ -21,7 +21,7 @@ export function DataSection() {
     const t = useT();
     const adapter = useAdapter();
     const { notes, revalidate } = useNotes();
-    const { folders, createFolder } = useFolders();
+    const { folders, allFolders, createFolder, space } = useFolders();
     const directory = useRef<HTMLInputElement | null>(null);
     const input = useRef<HTMLInputElement>(null);
     const [busy, setBusy] = useState<"import" | "export" | "cleanup" | null>(null);
@@ -53,7 +53,7 @@ export function DataSection() {
                 byName.set(name, folder.id);
                 return folder.id;
             };
-            const result = await importMarkdownFiles(adapter, files, folderFor, (done, total) => setProgress({ done, total }), setWaiting);
+            const result = await importMarkdownFiles(adapter, files, folderFor, (done, total) => setProgress({ done, total }), setWaiting, space?.id);
             await revalidate();
             loadStorage();
             if (result.imported) toast.success(t("settings.data.imported", { count: result.imported }));
@@ -75,7 +75,7 @@ export function DataSection() {
         try {
             await flushOpenNotes();
             const [{ buildMarkdownArchive, downloadBlob }, all] = await Promise.all([import("@/lib/note-export"), adapter.getNotesWithContent()]);
-            const names = new Map(folders.map((folder) => [folder.id, folder.name]));
+            const names = new Map(allFolders.map((folder) => [folder.id, folder.name]));
             const archive = await buildMarkdownArchive(all.map((note) => ({
                 title: isDefaultNoteTitle(note.title) ? t("common.untitled") : note.title!.trim(),
                 content: note.content || "",

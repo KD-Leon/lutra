@@ -97,6 +97,7 @@ export async function importMarkdownFiles(
     folderFor: (name: string) => Promise<string | null>,
     onProgress?: (done: number, total: number) => void,
     onWait?: (seconds: number) => void,
+    rootFolderId: string | null = null,
 ): Promise<ImportResult> {
     const { sources, failed: skipped } = await readSources(files);
     const result: ImportResult = { imported: 0, failed: skipped, failedImages: 0, ids: [] };
@@ -136,7 +137,7 @@ export async function importMarkdownFiles(
                     if (url) images.set(image.url, { type: "image", attrs: { url, name: image.alt || name } });
                 }
             }
-            const folderId = source.assets && segments.length ? await folderFor(segments[segments.length - 1]!) : null;
+            const folderId = source.assets && segments.length ? await folderFor(segments[segments.length - 1]!) : rootFolderId;
             const content = markdownToNoteContent(title, markdown, images);
             await withRetry(() => adapter.saveNote(id, title, content, folderId), onWait);
             result.imported++;

@@ -63,16 +63,21 @@ export class Services {
         store = new UserNotesService(this.userDbPath(userId), userId, this.storage, this.hub,
             noteId => this.auth.deleteNoteShares(userId, noteId));
         const opened = store;
+        for (const id of this.auth.sharedSpaceIds(userId)) opened.preserveSharedSpace(id);
         store.hooks = {
             comments: (noteId, actorId, activity) => this.notifyComments(userId, opened, noteId, actorId, activity),
             folderMoved: (noteId, from, to) => {
                 if (!this.auth.hasFolderShares(userId)) return;
-                if (from) this.refreshFolderAccess(userId, from, [noteId]);
-                if (to) this.refreshFolderAccess(userId, to, [noteId]);
+                const before = opened.spaceOf(from);
+                const after = opened.spaceOf(to);
+                if (before) this.refreshFolderAccess(userId, before, [noteId]);
+                if (after && after !== before) this.refreshFolderAccess(userId, after, [noteId]);
             },
             folderChanged: (folderId) => {
                 if (!this.auth.hasFolderShares(userId)) return;
-                for (const id of this.auth.shareRecipients(userId, folderShareKey(folderId))) this.hub.notifyUser(id, { type: "shares-changed" });
+                const space = opened.spaceOf(folderId);
+                if (!space) return;
+                for (const id of this.auth.shareRecipients(userId, folderShareKey(space))) this.hub.notifyUser(id, { type: "shares-changed" });
             },
             folderDeleted: (folderId, noteIds) => {
                 const key = folderShareKey(folderId);
@@ -113,7 +118,8 @@ export class Services {
             const meta = this.hub.meta(ws);
             if (!meta || meta.userId !== userId || meta.permission === "revoked") continue;
             const email = this.auth.emailOf(userId);
-            const folderId = this.store(ownerId).getNoteMeta(noteId)?.folder_id as string | null | undefined;
+            const store = this.store(ownerId);
+            const folderId = store.spaceOf(store.getNoteMeta(noteId)?.folder_id);
             const grants = [this.auth.grantFor(noteId, ownerId, userId, email), folderId ? this.auth.grantFor(folderShareKey(folderId), ownerId, userId, email) : null].filter(Boolean);
             const link = meta.shareToken ? this.auth.shareByToken(meta.shareToken) : null;
             const linkOk = link && link.ownerId === ownerId && (link.noteId === noteId || (folderId && link.folderId === folderId));
@@ -128,7 +134,7 @@ export class Services {
     private notifyComments(ownerId: string, store: UserNotesService, noteId: string, actorId: string, activity: CommentActivity[]) {
         const meta = store.getNoteMeta(noteId);
         if (!meta) return;
-        const people = new Set([ownerId, ...this.auth.participants(ownerId, noteId, meta.folder_id ?? null).map((p) => p.id)]);
+        const people = new Set([ownerId, ...this.auth.participants(ownerId, noteId, store.spaceOf(meta.folder_id)).map((p) => p.id)]);
         for (const item of activity) {
             const mentioned = new Set(item.mentions.filter((id) => people.has(id) && id !== actorId));
             const replied = new Set<string>();
