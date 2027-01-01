@@ -22,7 +22,7 @@ export function NoteStylePanel({ style, onChange }: NoteStylePanelProps) {
     return (
         <section className="note-style">
             <h2 className="text-sm font-semibold">{t("settings.publicSection.pageStyle")}</h2>
-            <div className="page-colors" style={paperColors(style)}>
+            <div className="page-colors" data-wallpaper={style.wallpaper} style={paperColors(style)}>
                 <WallpaperPicker font={style.font} value={style.wallpaper} colors={style} onChange={wallpaper => onChange({ wallpaper })} />
                 <label className="page-color-row cursor-pointer" title={t("settings.syncWallpaperHint")}>
                     <span>{t("settings.syncWallpaper")}</span>

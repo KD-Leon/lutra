@@ -43,8 +43,8 @@ export function NoteColorPicker({ field, style, onChange }: {
                 onClick={event => {
                     const tokens = getComputedStyle(event.currentTarget);
                     setInitial({
-                        paperColor: style.paperColor ?? tokens.getPropertyValue("--color-card").trim(),
-                        textColor: style.textColor ?? tokens.getPropertyValue("--color-ink").trim(),
+                        paperColor: tokens.getPropertyValue("--paper-surface").trim(),
+                        textColor: tokens.getPropertyValue("--paper-type").trim(),
                     });
                 }}>
                 {title}

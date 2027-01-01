@@ -30,7 +30,7 @@ function Agents() {
                     </div>
                 </div>
                 <div aria-hidden="true" className="relative mx-auto hidden aspect-[4/3] w-4/5 max-w-xs md:block">
-                    {(["voyage", "spring", "hills"] as const).map((scene, index) => (
+                    {(["daisy-breeze", "spring", "hills"] as const).map((scene, index) => (
                         <div key={scene} className={`absolute inset-0 rounded-2xl bg-[var(--color-card)] p-2 shadow-[var(--shadow-floating)] ${["-translate-x-5 -rotate-12", "translate-x-4 rotate-12", "translate-y-1 rotate-3"][index]}`}>
                             <img src={`/wallpapers/${scene}.webp`} alt="" className="size-full rounded-xl object-cover"/>
                         </div>

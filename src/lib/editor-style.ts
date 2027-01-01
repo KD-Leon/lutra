@@ -2,16 +2,21 @@ export type EditorFont = "system" | "serif" | "mono";
 
 export const wallpapers = [
     { value: "plain", label: "settings.wallpaperPlain", file: null },
-    { value: "dawn", label: "settings.wallpaperDawn", file: "dawn" },
-    { value: "apricot", label: "settings.wallpaperApricot", file: "apricot" },
-    { value: "sky", label: "settings.wallpaperSky", file: "sky" },
-    { value: "violet", label: "settings.wallpaperViolet", file: "violet" },
     { value: "spring", label: "settings.wallpaperSpring", file: "spring" },
-    { value: "voyage", label: "settings.wallpaperVoyage", file: "voyage" },
     { value: "mist", label: "settings.wallpaperMist", file: "daisy-breeze" },
-    { value: "waterlilies", label: "settings.wallpaperWaterlilies", file: "waterlilies" },
     { value: "hills", label: "settings.wallpaperHills", file: "hills" },
-    { value: "sakura", label: "settings.wallpaperSakura", file: "sakura" },
+    { value: "midnight", label: "settings.wallpaperMidnight", file: "midnight" },
+    { value: "sea-salt", label: "settings.wallpaperSeaSalt", file: "sea-salt" },
+    { value: "orange-dusk", label: "settings.wallpaperOrangeDusk", file: "orange-dusk" },
+    { value: "iridescence", label: "settings.wallpaperIridescence", file: "iridescence" },
+    { value: "fireworks", label: "settings.wallpaperFireworks", file: "fireworks" },
+    { value: "otter-study", label: "settings.wallpaperOtterStudy", file: "otter-study" },
+    { value: "cyanotype", label: "settings.wallpaperCyanotype", file: "cyanotype" },
+    { value: "paper-hills", label: "settings.wallpaperPaperHills", file: "paper-hills" },
+    { value: "peach", label: "settings.wallpaperPeach", file: "peach" },
+    { value: "sunny", label: "settings.wallpaperSunny", file: "sunny" },
+    { value: "latte", label: "settings.wallpaperLatte", file: "latte" },
+    { value: "matcha", label: "settings.wallpaperMatcha", file: "matcha" },
 ] as const;
 
 export type EditorWallpaper = typeof wallpapers[number]["value"];
