@@ -1,7 +1,9 @@
 import { spawn } from "node:child_process";
 
 const children = [
-    spawn(process.execPath, ["--watch", "--import", "tsx", "src/server/node.ts"], { stdio: "inherit" }),
+    spawn(process.execPath, ["--watch", "--import", "tsx", "src/server/node.ts"], {
+        stdio: "inherit", env: { ...process.env, NODE_ENV: process.env.NODE_ENV || "development" },
+    }),
     spawn(process.execPath, ["node_modules/vite/bin/vite.js", "--host", "localhost", "--port", "5174", "--strictPort"], { stdio: "inherit" }),
 ];
 

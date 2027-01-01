@@ -1,8 +1,21 @@
 import "dotenv/config";
+import { config } from "dotenv";
 import { resolve } from "node:path";
 import { buildApp } from "./app";
 import { Services } from "./services";
 import { assertProductionConfig } from "./config";
+
+const localPreview = ["dev", "dev:server"].includes(process.env.npm_lifecycle_event ?? "") || process.env.NODE_ENV === "development";
+if (localPreview && process.env.NODE_ENV !== "production" && process.env.LUTRA_SKIP_LOCAL_GOOGLE !== "1" &&
+    !process.env.GOOGLE_CLIENT_ID && !process.env.GOOGLE_CLIENT_SECRET) {
+    // Local previews may skip the regular .env to isolate storage and mail settings.
+    const local: Record<string, string> = {};
+    config({ path: resolve(".env"), processEnv: local, quiet: true });
+    if (local.GOOGLE_CLIENT_ID && local.GOOGLE_CLIENT_SECRET) {
+        process.env.GOOGLE_CLIENT_ID = local.GOOGLE_CLIENT_ID;
+        process.env.GOOGLE_CLIENT_SECRET = local.GOOGLE_CLIENT_SECRET;
+    }
+}
 
 assertProductionConfig();
 

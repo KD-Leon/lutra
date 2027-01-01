@@ -124,6 +124,8 @@ curl -fsS http://127.0.0.1:8787/api/health
 
 </details>
 
+`npm run dev` 和 `npm run dev:server` 默认从项目 `.env` 加载 Google 登录配置。隔离预览使用 `DOTENV_CONFIG_PATH=/dev/null` 时仍会读取这两项。完全离线测试可同时设置 `LUTRA_SKIP_LOCAL_GOOGLE=1`。
+
 ## 致谢
 
 感谢 [Craft](https://www.craft.do/) 为 Lutra 的界面设计带来灵感。

@@ -126,6 +126,8 @@ Desktop and mobile browsers share one React app. It uses [BlockNote](src/compone
 
 </details>
 
+`npm run dev` and `npm run dev:server` load Google sign-in settings from the project `.env` even when a local preview uses `DOTENV_CONFIG_PATH=/dev/null`. Set `LUTRA_SKIP_LOCAL_GOOGLE=1` alongside that override for isolated tests.
+
 ## Acknowledgements
 
 Thank you to [Craft](https://www.craft.do/) for inspiring Lutra’s interface.
