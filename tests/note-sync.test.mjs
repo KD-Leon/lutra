@@ -15,6 +15,23 @@ import { LocalDiskStorage } from '../src/server/storage.ts';
 import { renderContentHtml } from '../src/lib/content-html.ts';
 import { buildMarkdown, noteContentToMarkdown } from '../src/lib/note-export.ts';
 import { renderPublicPage, renderPublicNote } from '../src/server/public-page.ts';
+import { markdownToNoteContent } from '../src/lib/markdown-note.ts';
+import { renderRSS } from '../src/server/rss.ts';
+
+test('published artifacts render in a sandbox while ordinary HTML examples stay code', async t => {
+    const { request } = fixture(t);
+    const content = markdownToNoteContent('Gallery', '```html\n<h1>Spring</h1><script>bad()</script><meta http-equiv="refresh" content="0"><a href="/leave">link</a>\n```');
+    await request('/notes', { id: 'n', title: 'Gallery', kind: 'artifact', content });
+    await request('/notes/n/published', { published: true }, 'PATCH');
+    const note = await request('/public-notes/n');
+    const url = 'https://example.org/u/me';
+    const page = renderPublicNote({}, note, url);
+    assert.ok(page.includes('<iframe') && page.includes('sandbox=""') && page.includes('&lt;h1&gt;Spring'));
+    assert.doesNotMatch(page, /<pre>|bad\(\)|refresh|\/leave/);
+    const notes = await request('/public-notes');
+    assert.doesNotMatch(renderPublicPage({}, notes, url) + renderRSS({}, notes, url), /Spring/);
+    assert.match(renderPublicNote({}, { ...note, kind: 'note' }, url), /<pre><code>&lt;h1&gt;Spring/);
+});
 
 test('favoriting records the first star without changing the modification date', async t => {
     const { request } = fixture(t);

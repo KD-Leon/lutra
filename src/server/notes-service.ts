@@ -1388,7 +1388,7 @@ export class UserNotesService {
         if (request.method === "GET" && (path === "/public-notes" || path.startsWith("/public-notes/"))) {
             const id = path.split("/")[2];
             const rows = this.sql.exec(
-                `SELECT id, published_title AS title, published_content AS content, published_at, created_at, published_folder AS folder_name
+                `SELECT id, kind, published_title AS title, published_content AS content, published_at, created_at, published_folder AS folder_name
                  FROM notes WHERE published = 1 AND deleted_at IS NULL AND publication_id IS NOT NULL ${id ? "AND id = ?" : ""}
                  ORDER BY published_at DESC`, ...(id ? [id] : [])
             ).toArray();

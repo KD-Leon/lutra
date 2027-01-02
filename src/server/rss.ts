@@ -16,7 +16,7 @@ export function renderRSS(profile: any, notes: any[], baseUrl: string, language:
 
     const items = notes.map((note: any) => {
         const noteTitle = escapeXml(publicDisplayTitle(publicNoteTitle(note), language));
-        const html = renderContentHtml(note.content, { transformImageSrc: (src) => resolvePublicImageSrc(src, profile.user_id || "", mediaBaseUrl) })
+        const html = note.kind === "artifact" ? noteTitle : renderContentHtml(note.content, { transformImageSrc: (src) => resolvePublicImageSrc(src, profile.user_id || "", mediaBaseUrl) })
             .replace(/var\(--note-[a-z-]+, (#[0-9a-f]+)\)/g, "$1");
         const pubDate = note.published_at ? toRfc822(note.published_at) : "";
         return `    <item>

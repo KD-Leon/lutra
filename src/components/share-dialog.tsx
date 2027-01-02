@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useState, useEffect, useCallback, useId, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useState, useEffect, useCallback, useId, useRef, useMemo } from "react";
 import { Dialog } from "radix-ui";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { useNavigate } from "react-router";
@@ -13,6 +13,8 @@ import { useNotes } from "@/context/notes-context";
 import { useAuth } from "@/context/auth-context";
 import { flushNote, readOpenNoteContent } from "@/lib/note-flush";
 import { renderContentHtml } from "@/lib/content-html";
+import { artifactSource } from "@/lib/artifact";
+import { ArtifactPaper } from "./artifact-preview";
 import { paperColors, readNoteEditorStyle, wallpaperImage } from "@/lib/editor-style";
 import { isDefaultNoteTitle, isEmptyDoc } from "@/lib/note-preview";
 import {
@@ -27,26 +29,28 @@ import { formatClockTime, formatShortDate } from "@/lib/date-utils";
 import { Select } from "./select";
 import { CollaboratorAvatar, PersonAvatar, type Collaborator } from "./collaborator-avatar";
 
-function PublishPreview({ noteId, title, content, snippet }: { noteId: string; title: string; content?: string; snippet?: string }) {
+function PublishPreview({ noteId, title, content, snippet, kind }: { noteId: string; title: string; content?: string; snippet?: string; kind?: "artifact" | "note" }) {
     const adapter = useAdapter();
     const [style] = useState(() => readNoteEditorStyle(noteId));
-    const [snapshot] = useState(() => readOpenNoteContent(noteId) || content);
-    const [html, setHtml] = useState(() => snapshot ? previewHtml(snapshot) : "");
+    const [snapshot, setSnapshot] = useState(() => ({ content: readOpenNoteContent(noteId) || content, kind }));
+    const artifact = (kind ?? snapshot.kind) === "artifact";
+    const html = useMemo(() => snapshot.content && (artifact ? artifactSource(snapshot.content) : previewHtml(snapshot.content)), [snapshot.content, artifact]);
 
     useEffect(() => {
-        if (snapshot) return;
+        if (snapshot.content && (kind || snapshot.kind)) return;
         let active = true;
         adapter.getNote(noteId).then(note => {
-            if (active && note?.content) setHtml(previewHtml(note.content));
-        }).catch(() => { if (active) setHtml(""); });
+            if (active && note) setSnapshot({ content: snapshot.content || note.content, kind: note.kind });
+        }).catch(() => {});
         return () => { active = false; };
-    }, [adapter, noteId, snapshot]);
+    }, [adapter, noteId, kind, snapshot.content, snapshot.kind]);
 
     return (
         <div aria-hidden inert className="publish-preview" data-wallpaper={style.wallpaper} style={{ ...paperColors(style), backgroundImage: wallpaperImage(style.wallpaper) }}>
             <article data-font={style.font}>
                 <header>{title}</header>
-                {html ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <p>{snippet}</p>}
+                {artifact ? html && <ArtifactPaper title={title} source={html} /> :
+                    html ? <div dangerouslySetInnerHTML={{ __html: html }} /> : <p>{snippet}</p>}
             </article>
         </div>
     );
@@ -770,7 +774,7 @@ export function ShareDialog({ noteId, onClose, initialTab = "share", documentTit
                                 ) : !isPublished && (
                                     <>
                                         <p className={hint + " mt-1 mb-3"}>{t("share.publish.description")}</p>
-                                        <PublishPreview key={noteId} noteId={noteId} title={documentTitle?.trim() || title} content={note?.content} snippet={note?.preview} />
+                                        <PublishPreview key={noteId} noteId={noteId} title={documentTitle?.trim() || title} kind={note?.kind} content={note?.content} snippet={note?.preview} />
                                     </>
                                 )}
                                 {isPublished ? (

@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { mediaFilePath } from "../lib/media-image";
+import { artifactSource } from "../lib/artifact";
 import { inspectMarkdown, type KnownImages, markdownToNoteContent } from "../lib/markdown-note";
 import { buildMarkdown, noteContentToMarkdown, noteMarkdownBlocks } from "../lib/note-export";
 import { isAccessLevel, type AccessLevel } from "./auth-service";
@@ -85,7 +86,7 @@ const TOOLS = [
     {
         name: "create_note",
         title: "Create a note",
-        description: "Save a new Lutra note written in Markdown or HTML and return its link. Never changes an existing note. Remote images are saved as links. Standalone upload_image Markdown embeds private images.",
+        description: "Save a new Lutra note in Markdown or HTML and return its link. HTML is stored as a code example. Use create_artifact for rendered HTML pages and portfolios. Never changes an existing note. Remote images are saved as links. Standalone upload_image Markdown embeds private images.",
         inputSchema: {
             type: "object",
             properties: {
@@ -455,9 +456,9 @@ async function callTool(name: string, args: Record<string, unknown>, store: User
         const note = store.readLiveNote(id);
         if (!note) throw new ToolError("Note not found. Use search_notes to find its id.");
         if (artifact) {
-            const block = JSON.parse(note.content).content?.[0]?.content?.[0]?.content?.[0];
-            if (block?.type !== "codeBlock" || block.attrs?.language !== "html") throw new ToolError("Artifact content unavailable.");
-            return { id, title: note.title, html: block.content?.[0]?.text ?? "", url: noteUrl(id), revision: revisionOf(note.title, noteContentToMarkdown(note.content)) };
+            const html = artifactSource(note.content);
+            if (html === null) throw new ToolError("Artifact content unavailable.");
+            return { id, title: note.title, html, url: noteUrl(id), revision: revisionOf(note.title, noteContentToMarkdown(note.content)) };
         }
         const markdown = buildMarkdown(note.title, note.content);
         const offset = Math.max(0, Math.trunc(Number(args.offset)) || 0);

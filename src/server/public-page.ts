@@ -4,6 +4,8 @@ import { countWords, DEFAULT_NOTE_TITLE, getEntityBlockTexts, isDefaultNoteTitle
 import { lutraAvatar } from "../lib/account-profile";
 import { DARK_NOTE_COLORS_CSS, renderContentHtml, resolvePublicImageSrc } from "../lib/content-html";
 import { mediaThumbnailUrl } from "../lib/media-image";
+import { parseFragment, serialize, type DefaultTreeAdapterMap } from "parse5";
+import { artifactSource, blockedAttributes, blockedElements, staticDocument } from "../lib/artifact";
 import { languageLocales, translate, type Language, type TranslationKey, type TranslationParams } from "../i18n/translate";
 
 export function publicNoteTitle(note: { title?: string }): string {
@@ -330,7 +332,7 @@ export function renderPublicPage(profile: any, notes: any[], baseUrl: string, la
     const locale = languageLocales[language];
 
     const entries = notes.map((note: any) => {
-        const lines = getEntityBlockTexts(note.content);
+        const lines = note.kind === "artifact" ? [] : getEntityBlockTexts(note.content);
         return { note, lines, at: Number(note.published_at) || 0, words: countWords(lines.join("\n")) };
     });
     const pages = Math.max(1, Math.ceil(entries.length / PUBLIC_PAGE_SIZE));
@@ -397,15 +399,35 @@ export function renderPublicPage(profile: any, notes: any[], baseUrl: string, la
 </html>`;
 }
 
+function renderArtifact(content: string, escapedTitle: string) {
+    const source = artifactSource(content);
+    if (source === null) return "";
+    const fragment = parseFragment(source);
+    const pending: DefaultTreeAdapterMap["parentNode"][] = [fragment];
+    while (pending.length) {
+        const parent = pending.pop()!;
+        parent.childNodes = parent.childNodes.filter(node => {
+            if (!("tagName" in node)) return true;
+            if (blockedElements.includes(node.tagName)) return false;
+            node.attrs = node.attrs.filter(attr => !blockedAttributes.includes(attr.name));
+            pending.push(node);
+            return true;
+        });
+    }
+    const document = staticDocument(serialize(fragment));
+    return `<iframe title="${escapedTitle}" sandbox="" referrerpolicy="no-referrer" style="display:block;width:100%;height:80vh;border:0" srcdoc="${escapeHtml(document)}"></iframe>`;
+}
+
 export function renderPublicNote(profile: any, note: any, baseUrl: string, language: Language = "en", mediaBaseUrl = ""): string {
     const pageTitle = escapeHtml(publicPageHeading(profile, language));
     const noteTitle = escapeHtml(publicDisplayTitle(publicNoteTitle(note), language));
     const date = note.published_at ? formatDate(note.published_at, language) : "";
-    const html = tiptapToHtml(note.content, profile.user_id || "", mediaBaseUrl);
+    const artifact = note.kind === "artifact";
+    const html = artifact ? renderArtifact(note.content, noteTitle) : tiptapToHtml(note.content, profile.user_id || "", mediaBaseUrl);
     const font = profile.font || "serif";
     const colorMode = profile.color_mode || "light";
 
-    const excerpt = extractExcerpt(note.content);
+    const excerpt = artifact ? noteTitle : extractExcerpt(note.content);
     const ogImage = profile.user_id && note.id
         ? escapeHtml(`${mediaBaseUrl.replace(/\/$/, "")}/api/public/${profile.user_id}/notes/${note.id}/og-image.png`) : "";
 

@@ -1298,7 +1298,7 @@ export async function buildApp(services: Services) {
         }
         let pending = ogImageInFlight.get(cacheKey);
         if (!pending) {
-            pending = generateOgImage(publicNoteTitle(note), note.content || "", `${publicOrigin()}/logo.png`, language)
+            pending = generateOgImage(publicNoteTitle(note), note.kind === "artifact" ? "" : note.content || "", `${publicOrigin()}/logo.png`, language)
                 .then((rendered) => {
                     const buffer = Buffer.from(rendered);
                     rememberOgImage(cacheKey, buffer);
