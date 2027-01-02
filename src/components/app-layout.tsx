@@ -1,4 +1,4 @@
-import { Suspense, useCallback, useMemo, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import type { Folder } from "@/lib/adapter";
 import { Navigate, Outlet, useLocation, useNavigate } from "react-router";
 import { useFolders } from "@/context/folders-context";
@@ -35,6 +35,12 @@ function AppLayoutContent() {
     const { openMenu } = useContextMenu();
     const isNoteRoute = location.pathname.startsWith("/note/") || location.pathname.startsWith("/artifact/");
     const [sidebarVisible, setSidebarVisible] = useState(() => window.innerWidth >= 768);
+    useEffect(() => {
+        const desktop = window.matchMedia("(min-width: 768px)");
+        const collapse = () => { if (!desktop.matches) setSidebarVisible(false); };
+        desktop.addEventListener("change", collapse);
+        return () => desktop.removeEventListener("change", collapse);
+    }, []);
     const [newFolderOpen, setFolderOpen] = useState(false);
     const [editedFolder, setEditedFolder] = useState<Folder | undefined>();
     const setNewFolderOpen = useCallback((open: boolean) => {
@@ -92,7 +98,7 @@ function AppLayoutContent() {
             {sidebarVisible && (
                 <>
                     <div className="md:hidden fixed inset-0 z-40 bg-black/25" onClick={() => setSidebarVisible(false)} />
-                    <div className="fixed md:static z-50 md:z-auto h-dvh max-md:border-r max-md:border-line max-md:shadow-floating">
+                    <div data-workspace-sidebar className="fixed md:static z-50 md:z-auto h-dvh max-md:border-r max-md:border-line max-md:shadow-floating">
                         <Sidebar onClose={() => setSidebarVisible(false)} />
                     </div>
                 </>

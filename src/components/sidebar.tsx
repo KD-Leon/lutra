@@ -54,6 +54,8 @@ import { draggedNoteId, endNoteDrag, NOTE_DRAG_TYPE, noteDragProps } from "@/lib
 
 const ShareDialog = lazy(() => import("./share-dialog").then((m) => ({ default: m.ShareDialog })));
 
+const sidebarRow = "flex h-11 items-center rounded-lg transition-colors duration-100 md:h-9";
+const sidebarButton = `${sidebarRow} w-full gap-2 px-2 text-sm focus-visible:-outline-offset-2`;
 const rowTone = (active: boolean) => active
     ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium"
     : "text-[var(--color-ink)]/80 hover:bg-hover hover:text-[var(--color-ink)]";
@@ -87,7 +89,7 @@ function NavRow({
             onClick={onClick}
             aria-current={active && expanded === undefined ? "page" : undefined}
             aria-expanded={expanded}
-            className={`group/row flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-100 focus-visible:-outline-offset-2 md:h-8 ${rowTone(active)}`}
+            className={`group/row ${sidebarButton} ${rowTone(active)}`}
         >
             <span className={`inline-flex shrink-0 transition-colors duration-100 ${active ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)] group-hover/row:text-[var(--color-ink)]"}`}>{icon}</span>
             <span className="flex-1 truncate text-left">{label}</span>
@@ -375,7 +377,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                         onClick={() => { navigate(`/note/${note.id}`); closeOnMobile(); }}
                         onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: noteMenuItems(note.id, note.folder_id) }); }}
                         aria-current={active ? "page" : undefined}
-                        className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-100 focus-visible:-outline-offset-2 ${rowTone(active || menuActiveId === note.id)}`}
+                        className={`${sidebarButton} ${rowTone(active || menuActiveId === note.id)}`}
                     >
                         <FileText size={14} strokeWidth={1.7} className="shrink-0 text-[var(--color-ink-muted)]" />
                         <span className="truncate">{displayNoteTitle(note.title)}</span>
@@ -384,7 +386,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             })}
         </div>
     );
-    const emptyFolder = <p className="my-0.5 ml-[36px] py-1 text-xsss text-[var(--color-ink-muted)]/80">{t("sidebar.emptyFolder")}</p>;
+    const emptyFolder = <p className="my-0.5 ml-[36px] py-1 text-xs text-[var(--color-ink-muted)]/80">{t("sidebar.emptyFolder")}</p>;
     const favoriteCount = notes.filter((n) => !!n.favorite).length;
     const hasUnread = sharedNotes.some((n) => n.unread) || sharedFolders.some((f) => f.unread);
     const pinnedShared: { key: string; to: string; label: string; icon: React.ReactNode; unread: boolean; note?: SharedNote }[] = [];
@@ -504,7 +506,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                         onClick={() => { navigate(item.to); closeOnMobile(); }}
                                         onContextMenu={note && adapter.leaveSharedNote ? (e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: sharedMenuItems(note) }); } : undefined}
                                         aria-current={active ? "page" : undefined}
-                                        className={`flex h-8 w-full items-center gap-2 rounded-lg px-2 text-sm transition-colors duration-100 focus-visible:-outline-offset-2 ${rowTone(active || (!!note && menuActiveId === note.id))}`}>
+                                        className={`${sidebarButton} ${rowTone(active || (!!note && menuActiveId === note.id))}`}>
                                         {item.icon}
                                         <span className={`min-w-0 flex-1 truncate text-left ${item.unread ? "font-medium text-[var(--color-ink)]" : ""}`}>{item.label}</span>
                                         {item.unread && <span role="img" aria-label={t("collab.unread")} className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />}
@@ -537,7 +539,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                         const isSelected = selectedFolderId === UNCATEGORIZED_FOLDER_ID;
                         return (
                             <div className="relative" {...dropProps(null)}>
-                                <div className={`group relative flex h-8 items-center rounded-lg transition-colors duration-100 md:h-8 ${dropTarget === UNCATEGORIZED_FOLDER_ID ? dropTone : rowTone(isSelected)}`}>
+                                <div className={`group relative ${sidebarRow} ${dropTarget === UNCATEGORIZED_FOLDER_ID ? dropTone : rowTone(isSelected)}`}>
                                     <FolderToggle open={isOpen} onToggle={() => toggleFolder(UNCATEGORIZED_FOLDER_ID)} />
                                     <button
                                         onClick={() => browse("/", UNCATEGORIZED_FOLDER_ID)}
@@ -588,7 +590,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                     }}
                                     onDragEnd={(e) => { delete e.currentTarget.dataset.dragging; }}
                                     onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: folder.id, items: folderMenuItems(folder) }); }}
-                                    className={`group relative flex h-8 items-center rounded-lg transition-colors duration-100 md:h-8 ${dropTarget === folder.id ? dropTone : rowTone(isSelected || menuOpen)}`}
+                                    className={`group relative ${sidebarRow} ${dropTarget === folder.id ? dropTone : rowTone(isSelected || menuOpen)}`}
                                 >
                                     <FolderToggle open={isOpen} onToggle={() => toggleFolder(folder.id)} />
                                     {/* The rename field replaces the row button: inside it, Space would click the button. */}
@@ -658,7 +660,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 </div>
 
                 {folders.length === 0 && (
-                    <p className="px-2 pt-1 text-xsss leading-relaxed text-[var(--color-ink-muted)]/80">
+                    <p className="px-2 pt-1 text-xs leading-relaxed text-[var(--color-ink-muted)]/80">
                         {t("sidebar.foldersHint")}
                     </p>
                 )}
