@@ -1,4 +1,5 @@
 import { toast } from "sonner";
+import { Popover } from "radix-ui";
 import { openCommandPalette } from "./command-palette";
 import { lazy, Suspense, useState, useRef, useEffect, useMemo } from "react";
 import { useCollaboration } from "@/context/collaboration-context";
@@ -54,7 +55,7 @@ import { draggedNoteId, endNoteDrag, NOTE_DRAG_TYPE, noteDragProps } from "@/lib
 
 const ShareDialog = lazy(() => import("./share-dialog").then((m) => ({ default: m.ShareDialog })));
 
-const sidebarRow = "flex h-11 items-center rounded-lg transition-colors duration-100 md:h-9";
+const sidebarRow = "flex h-11 items-center rounded-lg transition-colors duration-100 md:pointer-fine:h-8";
 const sidebarButton = `${sidebarRow} w-full gap-2 px-2 text-sm focus-visible:-outline-offset-2`;
 const rowTone = (active: boolean) => active
     ? "bg-[var(--color-sidebar-active)]/70 text-[var(--color-ink)] font-medium"
@@ -71,7 +72,7 @@ function NavRow({
     icon,
     label,
     active = false,
-    expanded,
+    popover,
     count,
     dot,
     onClick,
@@ -80,26 +81,24 @@ function NavRow({
     icon: React.ReactNode;
     label: string;
     active?: boolean;
-    expanded?: boolean;
+    popover?: boolean;
     count?: number;
-    onClick: () => void;
+    onClick?: () => void;
 }) {
-    return (
+    const button = (
         <button
             onClick={onClick}
-            aria-current={active && expanded === undefined ? "page" : undefined}
-            aria-expanded={expanded}
+            aria-current={active && !popover ? "page" : undefined}
             className={`group/row ${sidebarButton} ${rowTone(active)}`}
         >
             <span className={`inline-flex shrink-0 transition-colors duration-100 ${active ? "text-[var(--color-ink)]" : "text-[var(--color-ink-muted)] group-hover/row:text-[var(--color-ink)]"}`}>{icon}</span>
             <span className="flex-1 truncate text-left">{label}</span>
             {dot ? <span role="img" aria-label={dot} className="mr-1 size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />
                 : !!count && <span className={countTone}>{count}</span>}
-            {expanded !== undefined && (
-                <ChevronRight size={13} aria-hidden className={`shrink-0 text-[var(--color-ink-muted)] motion-safe:transition-transform motion-safe:duration-150 ${expanded ? "rotate-90" : ""}`} />
-            )}
+            {popover && <ChevronRight size={13} aria-hidden className="shrink-0 text-[var(--color-ink-muted)]" />}
         </button>
     );
+    return popover ? <Popover.Trigger asChild>{button}</Popover.Trigger> : button;
 }
 
 function FolderToggle({ open, onToggle }: { open: boolean; onToggle: () => void }) {
@@ -132,7 +131,9 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const search = new URLSearchParams(location.search);
     const sharedNoteActive = location.pathname.startsWith("/note/") && (!!search.get("share") || search.get("shared") === "1");
     const sharingActive = location.pathname === "/shared-by-me" || location.pathname === "/published";
-    const [sharingOpen, setSharingOpen] = useState(sharingActive);
+    const [moreOpen, setMoreOpen] = useState(false);
+    const artifactsActive = location.pathname === "/artifacts" || location.pathname.startsWith("/artifact/");
+    const trashLabel = trashStatus === "ready" ? t("sidebar.trashCount", { count: trash.length }) : t("sidebar.trash");
     const incomingActive = sharedNoteActive || location.pathname === "/shared-with-me";
     const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
     const [editingId, setEditingId] = useState<string | null>(null);
@@ -309,6 +310,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
 
     const libraryActive = location.pathname === "/" || (location.pathname.startsWith("/note/") && !sharedNoteActive);
     const browse = (path: string, folder: string | null = null) => {
+        setMoreOpen(false);
         selectFolder(folder);
         navigate(path);
         closeOnMobile();
@@ -460,7 +462,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             </div>
 
             {/* Primary navigation */}
-            <div className="min-h-32 flex-1 overflow-y-auto scrollbar-hide">
+            <div className="min-h-0 flex-1 overflow-y-auto scrollbar-hide">
             <nav className="mt-3 space-y-px px-2.5">
                 <NavRow
                     icon={<Library size={15} strokeWidth={1.7} />}
@@ -468,11 +470,6 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     count={notes.length}
                     active={libraryActive && selectedFolderId === null}
                     onClick={() => browse("/")}
-                />
-                <NavRow icon={<LayoutGrid size={15} strokeWidth={1.7} />} label={t("sidebar.artifacts")}
-                    count={notes.filter(note => note.kind === "artifact").length}
-                    active={location.pathname === "/artifacts" || location.pathname.startsWith("/artifact/")}
-                    onClick={() => browse("/artifacts")}
                 />
                 <NavRow
                     icon={<Clock3 size={15} strokeWidth={1.7} />}
@@ -487,39 +484,61 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     active={libraryActive && selectedFolderId === FAVORITES_VIEW_ID}
                     onClick={() => browse("/", FAVORITES_VIEW_ID)}
                 />
-                {(sharedNotes.length > 0 || sharedFolders.length > 0 || incomingActive) && <>
-                    <NavRow
-                        icon={<Users size={15} strokeWidth={1.7} />}
-                        label={t("sidebar.sharedWithMe")}
-                        count={sharedNotes.length}
-                        dot={hasUnread ? t("collab.unread") : undefined}
-                        active={location.pathname === "/shared-with-me"}
-                        onClick={() => browse("/shared-with-me")}
-                    />
-                    {pinnedShared.length > 0 && (
-                        <div className="relative my-0.5 ml-[20px] space-y-px">
-                            {pinnedShared.map((item) => {
-                                const active = item.note ? sharedNoteActive && location.pathname === `/note/${item.note.id}` : false;
-                                const note = item.note && !item.note.folder ? item.note : null;
-                                return (
-                                    <button key={item.key}
-                                        onClick={() => { navigate(item.to); closeOnMobile(); }}
-                                        onContextMenu={note && adapter.leaveSharedNote ? (e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: sharedMenuItems(note) }); } : undefined}
-                                        aria-current={active ? "page" : undefined}
-                                        className={`${sidebarButton} ${rowTone(active || (!!note && menuActiveId === note.id))}`}>
-                                        {item.icon}
-                                        <span className={`min-w-0 flex-1 truncate text-left ${item.unread ? "font-medium text-[var(--color-ink)]" : ""}`}>{item.label}</span>
-                                        {item.unread && <span role="img" aria-label={t("collab.unread")} className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />}
-                                    </button>
-                                );
-                            })}
-                        </div>
-                    )}
-                </>}
+                <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
+                    <NavRow popover icon={<MoreHorizontal size={15} />} label={t("sidebar.more")}
+                        active={moreOpen || artifactsActive || incomingActive || sharingActive}
+                        dot={hasUnread ? t("collab.unread") : undefined} />
+                    <Popover.Portal>
+                        <Popover.Content side={window.innerWidth < 768 ? "bottom" : "right"} align="start" sideOffset={8} collisionPadding={8}
+                            aria-label={t("sidebar.more")}
+                            className="ui-menu ui-pop z-50 max-h-[var(--radix-popover-content-available-height)] w-56 max-w-[calc(100vw-1rem)] space-y-px overflow-y-auto">
+                            <NavRow icon={<LayoutGrid size={15} strokeWidth={1.7} />} label={t("sidebar.artifacts")}
+                                count={notes.filter(note => note.kind === "artifact").length}
+                                active={artifactsActive} onClick={() => browse("/artifacts")} />
+                            {(sharedNotes.length > 0 || sharedFolders.length > 0 || incomingActive) && <>
+                                <NavRow
+                                    icon={<Users size={15} strokeWidth={1.7} />}
+                                    label={t("sidebar.sharedWithMe")}
+                                    count={sharedNotes.length}
+                                    dot={hasUnread ? t("collab.unread") : undefined}
+                                    active={location.pathname === "/shared-with-me"}
+                                    onClick={() => browse("/shared-with-me")}
+                                />
+                                {pinnedShared.length > 0 && (
+                                    <div className="relative my-0.5 ml-[20px] space-y-px">
+                                        {pinnedShared.map((item) => {
+                                            const active = item.note ? sharedNoteActive && location.pathname === `/note/${item.note.id}` : false;
+                                            const note = item.note && !item.note.folder ? item.note : null;
+                                            return (
+                                                <button key={item.key}
+                                                    onClick={() => { setMoreOpen(false); navigate(item.to); closeOnMobile(); }}
+                                                    onContextMenu={note && adapter.leaveSharedNote ? (e) => { e.preventDefault(); e.stopPropagation(); openMenu({ x: e.clientX, y: e.clientY, id: note.id, items: sharedMenuItems(note) }); } : undefined}
+                                                    aria-current={active ? "page" : undefined}
+                                                    className={`${sidebarButton} ${rowTone(active || (!!note && menuActiveId === note.id))}`}>
+                                                    {item.icon}
+                                                    <span className={`min-w-0 flex-1 truncate text-left ${item.unread ? "font-medium text-[var(--color-ink)]" : ""}`}>{item.label}</span>
+                                                    {item.unread && <span role="img" aria-label={t("collab.unread")} className="size-1.5 shrink-0 rounded-full bg-[var(--color-accent)]" />}
+                                                </button>
+                                            );
+                                        })}
+                                    </div>
+                                )}
+                            </>}
+                            {adapter.getSharedByMe && <>
+                                <div className="sidebar-divider" />
+                                <div className="px-2 py-1 text-xs font-medium text-[var(--color-ink-muted)]">{t("sidebar.sharing")}</div>
+                                <NavRow icon={<Share2 size={15} strokeWidth={1.7} />} label={t("sidebar.sharedByMe")}
+                                    active={location.pathname === "/shared-by-me"} onClick={() => browse("/shared-by-me")} />
+                                <NavRow icon={<Globe size={15} strokeWidth={1.7} />} label={t("sidebar.published")}
+                                    active={location.pathname === "/published"} onClick={() => browse("/published")} />
+                            </>}
+                        </Popover.Content>
+                    </Popover.Portal>
+                </Popover.Root>
             </nav>
 
             {/* Folders */}
-            <div className="px-2.5 pb-3 pt-5">
+            <div className="px-2.5 pb-3 pt-3">
                 <div className="mb-1 flex h-6 items-center justify-between pl-2 pr-0.5">
                     <span className="text-xs font-medium text-[var(--color-ink-muted)]">{t("sidebar.folders")}</span>
                     <button
@@ -669,32 +688,18 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             </div>
             {/* Account + footer */}
             <div className="shrink-0">
-                <div className="space-y-px px-2.5 pb-1">
-                    {adapter.getSharedByMe && <>
-                        <NavRow
-                            icon={<Share2 size={15} strokeWidth={1.7} />}
-                            label={t("sidebar.sharing")}
-                            active={sharingActive && !sharingOpen}
-                            expanded={sharingOpen}
-                            onClick={() => setSharingOpen((open) => !open)}
-                        />
-                        {sharingOpen && (
-                            <div className="ml-[24px] space-y-px">
-                                    <NavRow icon={<Share2 size={15} strokeWidth={1.7} />} label={t("sidebar.sharedByMe")}
-                                        active={location.pathname === "/shared-by-me"} onClick={() => browse("/shared-by-me")} />
-                                    <NavRow icon={<Globe size={15} strokeWidth={1.7} />} label={t("sidebar.published")}
-                                        active={location.pathname === "/published"} onClick={() => browse("/published")} />
-                            </div>
-                        )}
-                    </>}
-                    <NavRow icon={<Trash2 size={15} strokeWidth={1.7} />}
-                        label={t("sidebar.trash")}
-                        count={trashStatus === "ready" ? trash.length : 0}
-                        active={location.pathname === "/trash"} onClick={() => browse("/trash")} />
-                </div>
                 <div className="sidebar-divider" />
                 <div className="flex flex-wrap items-center justify-between px-2.5 pb-2.5">
                     <AuthSection />
+                    <button
+                        onClick={() => browse("/trash")}
+                        className="sidebar-icon-button pointer-coarse:size-11! aria-[current=page]:bg-pressed aria-[current=page]:text-[var(--color-ink)]"
+                        aria-current={location.pathname === "/trash" ? "page" : undefined}
+                        aria-label={trashLabel}
+                        data-tip={trashLabel}
+                    >
+                        <Trash2 size={16} strokeWidth={1.7} />
+                    </button>
                     {user && (
                         <button
                             onClick={() => navigate("/settings")}

@@ -2,6 +2,7 @@ import type sidebar from "../en/sidebar";
 
 export default {
 	artifacts: "作品中心",
+	more: "更多",
 	artifactHint: "通过 AI 创建的 HTML 作品会显示在这里。",
 	agentGuide: "Agent 接入指南",
 	directory: "导入 Markdown 文件夹",

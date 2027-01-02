@@ -1,5 +1,6 @@
 const sidebar = {
 	artifacts: "Artifacts",
+	more: "More",
 	artifactHint: "HTML artifacts created with AI appear here.",
 	agentGuide: "Agent guide",
 	directory: "Import Markdown folder",
