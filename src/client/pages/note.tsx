@@ -1,7 +1,7 @@
 import { documentCacheName } from "@/lib/account-cache";
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useLocation, useParams, useNavigate, useSearchParams } from "react-router";
-import { ListTree, ArrowLeft, Check, ChevronRight, Share2, History, Trash2, FolderInput, FolderMinus, ChevronLeft, PanelLeft, Star, MessageSquare, Lock, FileQuestion, WifiOff, Palette } from "lucide-react";
+import { Maximize2, Minimize2, Search, ListTree, ArrowLeft, Check, ChevronRight, Share2, History, Trash2, FolderInput, FolderMinus, ChevronLeft, PanelLeft, Star, MessageSquare, Lock, FileQuestion, WifiOff, Palette } from "lucide-react";
 import { FolderIcon } from "@/components/folder-icon";
 import { Otter } from "@/components/otter";
 import { InlineSignIn } from "@/components/auth-section";
@@ -20,7 +20,7 @@ import { useSpaceMoves } from "@/components/space-picker";
 import { useAdapter } from "@/context/adapter-context";
 import type { Note, NoteVisit } from "@/lib/adapter";
 import { useAuth } from "@/context/auth-context";
-import { useHotkeys } from "@/lib/hotkeys";
+import { isImeComposing, useHotkeys } from "@/lib/hotkeys";
 import { StorageBadge, OfflineBanner } from "@/components/sync-status";
 import { useT } from "@/i18n";
 import { isDefaultNoteTitle } from "@/lib/note-preview";
@@ -45,6 +45,8 @@ function NoteMenu({
     noteId,
     currentFolderId,
     isOwner,
+    showFind,
+    onFocusMode,
     onShowHistory,
     onClose,
 }: {
@@ -52,6 +54,8 @@ function NoteMenu({
     noteId: string;
     currentFolderId?: string | null;
     isOwner: boolean;
+    showFind: boolean;
+    onFocusMode: () => void;
     onShowHistory: () => void;
     onClose: () => void;
 }) {
@@ -85,7 +89,7 @@ function NoteMenu({
 
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
-            if (e.key !== "Escape" || (e.target instanceof Element && e.target.closest('[role="dialog"]'))) return;
+            if (isImeComposing(e) || e.key !== "Escape" || (e.target instanceof Element && e.target.closest('[role="dialog"]'))) return;
             e.preventDefault();
             e.stopImmediatePropagation();
             onClose();
@@ -108,7 +112,7 @@ function NoteMenu({
                 variants={popover}
                 initial="hidden"
                 animate="show"
-                className="ui-menu ui-menu-page-style absolute right-0 top-full z-50 mt-1 origin-top-right overflow-y-auto"
+                className="ui-menu ui-menu-page-style sm:absolute sm:right-0 sm:top-full z-50 sm:mt-1 sm:origin-top-right overflow-y-auto"
             >
                 {showFolders ? (
                     <>
@@ -129,6 +133,12 @@ function NoteMenu({
                         <div className="mt-4">
                             <div className="ui-menu-sep" />
                         </div>
+                        {showFind && <button className="ui-menu-item" onClick={() => { onClose(); onFocusMode(); }}>
+                            <Maximize2 size={14} />{t("editor.focusMode")}
+                        </button>}
+                        {showFind && <button className="ui-menu-item" onClick={() => { onClose(); window.dispatchEvent(new Event("lutra:find")); }}>
+                            <Search size={14} />{t("editor.find.title")}
+                        </button>}
                         <button onClick={() => setShowFolders(true)} className="ui-menu-item">
                             <FolderInput size={14} />
                             <span className="flex-1">{t("editor.note.moveToFolder")}</span>
@@ -176,6 +186,8 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
     const [showAssistant, setShowAssistant] = useState(false);
     const touchDevice = useTouchDevice();
     const [collaborators, setCollaborators] = useState<Collaborator[]>([]);
+    const [focusId, setFocusId] = useState<string>();
+    const focused = !!id && focusId === id;
     const [outlineOpen, setOutlineOpen] = useState(false);
     const articleRef = useRef<HTMLDivElement>(null);
     const [showHistory, setShowHistory] = useState(() => new URLSearchParams(window.location.search).get("history") === "1");
@@ -361,8 +373,10 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
     useHotkeys(standalone ? [] : [
         {
             key: "escape",
+            when: () => !document.querySelector("[data-editor-find]"),
             handler: () => {
                 if (showAssistant && !touchDevice) setShowAssistant(false);
+                else if (focused) setFocusId(undefined);
                 else handleBack();
             },
             allowInInput: true,
@@ -432,10 +446,14 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
     const folder = standalone ? undefined : folders.find((f) => f.id === effectiveFolderId);
 
     return (
-        <div className="note-workspace-shell flex min-h-full flex-col" data-wallpaper={noteStyle.wallpaper} style={paperColors(noteStyle)}>
+        <div className="note-workspace-shell flex min-h-full flex-col" data-writing-focus={focused || undefined} data-spacing={noteStyle.spacing} data-wallpaper={noteStyle.wallpaper} style={paperColors(noteStyle)}>
             <div className="flex flex-1 flex-col">
             {/* Workspace header — breadcrumb + actions */}
-            {hideHeader ? <div className="note-workspace-bar" /> : <div className="note-workspace-bar sticky top-0 z-30 flex items-center justify-between gap-3 px-2 sm:px-3">
+            {focused ? <div className="note-workspace-bar sticky top-0 z-30 flex items-center justify-end px-3">
+                <button className="ui-icon-btn" aria-label={t("editor.exitFocus")} data-tip={t("editor.exitFocus")} onClick={() => setFocusId(undefined)}>
+                    <Minimize2 size={16} />
+                </button>
+            </div> : hideHeader ? <div className="note-workspace-bar" /> : <div className="note-workspace-bar sticky top-0 z-30 flex items-center justify-between gap-3 px-2 sm:px-3">
                 {standalone && (
                     <div className="flex min-w-0 items-center gap-1.5 pl-1">
                         {onBackToFolder && (
@@ -608,6 +626,8 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                                     style={noteStyle}
                                     noteId={id}
                                     currentFolderId={effectiveFolderId}
+                                    onFocusMode={() => { setShowComments(false); setOutlineOpen(false); setShowAssistant(false); setFocusId(id); }}
+                                    showFind={noteMeta?.kind !== "artifact"}
                                     isOwner={canManage}
                                     onShowHistory={() => setShowHistory(true)}
                                     onClose={() => setShowMenu(false)}
@@ -654,7 +674,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                 )}
 
                 <div className="flex flex-1 items-start">
-                {showIndex && <aside aria-label={t("sidebar.outline")} className="sticky top-16 z-20 w-0 shrink-0 lg:w-10">
+                {!focused && showIndex && <aside aria-label={t("sidebar.outline")} className="sticky top-16 z-20 w-0 shrink-0 lg:w-10">
                     <NoteIndex key={id} id={id} title={liveTitle ?? storedTitle ?? ""} article={articleRef} pinned={outlineOpen} setPinned={setOutlineOpen} />
                 </aside>}
                 {/* Document */}

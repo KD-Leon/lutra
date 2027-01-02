@@ -25,6 +25,8 @@ const shortcuts = {
 		title: "Editor",
 		backToNotes: "Back to notes",
 		saveNote: "Save note",
+		replace: "Find and replace",
+		moveBlocks: "Move selected blocks up or down",
 		slashCommands: "Slash commands (in editor)",
 	},
 	formatting: {

@@ -98,6 +98,11 @@
 }
 
 .note-workspace-shell {
+    --editor-line-height: 1.75;
+    --note-title-size: var(--editor-title-size);
+    --note-h1: var(--editor-heading-size);
+    --note-h2: var(--editor-subheading-size);
+    --editor-bold-weight: var(--editor-emphasis-weight);
     background-color: var(--color-paper);
     background-position: center;
     background-size: cover;
@@ -208,14 +213,35 @@ main[data-note-wallpaper] {
     }
 }
 
-@media (any-pointer: fine) {
+@media (min-width: 640px) and (any-pointer: fine) {
     .note-workspace-shell:not([data-wallpaper="plain"]) .kern-bn-page {
         padding-inline-start: calc(14 * var(--spacing));
     }
 }
 
+@media (width < 640px) {
+    .note-workspace-shell {
+        --note-title-size: var(--editor-mobile-title-size);
+        --note-h1: var(--text-2xl);
+        --note-h2: var(--text-xl);
+    }
+    .note-workspace-shell .note-canvas {
+        max-width: calc(100% - 4 * var(--spacing));
+    }
+    .note-workspace-shell[data-wallpaper="plain"] .note-canvas {
+        max-width: 100%;
+    }
+    .note-workspace-shell .kern-bn-page {
+        padding-inline: clamp(4 * var(--spacing), 5.4vw, 7 * var(--spacing));
+        padding-bottom: calc(24 * var(--spacing) + env(safe-area-inset-bottom));
+    }
+    .note-workspace-shell:not([data-wallpaper="plain"]) .kern-bn-page {
+        border-radius: var(--radius-3xl);
+    }
+}
+
 .kern-note-title-row {
-    margin-bottom: 18px;
+    margin-bottom: calc(6 * var(--spacing));
 }
 
 .kern-note-title-input {
@@ -229,10 +255,11 @@ main[data-note-wallpaper] {
     overflow: hidden;
     outline: none;
     font-family: var(--font-editor);
-    font-size: 1.5rem;
-    font-weight: 700;
+    font-size: var(--note-title-size, var(--text-2xl));
+    font-weight: var(--font-weight-bold);
     line-height: 1.3;
-    letter-spacing: -0.02em;
+    letter-spacing: var(--tracking-tight);
+    line-break: strict;
     color: var(--color-ink);
     caret-color: var(--color-ink);
 }
@@ -290,56 +317,54 @@ main[data-note-wallpaper] {
     text-decoration-color: color-mix(in srgb, var(--color-link) 65%, transparent);
 }
 
+@media (min-width: 768px) {
+    .workspace-ground:has([data-writing-focus]) > [data-workspace-sidebar] { display: none; }
+}
+
+.note-workspace-shell[data-spacing="compact"] { --editor-line-height: 1.45; }
+.note-workspace-shell[data-spacing="relaxed"] { --editor-line-height: 1.9; }
+
+.kern-blocknote :is(p, h1, h2, h3, blockquote).bn-inline-content {
+    line-break: strict;
+    text-autospace: ideograph-alpha ideograph-numeric;
+}
+
 .kern-blocknote .bn-inline-content {
     font-family: var(--font-editor);
 }
 
+.kern-blocknote .bn-block-content:is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"])::before {
+    color: color-mix(in srgb, currentColor 78%, transparent);
+}
+
+.kern-blocknote .bn-block-content[data-content-type="heading"] :is(h1, h2, h3) {
+    margin-block: 0;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+    letter-spacing: inherit;
+}
+
 .kern-blocknote .bn-block-content[data-content-type="heading"] {
     scroll-margin-block-start: 6rem;
-    --level: 1.5rem;
-    font-size: 1.5rem !important;
-    font-weight: 700 !important;
-    line-height: 1.3 !important;
-    letter-spacing: -0.02em !important;
+    --level: var(--note-h1, var(--text-2xl));
+    font-size: var(--level) !important;
+    font-weight: var(--editor-heading-weight) !important;
+    line-height: 1.35;
+    letter-spacing: -0.015em;
 }
 
 .kern-blocknote .bn-block-content[data-content-type="heading"][data-level="2"] {
-    --level: 1.25rem;
-    font-size: 1.25rem !important;
-    font-weight: 700 !important;
-    line-height: 1.35 !important;
-    letter-spacing: -0.01em !important;
+    --level: var(--note-h2, var(--text-xl));
+    font-weight: var(--editor-emphasis-weight) !important;
+    letter-spacing: -0.01em;
 }
 
 .kern-blocknote .bn-block-content[data-content-type="heading"][data-level="3"] {
-    --level: 1.0625rem;
-    font-size: 1.0625rem !important;
-    font-weight: 600 !important;
-    line-height: 1.4 !important;
-    letter-spacing: normal !important;
-}
-
-.kern-blocknote h1 {
-    font-size: 1.5rem !important;
-    font-weight: 700 !important;
-    line-height: 1.3 !important;
-    letter-spacing: -0.02em !important;
-    color: var(--color-ink) !important;
-}
-
-.kern-blocknote h2 {
-    font-size: 1.25rem !important;
-    font-weight: 700 !important;
-    line-height: 1.35 !important;
-    letter-spacing: -0.01em !important;
-    color: var(--color-ink) !important;
-}
-
-.kern-blocknote h3 {
-    font-size: 1.0625rem !important;
-    font-weight: 600 !important;
-    line-height: 1.4 !important;
-    color: var(--color-ink) !important;
+    --level: var(--text-lg);
+    font-weight: var(--editor-emphasis-weight) !important;
+    line-height: 1.45;
+    letter-spacing: normal;
 }
 
 .kern-blocknote .bn-block-content {
@@ -348,7 +373,7 @@ main[data-note-wallpaper] {
 }
 
 .kern-blocknote .bn-block-outer {
-    margin-top: 0.45em !important;
+    margin-top: calc(2 * var(--spacing)) !important;
     margin-bottom: 0 !important;
 }
 
@@ -356,82 +381,123 @@ main[data-note-wallpaper] {
     margin-top: 0 !important;
 }
 
-.kern-blocknote .bn-block-outer:has(> .bn-block > :is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"])) + .bn-block-outer:has(> .bn-block > :is([data-content-type="bulletListItem"], [data-content-type="numberedListItem"])) {
-    margin-top: 0.1em !important;
+.kern-blocknote .bn-block-outer:where(:has(> .bn-block > [data-content-type$="ListItem"])) + .bn-block-outer:where(:has(> .bn-block > [data-content-type$="ListItem"])) {
+    margin-top: calc(.5 * var(--spacing)) !important;
 }
 
-.kern-blocknote .bn-block-outer:has(> .bn-block > [data-content-type="heading"]) {
-    margin-top: 1.2em !important;
+.kern-blocknote .bn-block-outer:where(:has(> .bn-block > [data-content-type="quote"])) + .bn-block-outer,
+.kern-blocknote .bn-block-outer:not(:first-child):where(:has(> .bn-block > [data-content-type="quote"])) {
+    margin-top: calc(4 * var(--spacing)) !important;
+}
+
+.kern-blocknote .bn-block-outer:not(:first-child):where(:has(> .bn-block > [data-content-type="heading"])) {
+    margin-top: calc(9 * var(--spacing)) !important;
+}
+
+.kern-blocknote .bn-block-outer:not(:first-child):where(:has(> .bn-block > [data-content-type="heading"][data-level="2"])) {
+    margin-top: calc(7 * var(--spacing)) !important;
+}
+
+.kern-blocknote .bn-block-outer:not(:first-child):where(:has(> .bn-block > [data-content-type="heading"][data-level="3"])) {
+    margin-top: calc(5.5 * var(--spacing)) !important;
 }
 
 .kern-blocknote .bn-block-outer:has(> .bn-block > .bn-block-content[data-content-type="heading"]) + .bn-block-outer {
-    margin-top: 0.25em !important;
-}
-
-.kern-blocknote .bn-block-outer:first-child {
-    margin-top: 0 !important;
-}
-
-.kern-blocknote code,
-.kern-blocknote pre {
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    margin-top: calc(2 * var(--spacing)) !important;
 }
 
 .kern-blocknote .bn-inline-content code,
 .kern-blocknote p code {
     background: var(--ui-hover);
-    box-shadow: inset 0 0 0 1px var(--ui-line);
-    border-radius: 4px;
-    padding: 0.1em 0.35em;
-    font-size: 0.875em;
+    border-radius: var(--radius-md);
+    padding: 0.12em 0.35em;
+    font-size: 0.9em;
+    overflow-wrap: anywhere;
 }
 
-/* Code blocks: remove heavy dark borders from default Mantine styles */
-.kern-blocknote [data-content-type="codeBlock"],
-.kern-blocknote .bn-code-block {
-    background: var(--color-paper) !important;
-    border: 1px solid var(--color-border-warm) !important;
-    border-radius: 8px !important;
-    box-shadow: none !important;
+.kern-blocknote .bn-block-content[data-content-type="codeBlock"] {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    min-width: 0;
+    background: color-mix(in srgb, var(--color-ink) 4%, transparent) !important;
+    border: 1px solid color-mix(in srgb, var(--color-ink) 6%, transparent) !important;
+    border-radius: var(--radius-xl) !important;
+    box-shadow: none;
+}
+
+.kern-code-bar {
+    display: flex;
+    min-width: 0;
+    overflow-x: auto;
+    align-items: center;
+    gap: var(--spacing);
+    padding: calc(2 * var(--spacing));
+    font-family: var(--font-sans);
+    user-select: none;
+}
+
+.kern-code-bar select[hidden] { display: none; }
+.kern-code-bar [data-code-language] { margin-right: auto; }
+
+.kern-code-bar svg {
+    width: calc(4 * var(--spacing));
+    height: calc(4 * var(--spacing));
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7;
+    stroke-linejoin: round;
+    stroke-linecap: round;
+}
+
+.kern-code-bar [aria-expanded="false"] svg { transform: rotate(-90deg); }
+.kern-code-bar [aria-pressed="true"] svg { stroke-width: 2.4; }
+
+@media (hover: hover) and (pointer: fine) and (min-width: 48rem) {
+    .bn-block-content:not(:hover, :focus-within) .kern-code-bar button:not([aria-expanded], [data-artifact-preview], [data-code-language]) {
+        opacity: 0;
+    }
 }
 
 .kern-blocknote [data-content-type="codeBlock"] pre,
-.kern-blocknote .bn-code-block pre {
-    background: transparent !important;
-    color: var(--color-ink) !important;
-    border: none !important;
-    border-top: none !important;
-    border-bottom: none !important;
-    box-shadow: none !important;
-    font-size: 0.8125rem !important;
-    line-height: 1.65 !important;
+.kern-code-reader {
+    min-width: 0;
     margin: 0 !important;
-    padding: 12px 14px !important;
+    padding: var(--spacing) calc(4 * var(--spacing)) calc(4 * var(--spacing)) !important;
+    color: var(--color-ink) !important;
+    font: var(--text-sm)/1.7 var(--editor-code-font) !important;
+    overflow: auto;
+    tab-size: 2;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-align: start;
 }
 
-.kern-blocknote [data-content-type="codeBlock"]:has(> div > select) > pre {
-    padding-top: 30px !important;
+.kern-blocknote .kern-code-bar:has([aria-expanded="false"]) + pre { display: none; }
+.kern-blocknote [data-content-type="codeBlock"] pre,
+.kern-blocknote [data-content-type="codeBlock"] pre code {
+    background: transparent !important;
+    border: none !important;
+    box-shadow: none !important;
 }
-.kern-blocknote [data-content-type="codeBlock"] > div > select {
-    top: 6px;
-    left: 10px;
-    padding: 1px 4px;
-    border-radius: 4px;
+
+.kern-blocknote [data-content-type="codeBlock"] pre code.bn-inline-content {
+    font: inherit !important;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.kern-blocknote [data-content-type="codeBlock"] .kern-code-bar:has([aria-pressed="false"]) + pre code.bn-inline-content,
+.kern-code-reader[data-wrap="false"] { white-space: pre; }
+
+.kern-code-reader { flex: 1; padding: calc(5 * var(--spacing)) !important; }
+.kern-code-reader [data-line] { display: block; padding-left: 5ch; position: relative; min-height: 1lh; }
+.kern-code-reader [data-line]::before {
+    content: attr(data-line);
+    position: absolute;
+    left: 0;
     color: var(--color-ink-muted);
-    font-size: 11px;
-    opacity: 0.8;
-    transition: opacity 120ms, background-color 120ms;
-}
-.kern-blocknote [data-content-type="codeBlock"]:hover > div > select,
-.kern-blocknote [data-content-type="codeBlock"] > div > select:focus {
-    opacity: 1;
-    transition-delay: 0s;
-}
-.kern-blocknote [data-content-type="codeBlock"] > div > select:hover {
-    background: var(--color-hover);
-}
-.kern-blocknote [data-content-type="codeBlock"] > div > select:focus-visible {
-    outline: 2px solid var(--color-accent) !important;
+    user-select: none;
 }
 .kern-blocknote .shiki { color: var(--shiki-light); }
 .dark .kern-blocknote .shiki { color: var(--shiki-dark); }
@@ -440,8 +506,9 @@ main[data-note-wallpaper] {
    <blockquote> would otherwise draw a second (and third, from .ProseMirror)
    border next to it, looking like two overlapping lines. */
 .kern-blocknote [data-content-type="quote"] {
-    border-left: 2px solid var(--ui-line) !important;
-    color: var(--color-ink-muted) !important;
+    border-left: 3px solid color-mix(in srgb, var(--color-ink) 22%, transparent) !important;
+    color: color-mix(in srgb, var(--color-ink) 76%, transparent) !important;
+    line-height: var(--editor-line-height);
 }
 
 .kern-blocknote [data-content-type="quote"] blockquote {
@@ -449,14 +516,37 @@ main[data-note-wallpaper] {
     margin: 0 !important;
     padding: 0 0 0 1em !important;
     color: inherit !important;
-    font-style: italic;
+    font-style: normal;
 }
 
 /* Tables */
-.kern-blocknote table,
-.kern-blocknote td,
-.kern-blocknote th {
-    border-color: var(--color-border-warm) !important;
+.kern-blocknote .tableWrapper {
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+}
+
+.kern-blocknote .tableWrapper table {
+    border-collapse: separate;
+    border-spacing: 0;
+    border-radius: var(--radius-xl);
+    border: 1px solid var(--ui-line);
+    overflow: hidden;
+}
+
+.kern-blocknote table :is(td, th) {
+    padding: calc(2.5 * var(--spacing)) calc(3.5 * var(--spacing)) !important;
+    border: 0 !important;
+    box-shadow: inset -1px -1px var(--ui-line);
+    vertical-align: top;
+}
+
+.kern-blocknote table tr > :last-child { box-shadow: inset 0 -1px var(--ui-line); }
+.kern-blocknote table tr:last-child > :is(th, td) { box-shadow: inset -1px 0 var(--ui-line); }
+.kern-blocknote table tr:last-child > :last-child { box-shadow: none; }
+
+.kern-blocknote table th {
+    font-weight: var(--editor-emphasis-weight) !important;
+    background-color: var(--ui-hover);
 }
 
 .kern-blocknote .bn-block-content.bn-has-placeholder::after {
@@ -466,15 +556,6 @@ main[data-note-wallpaper] {
 .kern-blocknote.kern-readonly .bn-block-content.bn-has-placeholder::after,
 .kern-blocknote.kern-readonly .bn-has-placeholder > .bn-block-content::after {
     content: none;
-}
-
-/* Clear visual separation between heading blocks and following blocks. */
-.kern-blocknote .bn-block-outer:first-child .bn-block-content[data-content-type="heading"] {
-    padding-bottom: 0.15em;
-}
-
-.kern-blocknote .bn-block-outer:first-child + .bn-block-outer {
-    margin-top: 0.45em !important;
 }
 
 /* Floating editor UI, including portalled roots. */
@@ -1100,4 +1181,11 @@ html .bn-mantine .bn-formatting-toolbar:has(> .kern-selection-row) {
 
 @media (max-height: 28rem) {
     .kern-selection-row { padding-block: calc(var(--spacing) / 2); }
+}
+.bn-editor .note-match {
+    background: color-mix(in srgb, var(--color-link) 18%, transparent);
+}
+.bn-editor .note-match-current {
+    background: color-mix(in srgb, var(--color-link) 32%, transparent);
+    outline: 1px solid var(--color-link);
 }

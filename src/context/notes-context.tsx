@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo, type ReactNode } from "react";
+import { isImeComposing } from "@/lib/hotkeys";
 import { useAdapter } from "./adapter-context";
 import { useAuth } from "./auth-context";
 import { toast } from "sonner";
@@ -255,7 +256,7 @@ export function NotesProvider({ children }: { children: ReactNode }) {
 
     useEffect(() => {
         const onKeyDown = (e: KeyboardEvent) => {
-            if (e.defaultPrevented || e.isComposing || e.altKey || e.key !== "z" || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
+            if (e.defaultPrevented || isImeComposing(e) || e.altKey || e.key !== "z" || !(e.metaKey || e.ctrlKey) || e.shiftKey) return;
             const target = e.target as HTMLElement;
             if (target.closest("input, textarea, select, [role=dialog], [role=alertdialog], [role=textbox]") || target.isContentEditable) return;
             const id = Array.from(undoDeletes.current.keys()).at(-1);

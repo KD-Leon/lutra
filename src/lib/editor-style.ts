@@ -36,6 +36,7 @@ const NOTE_EDITOR_STYLE_PREFIX = "kern-note-style:";
 
 export type NoteEditorStyle = {
     font: EditorFont;
+    spacing?: "compact" | "standard" | "relaxed";
     wallpaper: EditorWallpaper;
     syncWallpaper?: boolean;
     paperColor?: string;
@@ -80,6 +81,7 @@ export function readNoteEditorStyle(noteId: string): NoteEditorStyle {
         return {
             syncWallpaper: !!synced,
             paperColor: readColor(value?.paperColor),
+            spacing: value?.spacing === "compact" || value?.spacing === "relaxed" ? value.spacing : "standard",
             textColor: readColor(value?.textColor),
             font: value?.font === "system" || value?.font === "serif" || value?.font === "mono" ? value.font : readEditorFont(),
             wallpaper: synced ?? (isWallpaper(value?.wallpaper) ? value.wallpaper :

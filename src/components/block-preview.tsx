@@ -9,17 +9,17 @@ const rowSelector = '.bn-toolbar-select [role="menuitem"], .bn-suggestion-menu [
 function Sample({ kind, selection }: { kind: string; selection: string }) {
     const t = useT();
     const lines = selection.split("\n").filter(Boolean);
-    const text = lines[0] || t("editor.previewSample");
+    const text = lines[0] || t("common.appName");
     if (kind === "image") return <ImageIcon aria-hidden />;
     if (kind === "emoji") return <>🌿</>;
     if (kind === "divider") return <hr />;
     if (kind === "table") return <div className="kern-preview-grid" />;
-    if (kind === "code_block") return <code>{lines[0] || 'let x = 42'}</code>;
+    if (kind === "code_block") return <code>{text}</code>;
     if (kind.endsWith("_list")) {
         const markers = kind === "numbered_list" ? ["1.", "2."] : kind === "check_list" ? ["☑", "☐"]
             : kind === "toggle_list" ? ["▾", "▸"] : ["•", "•"];
-        return <div>{markers.slice(0, lines.length === 1 ? 1 : 2).map((marker, i) => <div className="kern-preview-line" key={i}>
-            <span>{marker}</span><span>{lines[i] || t(i ? "editor.previewPhoto" : "editor.previewWalk")}</span>
+        return <div>{markers.slice(0, Math.max(1, lines.length)).map((marker, i) => <div className="kern-preview-line" key={i}>
+            <span>{marker}</span><span>{lines[i] || text}</span>
         </div>)}</div>;
     }
     return <div>{kind.startsWith("toggle_") && "▸ "}{text}</div>;

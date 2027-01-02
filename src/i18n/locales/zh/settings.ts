@@ -16,6 +16,8 @@ export default {
 	fontSans: "无衬线",
 	fontSerif: "衬线",
 	fontMono: "等宽",
+	lineSpacing: "行距",
+	spacing: { compact: "紧凑", standard: "标准", relaxed: "宽松" },
 	editorFont: "字体",
 	editorFontSystem: "系统",
 	editorFontSerif: "衬线",

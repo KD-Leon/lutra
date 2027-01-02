@@ -1,6 +1,11 @@
 import type editor from "../en/editor";
 
 export default {
+	find: {
+		title: "查找正文", replace: "替换", with: "替换为", all: "全部替换",
+		previous: "上一个匹配项", next: "下一个匹配项", empty: "无匹配",
+		case: "区分大小写", selection: "仅在选区内",
+	},
 	loading: "加载中...",
 	anonymous: "匿名用户",
 	comments: {
@@ -28,12 +33,19 @@ export default {
 	htmlPreview: "预览 HTML",
 	plainText: "纯文本",
 	codeLanguage: "代码语言",
+	codeCopy: "复制代码",
+	codeCopied: "已复制",
+	codeCopyFailed: "复制失败，请选中代码手动复制。",
+	codeWrap: "换行",
+	codeFold: "折叠代码",
+	codeExpand: "展开代码",
+	codeView: "放大查看",
+	codeNumbers: "行号",
+	focusMode: "专注写作", exitFocus: "退出专注写作",
+	selectedCount: "选中 {selected} / {words} 字",
 	wordCount: "{words} 字",
 	wordCountTitle: "{words} 字 · {characters} 个字符",
 	startWriting: "开始写作…",
-	previewSample: "春日漫游，沿着河岸慢慢走。",
-	previewWalk: "沿河散步",
-	previewPhoto: "拍一张照片",
 	titlePlaceholder: "笔记标题",
 	titleLabel: "笔记标题",
 	placeholderHeading: "标题 {level}",

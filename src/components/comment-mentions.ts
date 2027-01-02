@@ -1,6 +1,7 @@
 import { BlockNoteSchema, createExtension, createInlineContentSpec, createParagraphBlockSpec, defaultInlineContentSpecs, defaultStyleSpecs } from "@blocknote/core";
 import { Plugin, PluginKey, type EditorState } from "prosemirror-state";
 import type { EditorView } from "prosemirror-view";
+import { isImeComposing } from "@/lib/hotkeys";
 import { collaboratorImage } from "@/lib/account-profile";
 import { getLanguage, translate } from "@/i18n";
 
@@ -123,7 +124,7 @@ const MentionMenu = createExtension(() => {
     };
 
     const onKey = ({ event }: { event: KeyboardEvent }) => {
-        if (!menu || !active || event.isComposing || view?.composing) return false;
+        if (!menu || !active || isImeComposing(event) || view?.composing) return false;
         if (event.key === "Escape") {
             dismissed = active.from;
             close();

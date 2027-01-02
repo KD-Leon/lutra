@@ -1,6 +1,18 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { isMultilineMarkdownList } from '../src/lib/note-paste.ts';
+import { isMultilineMarkdownList, spreadsheetRows, pastedCodeLanguage } from '../src/lib/note-paste.ts';
+
+test('code paste reads explicit language metadata and ignores malformed input', () => {
+    assert.equal(pastedCodeLanguage('{"mode":"typescript"}'), 'typescript');
+    assert.equal(pastedCodeLanguage('{"mode":4}'), undefined);
+    assert.equal(pastedCodeLanguage('invalid'), undefined);
+    assert.equal(pastedCodeLanguage('null'), undefined);
+});
+
+test('spreadsheet paste preserves blank cells and rejects ambiguous text', () => {
+    assert.deepEqual(spreadsheetRows('姓名\t进度\r\n小王\t\r\n'), [['姓名', '进度'], ['小王', '']]);
+    for (const raw of ['a\tb', 'a\tb\nc', '\tcode\n\tline', 'a\tb\n"x\ty"\tz']) assert.equal(spreadsheetRows(raw), undefined);
+});
 
 const multilineList = `1. 「读一遍我最近 100 次提交记录或历史修改，找出我反复点头和反复否决的事。提炼成 5 条长期
 决策原则写进 /design-principles，每条必须附上对应的真实修改记录作证。」

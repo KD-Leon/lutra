@@ -20,6 +20,30 @@ export class KernProvider {
     destroyed = false;
     synced = false;
     private pendingUpdates: Uint8Array[] = [];
+    private composing: Uint8Array[] | null = null;
+    private incoming: Uint8Array[] = [];
+
+    beginComposition() {
+        this.composing ??= [];
+        clearTimeout(this.ackTimer);
+    }
+
+    endComposition() {
+        const edits = this.composing;
+        this.composing = null;
+        const incoming = this.incoming;
+        this.incoming = [];
+        if (!edits || this.destroyed || this.reset || this.revoked) return;
+        if (edits.length) {
+            const update = Y.mergeUpdates(edits);
+            if (this.connected) this.sendUpdate(update);
+            else this.pendingUpdates.push(update);
+        }
+        if (incoming.length && this.ws && this.ws.readyState === WebSocket.OPEN) {
+            for (const data of incoming) this.receiveSync(decoding.createDecoder(data), this.ws);
+        }
+        if (this.synced && this.unsynced) this.scheduleAck();
+    }
     private reconnectDelay = 1000;
     private failedConnects = 0;
     private syncResolve: (() => void) | null = null;
@@ -80,7 +104,11 @@ export class KernProvider {
             if (this.cacheOwner && origin !== this.persistence) {
                 this.edits++;
                 this.markUnsynced(true);
-                if (this.synced) this.scheduleAck();
+                if (this.synced && !this.composing) this.scheduleAck();
+            }
+            if (this.composing) {
+                this.composing.push(update);
+                return;
             }
             if (this.connected) {
                 this.sendUpdate(update);
@@ -176,20 +204,9 @@ export class KernProvider {
             const msgType = decoding.readVarUint(decoder);
 
             if (msgType === MSG_SYNC) {
-                const encoder = encoding.createEncoder();
-                encoding.writeVarUint(encoder, MSG_SYNC);
-                const syncType = syncProtocol.readSyncMessage(decoder, encoder, this.doc, this);
-                if (encoding.length(encoder) > 1) {
-                    ws.send(encoding.toUint8Array(encoder));
-                }
-                // SyncStep2 (1) means the server sent us its state — initial sync is done
-                if (syncType === 1 && !this.synced) {
-                    this.synced = true;
-                    this.notifySync(false);
-                    if (this.unsynced) this.scheduleAck(0);
-                    this.syncResolve?.();
-                    this.syncResolve = null;
-                }
+                // A remote edit may replace the IME's DOM range before confirmation.
+                if (this.composing) this.incoming.push(data.subarray(decoder.pos));
+                else this.receiveSync(decoder, ws);
             } else if (msgType === MSG_AWARENESS) {
                 const update = decoding.readVarUint8Array(decoder);
                 awarenessProtocol.applyAwarenessUpdate(this.awareness, update, this);
@@ -197,6 +214,7 @@ export class KernProvider {
         };
 
         ws.onclose = (event) => {
+            this.incoming = [];
             const wasConnected = this.connected;
             this.ws = null;
             this.connected = false;
@@ -247,6 +265,20 @@ export class KernProvider {
         };
     }
 
+    private receiveSync(decoder: decoding.Decoder, ws: WebSocket) {
+        const encoder = encoding.createEncoder();
+        encoding.writeVarUint(encoder, MSG_SYNC);
+        const syncType = syncProtocol.readSyncMessage(decoder, encoder, this.doc, this);
+        if (encoding.length(encoder) > 1) ws.send(encoding.toUint8Array(encoder));
+        if (syncType === syncProtocol.messageYjsSyncStep2 && !this.synced) {
+            this.synced = true;
+            this.notifySync(false);
+            if (this.unsynced) this.scheduleAck(0);
+            this.syncResolve?.();
+            this.syncResolve = null;
+        }
+    }
+
     private sendUpdate(update: Uint8Array) {
         if (!this.ws || this.ws.readyState !== WebSocket.OPEN) {
             // Socket mid-close/opening — queue instead of dropping so the edit
@@ -263,7 +295,7 @@ export class KernProvider {
     // Ordered on the same socket as the edits, unlike a parallel HTTP save.
     async flush() {
         const ws = this.ws;
-        if (!this.connected || !this.synced || this.reset || ws?.readyState !== WebSocket.OPEN) {
+        if (this.composing || !this.connected || !this.synced || this.reset || ws?.readyState !== WebSocket.OPEN) {
             throw Object.assign(new Error("Note not synced"), { status: 409 });
         }
         const request = `flush:${crypto.randomUUID()}`;
@@ -312,6 +344,8 @@ export class KernProvider {
 
     destroy() {
         this.destroyed = true;
+        this.incoming = [];
+        this.composing = null;
         clearTimeout(this.ackTimer);
         this.awareness.destroy();
         this.persistence?.destroy();

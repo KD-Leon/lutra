@@ -1,5 +1,25 @@
 import { markdownToBlocks } from "./markdown-note";
 
+export function pastedCodeLanguage(metadata: string) {
+    if (!metadata || metadata.length > 4096) return;
+    try {
+        const data: unknown = JSON.parse(metadata);
+        if (data && typeof data === "object" && "mode" in data && typeof data.mode === "string") return data.mode;
+    } catch {
+        return;
+    }
+}
+
+export function spreadsheetRows(plain: string) {
+    if (plain.length > 100_000 || !plain.includes("\t") || plain.includes('"')) return;
+    const lines = plain.replace(/\r?\n$/, "").split(/\r?\n/);
+    if (lines.length < 2 || lines.length > 200) return;
+    const rows = lines.map(line => line.split("\t"));
+    const width = rows[0]!.length;
+    if (width < 2 || width > 32 || rows.some(row => row.length !== width) || rows.every(row => !row[0]?.trim())) return;
+    return rows;
+}
+
 const LIST_BLOCK_TYPES = new Set(["numberedListItem", "bulletListItem", "checkListItem"]);
 
 /**

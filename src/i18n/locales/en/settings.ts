@@ -14,6 +14,8 @@ const settings = {
 	fontSans: "Sans",
 	fontSerif: "Serif",
 	fontMono: "Mono",
+	lineSpacing: "Line spacing",
+	spacing: { compact: "Compact", standard: "Standard", relaxed: "Relaxed" },
 	editorFont: "Editor font",
 	editorFontSystem: "System",
 	editorFontSerif: "Serif",

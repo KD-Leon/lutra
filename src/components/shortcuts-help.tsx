@@ -42,6 +42,9 @@ export function ShortcutsHelp() {
             shortcuts: [
                 { keys: "Esc", desc: t("shortcuts.editor.backToNotes") },
                 { keys: `${mod}+S`, desc: t("shortcuts.editor.saveNote") },
+                { keys: `${mod}+F`, desc: t("editor.find.title") },
+                { keys: `${mod}+${isMac ? "⌥" : "Alt"}+F`, desc: t("shortcuts.editor.replace") },
+                { keys: `${mod}+Shift+↑/↓`, desc: t("shortcuts.editor.moveBlocks") },
                 { keys: "/", desc: t("shortcuts.editor.slashCommands") },
             ],
         },

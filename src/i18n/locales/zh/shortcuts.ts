@@ -27,6 +27,8 @@ export default {
 		title: "编辑器",
 		backToNotes: "返回文档列表",
 		saveNote: "保存文档",
+		replace: "查找与替换",
+		moveBlocks: "上移或下移选中的块",
 		slashCommands: "斜杠命令（编辑器内）",
 	},
 	formatting: {

@@ -21,8 +21,10 @@ export function isControlFocused(): boolean {
 const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.userAgent);
 
 /** True while an input method is composing, when Enter and Escape belong to it. Safari reports the confirming Enter only as key code 229. */
-export function isImeComposing(e: { nativeEvent: { isComposing: boolean; keyCode: number } }): boolean {
-    return e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229;
+type CompositionKey = Pick<KeyboardEvent, "isComposing" | "keyCode">;
+export function isImeComposing(e: CompositionKey | { nativeEvent: CompositionKey }): boolean {
+    const event = "nativeEvent" in e ? e.nativeEvent : e;
+    return event.isComposing || event.keyCode === 229;
 }
 
 function isInputFocused(): boolean {
@@ -52,7 +54,7 @@ function matchesKey(e: KeyboardEvent, pattern: string): boolean {
     // Don't match if extra modifier keys are pressed (unless part of the pattern)
     if (!needMod && (e.metaKey || e.ctrlKey)) return false;
 
-    return e.key.toLowerCase() === key;
+    return e.key.toLowerCase() === key || (needAlt && e.code === "Key" + key.toUpperCase());
 }
 
 export function useHotkeys(hotkeys: HotkeyDef[]) {
@@ -64,7 +66,7 @@ export function useHotkeys(hotkeys: HotkeyDef[]) {
             // A focused overlay/select/dialog that handled this key calls
             // preventDefault (e.g. Radix Escape-to-close) — don't also trigger
             // page-level shortcuts like Escape-to-go-back.
-            if (e.defaultPrevented) return;
+            if (e.defaultPrevented || isImeComposing(e)) return;
             if (document.querySelector("[data-settings-dialog]")) return;
             for (const hk of ref.current) {
                 if (matchesKey(e, hk.key)) {

@@ -40,11 +40,14 @@ function uploadError(error: unknown): Error {
     if (status === 413) return new Error(/quota/i.test(detail ?? "") ? t("errors.storageFull") : t("errors.imageTooLarge", { max: MAX_IMAGE_MB }));
     if (status === 429) return new Error(t("errors.uploadLimited"));
     if (status === 403 || status === 404) return new Error(t("errors.uploadDenied"));
-    if (!status && error instanceof TypeError) return new Error(t("errors.uploadOffline"));
+    if (!status && error instanceof TypeError) return new RetryableUploadError(t("errors.uploadOffline"));
+    if (status && status >= 500) return new RetryableUploadError(t("errors.uploadFailed"));
     return new Error(t("errors.uploadFailed"));
 }
 
-export async function uploadImageFile(file: File, noteId: string, shareToken?: string): Promise<string> {
+export class RetryableUploadError extends Error {}
+
+export async function uploadImageFile(file: File, noteId: string, shareToken?: string, retry?: () => void): Promise<string> {
     if (!file.type.startsWith("image/")) {
         toast.error(t("errors.onlyImages"));
         throw new Error(t("errors.onlyImages"));
@@ -95,7 +98,9 @@ export async function uploadImageFile(file: File, noteId: string, shareToken?: s
     toast.promise(promise, {
         loading: t("errors.uploadingImage"),
         success: t("errors.imageUploaded"),
-        error: (e) => (e instanceof Error ? e.message : t("errors.uploadFailed")),
+        error: (e: unknown) => e instanceof RetryableUploadError && retry
+            ? { message: e.message, action: { label: t("common.retry"), onClick: retry } }
+            : { message: e instanceof Error ? e.message : t("errors.uploadFailed") },
     });
 
     return await promise;

@@ -17,13 +17,16 @@ import { withCollaboration, YjsThreadStore } from "@blocknote/core/yjs";
 import { zh as zhDictionary, en as enDictionary } from "@blocknote/core/locales";
 import { useDebouncedCallback } from "use-debounce";
 import { normalizeNoteTitle } from "@/lib/note-preview";
-import { isMultilineMarkdownList } from "@/lib/note-paste";
+import { isMultilineMarkdownList, pastedCodeLanguage, spreadsheetRows } from "@/lib/note-paste";
 import { columnTitleToText, isDocTitleMigrated, markDocTitleMigrated, readDocTitle, textToColumnTitle, writeDocTitle } from "@/lib/note-title-doc";
-import { uploadImageFile } from "@/lib/upload-media";
-import { syntaxHighlighter } from "./code-block";
+import { RetryableUploadError, uploadImageFile } from "@/lib/upload-media";
+import { codeLanguageId, syntaxHighlighter } from "./code-block";
+import { handleBlockTab } from "./editor-tab";
+import { CodeLanguagePicker, CodeReader } from "./code-reader";
 import { ArtifactPaper, ArtifactPreview } from "./artifact-preview";
 import { createEditorSchema, UNSUPPORTED_FILE_BLOCKS } from "./editor-schema";
 import { SaveIndicator } from "./sync-status";
+import { EditorFind, FindHighlights } from "./editor-find";
 import { WordCount } from "./word-count";
 import { CollaboratorAvatar, type Collaborator } from "./collaborator-avatar";
 import { CommentPopovers } from "./comment-popovers";
@@ -33,9 +36,9 @@ import { BlockPreview } from "./block-preview";
 import { ListSelection, slashFormats } from "./list-selection";
 import { Selection } from "prosemirror-state";
 import { createNoteSaveQueue, registerNoteFlusher, type WriteState } from "@/lib/note-flush";
-import { isMac, useHotkeys } from "@/lib/hotkeys";
+import { isImeComposing, isMac, useHotkeys } from "@/lib/hotkeys";
 import * as Y from "yjs";
-import { ySyncPluginKey } from "y-prosemirror";
+import { ySyncPluginKey, yUndoPluginKey } from "y-prosemirror";
 import type { Awareness } from "y-protocols/awareness";
 import { KernProvider } from "@/lib/yjs-provider";
 import { apiUrl, WEB_API_URL } from "@/lib/cloud-config";
@@ -167,6 +170,23 @@ const CURSOR_COLORS = [
 const SESSION_IDLE_MS = 2 * 60 * 1000;
 const TYPING_IDLE_MS = 1500;
 const MAX_NOTE_TITLE = 500;
+const slashAliases: Record<string, string[]> = {
+    heading: ["biaoti", "bt", "yijibiaoti", "yjbt", "h1"],
+    heading_2: ["biaoti", "bt", "erjibiaoti", "ejbt", "h2"],
+    heading_3: ["biaoti", "bt", "sanjibiaoti", "sjbt", "h3"],
+    heading_4: ["biaoti", "bt", "sijibiaoti", "sjbt", "h4"],
+    heading_5: ["biaoti", "bt", "wujibiaoti", "wjbt", "h5"],
+    heading_6: ["biaoti", "bt", "liujibiaoti", "ljbt", "h6"],
+    toggle_heading: ["zhediebiaoti", "zdbt"],
+    toggle_heading_2: ["zhediebiaoti", "zdbt2"],
+    toggle_heading_3: ["zhediebiaoti", "zdbt3"],
+    paragraph: ["duanluo", "dl", "正文", "zhengwen", "zw"],
+    quote: ["yinyong", "yy"], toggle_list: ["zhedieliebiao", "zdlb"],
+    numbered_list: ["youxuliebiao", "yxlb"], bullet_list: ["wuxuliebiao", "wxlb"],
+    check_list: ["待办", "daiban", "db", "jianchaqingdan", "jcqd", "todo"],
+    code_block: ["daimakuai", "dm"], divider: ["fengexian", "fgx"],
+    table: ["biaoge", "bg"], image: ["tupian", "tp"], emoji: ["biaoqing", "bq"],
+};
 
 function editorPopover(open: number, close: number, distance: number, scale: number) {
     const duration = { open, close };
@@ -204,6 +224,28 @@ function handleNotePaste({ event, editor, defaultPasteHandler }: {
 }) {
     const plain = event.clipboardData?.getData("text/plain") ?? "";
     const html = event.clipboardData?.getData("text/html") ?? "";
+    const { selection } = editor.prosemirrorState;
+    if (selection.$from.parent.type.name === "codeBlock") {
+        if (selection.empty && selection.$from.parent.content.size === 0 && plain) {
+            const { block } = editor.getTextCursorPosition();
+            const mode = pastedCodeLanguage(event.clipboardData?.getData("vscode-editor-data") ?? "");
+            const language = mode && codeLanguageId(mode);
+            if (language && language !== "text" && block.type === "codeBlock" && block.props.language === "text") {
+                editor.updateBlock(block, { type: "codeBlock", props: { language }, content: plain.replace(/\r\n?/g, "\n") });
+                editor.setTextCursorPosition(block.id, "end");
+                return true;
+            }
+        }
+        return defaultPasteHandler();
+    }
+    const rows = !html && spreadsheetRows(plain);
+    if (rows && editor.prosemirrorState.selection.empty) {
+        const { block } = editor.getTextCursorPosition();
+        if (block.type === "paragraph" && !block.content.length && !block.children.length) {
+            editor.replaceBlocks([block], [{ type: "table", content: { type: "tableContent", rows: rows.map(cells => ({ cells })) } }]);
+            return true;
+        }
+    }
     if (isMultilineMarkdownList(plain, html)) {
         editor.pasteMarkdown(plain);
         return true;
@@ -251,6 +293,15 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     const [commentsSidebarEl, setCommentsSidebarEl] = useState<HTMLElement | null>(null);
     const editorRef = useRef<EditorInstance | null>(null);
     const latestContentRef = useRef<string>("");
+    const pendingDoc = useRef<EditorInstance["prosemirrorState"]["doc"] | null>(null);
+    const composing = useRef<EventTarget | null>(null);
+    const snapshot = useCallback(() => {
+        if (pendingDoc.current) {
+            latestContentRef.current = JSON.stringify(pendingDoc.current.toJSON());
+            pendingDoc.current = null;
+        }
+        return latestContentRef.current;
+    }, []);
     const lastSavedRef = useRef<string>("");
     // True once we've finished loading the note's content (IndexedDB + server).
     const contentLoadedRef = useRef(false);
@@ -266,6 +317,8 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     const [saveState, setSaveState] = useState<WriteState>("idle");
     const [sharedHtml, setSharedHtml] = useState<string | null>(null);
     const [artifact, setArtifact] = useState<{ source: string; trigger: HTMLElement } | null>(null);
+    const [codeView, setCodeView] = useState<{ source: string; trigger: HTMLElement } | null>(null);
+    const [languageTrigger, setLanguageTrigger] = useState<HTMLElement | null>(null);
     const [titleText, setTitleText] = useState(() => columnTitleToText(noteTitle ?? initialMeta?.title));
     const initialTitlePropRef = useRef(noteTitle ?? initialMeta?.title);
     const titleTextRef = useRef(titleText);
@@ -310,7 +363,7 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     }, [noteId]);
 
     const debouncedSyncBaseline = useDebouncedCallback(() => {
-        lastSavedRef.current = latestContentRef.current;
+        if (!composing.current) lastSavedRef.current = snapshot();
     }, 300);
 
     const ydoc = useMemo(() => new Y.Doc(), [noteId]);
@@ -376,14 +429,29 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
         resolveFileUrl: async (url: string) => resolveMediaUrl(url, WEB_API_URL),
         isEditable: !readOnlyRef.current,
         pasteHandler: handleNotePaste,
-        uploadFile: (file: File, blockId?: string) => uploadImageFile(file, noteId, shareToken).catch((e) => {
-            const block = blockId ? editor.getBlock(blockId) : undefined;
-            const props = block?.props as { url?: string; name?: string } | undefined;
-            // Pasted and dropped files get a named placeholder before uploading.
-            if (block && !props?.url && (UNSUPPORTED_FILE_BLOCKS.has(block.type) || (block.type === "image" && props?.name === file.name))) editor.removeBlocks([block]);
-            throw e;
-        }),
-        extensions: [ListSelection(), syntaxHighlighter, CommentsExtension({ threadStore: commentThreadStore, resolveUsers: userStore, schema: commentSchema }), CommentMarkers(), ChangeHighlights(), commentOnlySync(() => readOnlyRef.current && canCommentRef.current), ...(AI_ENABLED ? [NoteReview()] : [])],
+        uploadFile: async (file: File, blockId?: string): Promise<string> => {
+            const placeholder = () => {
+                if (!blockId || provider.destroyed || !editor.isEditable || readOnlyRef.current) return;
+                const block = editor.getBlock(blockId);
+                return block?.type === "image" && !block.props.url && block.props.name === file.name ? block : undefined;
+            };
+            const retry = async () => {
+                if (!placeholder()) return;
+                const url = await uploadImageFile(file, noteId, shareToken, retry).catch(() => undefined);
+                const block = placeholder();
+                if (block && url) editor.updateBlock(block, { props: { url } });
+            };
+            try {
+                return await uploadImageFile(file, noteId, shareToken, placeholder() ? retry : undefined);
+            } catch (error) {
+                if (error instanceof RetryableUploadError || provider.destroyed) throw error;
+                const block = blockId ? editor.getBlock(blockId) : undefined;
+                const props = block?.props as { url?: string } | undefined;
+                if (block && !props?.url && (UNSUPPORTED_FILE_BLOCKS.has(block.type) || placeholder())) editor.removeBlocks([block]);
+                throw error;
+            }
+        },
+        extensions: [FindHighlights(), ListSelection(), syntaxHighlighter, CommentsExtension({ threadStore: commentThreadStore, resolveUsers: userStore, schema: commentSchema }), CommentMarkers(), ChangeHighlights(), commentOnlySync(() => readOnlyRef.current && canCommentRef.current), ...(AI_ENABLED ? [NoteReview()] : [])],
         collaboration: {
             fragment: ydoc.getXmlFragment("default"),
             provider: { awareness: provider.awareness },
@@ -423,11 +491,15 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
             const badge = isMac ? item.badge?.replace(/^⌘-Alt-/, "⌥⌘").replace(/^⌘-Shift-/, "⇧⌘").toUpperCase() : item.badge;
             const group = key === "quote" ? editor.dictionary.slash_menu.paragraph.group
                 : ["divider", "table", "emoji"].includes(key) ? editor.dictionary.slash_menu.image.group : item.group;
-            return [{ ...item, group, badge, onItemClick: () => {
+            const aliases = [...(item.aliases ?? []), ...(slashAliases[key] ?? [])];
+            return [{ ...item, aliases, group, badge, onItemClick: () => {
                 if (!format(key)) item.onItemClick();
             } }];
         });
-        return async (query: string) => filterSuggestionItems(items, query);
+        return async (query: string) => {
+            const result = filterSuggestionItems(items, query.replace(/['’]/g, ""));
+            return composing.current && !result.length ? items : result;
+        };
     }, [editor]);
 
     useEffect(() => {
@@ -532,11 +604,9 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
         return () => titleType.unobserve(onRemoteTitle);
     }, [ydoc, onTitleChange]);
 
-    // Save cached latest PM JSON to the store. Reading from latestContentRef
-    // avoids touching ProseMirror state during transactions or unmount.
     const writeLatest = useCallback(async () => {
-        if (!user || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return;
-        const content = latestContentRef.current;
+        if (composing.current || !user || shared || readOnlyRef.current || saveGuardRef?.current || provider.reset) return;
+        const content = snapshot();
         if (!content) return;
         const title = textToColumnTitle(titleTextRef.current);
         if (!contentLoadedRef.current && !normalizeNoteTitle(titleTextRef.current) && !content.trim()) return;
@@ -569,7 +639,7 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
                 if (provider.reset || saveGuardRef?.current) throw e;
             }
         }
-    }, [ensureSession, noteId, saveNote, scheduleSessionIdle, shared, user, provider, saveGuardRef]);
+    }, [ensureSession, noteId, saveNote, scheduleSessionIdle, shared, user, provider, saveGuardRef, snapshot]);
 
     const saveNow = useCallback(() => {
         const run = enqueueSave(writeLatest);
@@ -584,6 +654,17 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     const debouncedSave = useDebouncedCallback(() => {
         saveNow().catch((e) => console.error("Save failed:", e));
     }, 500);
+
+    function finishInput(target: EventTarget) {
+        if (composing.current !== target) return;
+        composing.current = null;
+        if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) applyLocalTitle(target.value);
+        provider.endComposition();
+        if (target instanceof HTMLElement && target.closest(".bn-editor")) {
+            yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager.stopCapturing();
+        }
+        debouncedSave();
+    }
 
     // Broadcast "typing" through awareness: true on local edits, false after a
     // short idle window so peers see the indicator disappear when input stops.
@@ -604,15 +685,13 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     useEffect(() => {
         editorRef.current = editor;
         const initial = safeDocString(editor);
+        pendingDoc.current = null;
         latestContentRef.current = initial;
         lastSavedRef.current = initial;
 
         const unsubscribe = editor.onChange((_ed, context) => {
-            let content = "";
-            try { content = JSON.stringify(context.tr.doc.toJSON()); } catch {
-                content = safeDocString(editor);
-            }
-            latestContentRef.current = content;
+            // ProseMirror documents are immutable. Serialize once at a save boundary.
+            pendingDoc.current = context.tr.doc;
             const isRemote = Boolean(context?.tr?.getMeta(ySyncPluginKey)?.isChangeOrigin);
             if (isRemote) {
                 if (contentLoadedRef.current && !context.tr.getMeta(ySyncPluginKey)?.isUndoRedoOperation) animateRemoteBlocks(_ed, context.tr);
@@ -621,7 +700,7 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
             }
             debouncedSyncBaseline.cancel();
             if (!readOnlyRef.current) {
-                debouncedSave();
+                if (!composing.current) debouncedSave();
                 setTyping(true);
                 clearTimeout(typingTimerRef.current);
                 typingTimerRef.current = setTimeout(() => setTyping(false), TYPING_IDLE_MS);
@@ -658,7 +737,8 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
         if (shared) return;
         const onBeforeUnload = () => {
             if (saveGuardRef?.current || contentLoadedRef.current === false) return;
-            const content = latestContentRef.current;
+            if (composing.current) return;
+            const content = snapshot();
             const title = textToColumnTitle(titleTextRef.current);
             if (content && (content !== lastSavedRef.current || title !== lastSavedTitleRef.current)) {
                 try { navigator.sendBeacon(apiUrl("/api/notes"), new Blob([JSON.stringify({ id: noteId, title, content, fromEditor: true })], { type: "application/json" })); } catch {}
@@ -666,7 +746,7 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
         };
         window.addEventListener("beforeunload", onBeforeUnload);
         return () => window.removeEventListener("beforeunload", onBeforeUnload);
-    }, [noteId, shared, saveGuardRef]);
+    }, [noteId, shared, saveGuardRef, snapshot]);
 
     useEffect(() => {
         const interval = setInterval(() => {
@@ -824,6 +904,7 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
             const ed = editorRef.current;
             if (ed) {
                 const content = safeDocString(ed);
+                pendingDoc.current = null;
                 latestContentRef.current = content;
                 lastSavedRef.current = content;
             }
@@ -859,11 +940,12 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     saveNowRef.current = saveNow;
 
     useEffect(() => registerNoteFlusher(noteId, async () => {
+        if (composing.current) throw Object.assign(new Error("Composition in progress"), { status: 409 });
         debouncedSave.cancel();
         if (canCommentRef.current) await provider.flush();
         await savePromiseRef.current;
         await saveNowRef.current();
-    }, () => editorRef.current ? safeDocString(editorRef.current) : ""), [noteId, debouncedSave, provider]);
+    }, () => !composing.current && editorRef.current ? safeDocString(editorRef.current) : ""), [noteId, debouncedSave, provider]);
 
     const retrySave = useCallback(() => {
         if (readOnlyRef.current || provider.reset || provider.revoked) return;
@@ -1016,6 +1098,31 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     }, [editor, ready, showSharedPaper]);
     const paperVisible = initialMeta?.kind === "artifact" || (showSharedPaper && sharedHtml !== null);
 
+    useLayoutEffect(() => {
+        if (!ready || !user?.id || shared || focusThread || changedBlocks?.length) return;
+        const viewport = editor.prosemirrorView.dom.closest<HTMLElement>("[data-workspace-scroll]");
+        if (!viewport) return;
+        const key = "lutra:reading:" + user.id + ":" + noteId;
+        let frame = 0;
+        try {
+            const saved = Number(sessionStorage.getItem(key));
+            frame = requestAnimationFrame(() => {
+                frame = 0;
+                viewport.scrollTop = Number.isFinite(saved) ? saved : 0;
+            });
+        } catch { return; }
+        const remember = () => {
+            if (frame) return;
+            try { sessionStorage.setItem(key, String(viewport.scrollTop)); } catch { /* Storage disabled */ }
+        };
+        window.addEventListener("pagehide", remember);
+        return () => {
+            cancelAnimationFrame(frame);
+            window.removeEventListener("pagehide", remember);
+            remember();
+        };
+    }, [ready, user?.id, shared, editor, noteId, focusThread, changedBlocks?.length]);
+
     const loading = !ready && !syncDelayed;
     useLayoutEffect(() => {
         onLoadingChange(loading);
@@ -1037,14 +1144,31 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
         <div
             className={paperVisible ? "relative mx-auto flex w-full flex-1 flex-col p-2 sm:p-3" : "relative mx-auto w-full"}
             data-font={editorFont}
+            onCompositionStartCapture={event => {
+                const target = event.target;
+                if (!(target instanceof HTMLElement) || !(target.closest(".bn-editor") || target.hasAttribute("data-note-title"))) return;
+                composing.current = target;
+                debouncedSave.cancel();
+                debouncedSyncBaseline.cancel();
+                if (target.closest(".bn-editor")) yUndoPluginKey.getState(editor.prosemirrorState)?.undoManager.stopCapturing();
+                provider.beginComposition();
+            }}
+            onCompositionEndCapture={event => {
+                const target = event.target;
+                queueMicrotask(() => finishInput(target));
+            }}
+            onBlurCapture={event => finishInput(event.target)}
         >
+            {!paperVisible && <EditorFind editor={editor} readOnly={readOnly} />}
             <ArtifactPreview artifact={artifact} title={titleText} onClose={() => setArtifact(null)} />
+            {codeView && <CodeReader {...codeView} onClose={() => setCodeView(null)} />}
+            {languageTrigger && <CodeLanguagePicker trigger={languageTrigger} onClose={() => setLanguageTrigger(null)} />}
             {paperVisible && titleSlot && !readOnly && createPortal(
-                <input value={titleText} aria-label={t("editor.titleLabel")} placeholder={t("common.untitled")}
+                <input data-note-title value={titleText} aria-label={t("editor.titleLabel")} placeholder={t("common.untitled")}
                     className="max-w-full bg-transparent" size={Math.max(6, Math.min(32, titleText.length + 2))}
-                    onChange={event => applyLocalTitle(event.target.value)}
+                    onChange={event => composing.current ? setTitleText(event.target.value) : applyLocalTitle(event.target.value)}
                     onKeyDown={event => {
-                        if (event.key === "Enter" && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                        if (event.key === "Enter" && !isImeComposing(event)) event.currentTarget.blur();
                     }}
                     onBlur={() => {
                         const clean = normalizeNoteTitle(titleTextRef.current);
@@ -1061,10 +1185,17 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
                 )}
                 <div
                     onClickCapture={event => {
-                        const trigger = event.target instanceof Element && event.target.closest<HTMLElement>("[data-artifact-preview]");
+                        const trigger = event.target instanceof Element && event.target.closest<HTMLElement>("[data-artifact-preview], [data-code-view], [data-code-language]");
                         if (!trigger) return;
+                        if (trigger.hasAttribute("data-code-language")) {
+                            if (!readOnly) setLanguageTrigger(trigger);
+                            return;
+                        }
                         const source = trigger.closest('[data-content-type="codeBlock"]')?.querySelector("pre")?.textContent;
-                        if (source != null) setArtifact({ source, trigger });
+                        if (source != null) {
+                            if (trigger.hasAttribute("data-code-view")) setCodeView({ source, trigger });
+                            else setArtifact({ source, trigger });
+                        }
                     }}
                     onMouseDown={handleCanvasMouseDown}
                     className={paperVisible ? "hidden" : `note-canvas relative min-h-[500px] w-full md:flex-1 min-w-0 mx-auto ${readOnly ? "" : "cursor-text"}`}
@@ -1085,20 +1216,21 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
                     <div className="kern-bn-page">
                         <div className="kern-note-title-row">
                             <textarea
+                                data-note-title
                                 ref={titleInputRef}
                                 value={titleText}
                                 rows={1}
                                 readOnly={readOnly}
                                 aria-label={t("editor.titleLabel")}
                                 placeholder={t("editor.titlePlaceholder")}
-                                onChange={(e) => applyLocalTitle(e.target.value)}
+                                onChange={e => composing.current ? setTitleText(e.target.value) : applyLocalTitle(e.target.value)}
                                 onBlur={() => {
                                     const clean = normalizeNoteTitle(titleTextRef.current);
                                     if (clean !== titleTextRef.current) applyLocalTitle(clean);
                                     saveNow().catch((e) => console.error("Save failed:", e));
                                 }}
                                 onKeyDown={(e) => {
-                                    if (e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                                    if (isImeComposing(e)) return;
                                     const input = e.currentTarget;
                                     const downAtEnd = e.key === "ArrowDown" && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey
                                         && input.selectionStart === input.value.length;
@@ -1115,9 +1247,15 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
                                 className="kern-note-title-input"
                             />
                         </div>
-                        <div onKeyDown={(e) => {
+                        <div onKeyDownCapture={e => {
+                            if (e.key === "Tab" && !e.defaultPrevented && !e.altKey && !e.ctrlKey && !e.metaKey && !isImeComposing(e)
+                                && handleBlockTab(editor, e.shiftKey)) {
+                                e.preventDefault();
+                                e.stopPropagation();
+                            }
+                        }} onKeyDown={(e) => {
                             if (e.defaultPrevented || e.key !== "ArrowUp" || e.shiftKey || e.altKey || e.ctrlKey || e.metaKey
-                                || e.nativeEvent.isComposing || e.nativeEvent.keyCode === 229) return;
+                                || isImeComposing(e)) return;
                             const view = editor.prosemirrorView;
                             const input = titleInputRef.current;
                             if (!input || !view.hasFocus() || !view.state.selection.eq(Selection.atStart(view.state.doc))) return;
@@ -1140,12 +1278,13 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
                             {!readOnly && <BlockPreview editor={editor} />}
                             <LinkToolbarController floatingUIOptions={reducedMotion ? instantMotion : menuMotion} />
                             <SideMenuController floatingUIOptions={reducedMotion ? instantMotion : handleMotion} />
-                            <SuggestionMenuController
+                            {["/", "／"].map(trigger => <SuggestionMenuController key={trigger}
                                 floatingUIOptions={reducedMotion ? instantMotion : menuMotion}
-                                triggerCharacter="/"
+                                triggerCharacter={trigger}
                                 getItems={slashItems}
-                                shouldOpen={(tr) => !tr.selection.$from.parent.type.isInGroup("tableContent")}
-                            />
+                                shouldOpen={({ selection: { $from } }) => !$from.parent.type.isInGroup("tableContent")
+                                    && !$from.parent.type.spec.code && (trigger === "/" || !$from.parent.content.size)}
+                            />)}
                             <CommentPopovers />
                             {readOnly && canComment && <CommentSelectionButton />}
                             {commentsSidebarEl && (

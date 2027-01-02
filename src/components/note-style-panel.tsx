@@ -48,6 +48,17 @@ export function NoteStylePanel({ style, onChange }: NoteStylePanelProps) {
                     ))}
                 </div>
             </fieldset>
+            <fieldset>
+                <legend>{t("settings.lineSpacing")}</legend>
+                <div className="ui-segmented ui-segmented-tabs w-full">
+                    {(["compact", "standard", "relaxed"] as const).map(spacing => {
+                        const selected = (style.spacing ?? "standard") === spacing;
+                        return <button type="button" key={spacing} aria-pressed={selected} onClick={() => onChange({ spacing })}>
+                            {t(`settings.spacing.${spacing}`)}
+                        </button>;
+                    })}
+                </div>
+            </fieldset>
         </section>
     );
 }
