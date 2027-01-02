@@ -26,7 +26,7 @@ test('published artifacts render in a sandbox while ordinary HTML examples stay 
     const note = await request('/public-notes/n');
     const url = 'https://example.org/u/me';
     const page = renderPublicNote({}, note, url);
-    assert.ok(page.includes('<iframe') && page.includes('sandbox=""') && page.includes('&lt;h1&gt;Spring'));
+    assert.ok(page.includes('<iframe') && page.includes('sandbox="allow-same-origin"') && page.includes('&lt;h1&gt;Spring'));
     assert.doesNotMatch(page, /<pre>|bad\(\)|refresh|\/leave/);
     const notes = await request('/public-notes');
     assert.doesNotMatch(renderPublicPage({}, notes, url) + renderRSS({}, notes, url), /Spring/);

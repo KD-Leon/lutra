@@ -1,4 +1,4 @@
-// Server-side HTML rendering for public pages — no React, no JS needed for readers
+// Server-side HTML rendering for public pages
 
 import { countWords, DEFAULT_NOTE_TITLE, getEntityBlockTexts, isDefaultNoteTitle } from "../lib/note-preview";
 import { lutraAvatar } from "../lib/account-profile";
@@ -415,7 +415,32 @@ function renderArtifact(content: string, escapedTitle: string) {
         });
     }
     const document = staticDocument(serialize(fragment));
-    return `<iframe title="${escapedTitle}" sandbox="" referrerpolicy="no-referrer" style="display:block;width:100%;height:80vh;border:0" srcdoc="${escapeHtml(document)}"></iframe>`;
+    return `<iframe title="${escapedTitle}" sandbox="allow-same-origin" referrerpolicy="no-referrer" style="display:block;width:100%;height:80vh;border:0" srcdoc="${escapeHtml(document)}"></iframe>
+    <script>
+    (() => {
+        const frame = document.currentScript.previousElementSibling;
+        let pending = false;
+        function fit() {
+            if (pending) return;
+            pending = true;
+            requestAnimationFrame(() => {
+                pending = false;
+                const root = frame.contentDocument?.documentElement;
+                if (!root) return;
+                frame.style.height = '1px';
+                frame.style.height = root.scrollHeight + 'px';
+            });
+        }
+        let width;
+        new ResizeObserver(([entry]) => {
+            if (width === entry.contentRect.width) return;
+            width = entry.contentRect.width;
+            fit();
+        }).observe(frame);
+        frame.addEventListener('load', fit);
+        fit();
+    })();
+    </script>`;
 }
 
 export function renderPublicNote(profile: any, note: any, baseUrl: string, language: Language = "en", mediaBaseUrl = ""): string {
