@@ -3,6 +3,7 @@ import { BookOpenCheck, Ellipsis, MessageSquare, Star, Users, X } from "lucide-r
 import { toast } from "sonner";
 import type { Folder as NoteFolder, Note } from "@/lib/adapter";
 import { ArtifactPaper } from "./artifact-preview";
+import { readArtifact, artifactFormat, type ArtifactFile } from "@/lib/artifact";
 import { useAdapter } from "@/context/adapter-context";
 import { useLanguage, useT } from "@/i18n";
 import { formatShortDate } from "@/lib/date-utils";
@@ -37,7 +38,7 @@ function setTilt(el: HTMLButtonElement, clientX: number, clientY: number) {
 function ArtifactCover({ id, title }: { id: string; title: string }) {
     const adapter = useAdapter();
     const ref = useRef<HTMLSpanElement>(null);
-    const [html, setHtml] = useState("");
+    const [file, setFile] = useState<ArtifactFile | null>(null);
     useEffect(() => {
         let live = true;
         const observer = new IntersectionObserver(([entry]) => {
@@ -45,17 +46,20 @@ function ArtifactCover({ id, title }: { id: string; title: string }) {
             observer.disconnect();
             adapter.getNote(id).then(note => {
                 if (!live || !note?.content) return;
-                const block = JSON.parse(note.content).content?.[0]?.content?.[0]?.content?.[0];
-                if (block?.attrs?.language === "html") setHtml(block.content?.[0]?.text ?? "");
-            }).catch(() => { if (live) setHtml(""); });
+                setFile(readArtifact(note.content));
+            }).catch(() => { if (live) setFile(null); });
         });
         observer.observe(ref.current!);
         return () => { live = false; observer.disconnect(); };
     }, [adapter, id]);
-    return <span ref={ref} inert className="pointer-events-none absolute inset-0 overflow-hidden bg-white">
-        <span className="block h-[500%] w-[500%] origin-top-left scale-[0.2]">
-            {html && <ArtifactPaper source={html} title={title} />}
-        </span>
+    const format = file?.format ?? artifactFormat(title);
+    const preview = format === "html" || format === "svg";
+    return <span ref={ref} inert className="pointer-events-none absolute inset-0 grid place-items-center overflow-hidden bg-[var(--color-card)]">
+        {preview && file && <span className="absolute inset-0 h-[500%] w-[500%] origin-top-left scale-[0.2]">
+            <ArtifactPaper source={file.source} title={title} />
+        </span>}
+        {format && <img alt={format.toUpperCase()} src={`/artifacts/${preview ? "paper-mini" : "paper"}/${format}.svg`}
+            className={preview ? "absolute bottom-2 right-2 size-8 rounded-lg bg-[var(--color-card)] p-1" : "w-3/5"} />}
     </span>;
 }
 
@@ -96,7 +100,7 @@ export function Book({ note, index, selected, folder, shared, storageKey, editio
         <div className="book-slot" style={style}>
             <button type="button" className="note-card" data-note-index={index} data-note-id={note.id}
                 aria-label={title} data-selected={selected || undefined} data-depth={depth} data-preview={preview ? "" : undefined}
-                {...noteDragProps(note.id)} onFocus={prefetch} onMouseEnter={prefetch} onPointerMove={move} onPointerLeave={stopTilt} onClick={onOpen}>
+                {...note.kind === "artifact" ? {} : noteDragProps(note.id)} onFocus={prefetch} onMouseEnter={prefetch} onPointerMove={move} onPointerLeave={stopTilt} onClick={onOpen}>
                 <BookVolume cover={cover} title={thumbnail ? "" : title} preview={preview} tabs={<>
                     {shared && <span className="book-tab book-shared" aria-label={t("sidebar.sharedByMe")}><Users size={12} /></span>}
                     {!!details?.comments && <span className="book-tab book-comments" aria-label={t("home.cover.comments")}><MessageSquare size={12} /></span>}

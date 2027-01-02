@@ -263,8 +263,8 @@ export class WebAdapter implements KernAdapter {
         return res.json();
     }
 
-    async saveNote(id: string, title: string, content: string, folderId?: string | null): Promise<SaveResult> {
-        const body: Record<string, unknown> = { id, title, content, fromEditor: true };
+    async saveNote(id: string, title: string, content: string, folderId?: string | null, kind?: Note["kind"]): Promise<SaveResult> {
+        const body: Record<string, unknown> = { id, title, content, kind, fromEditor: true };
         if (folderId !== undefined) body.folder_id = folderId;
         const res = await this.request("/api/notes", {
             method: "POST",

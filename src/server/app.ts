@@ -127,7 +127,7 @@ function buildAppCsp(): string {
         `connect-src 'self'${extra} https: http://127.0.0.1:* http://localhost:* ws: wss:`,
         "worker-src 'self' blob:",
         "frame-ancestors 'none'",
-        "base-uri 'self'",
+        "base-uri 'self' about:",
         "form-action 'self'",
         "object-src 'none'",
     ].join("; ");
@@ -592,14 +592,17 @@ export async function buildApp(services: Services) {
         const language = detectLanguage(req.headers["accept-language"] as string);
         const page = await resolvePublicPage(username);
         if (!page) return unavailable(reply, language);
-        const raw = (req.query as { page?: unknown }).page;
+        const { page: raw, kind, q } = req.query as Record<string, unknown>;
+        const filters = { kind: kind === "note" || kind === "artifact" ? kind : "all", q: typeof q === "string" ? q.trim().slice(0, 100) : "" };
         const pageNumber = typeof raw === "string" && /^\d{1,4}$/.test(raw) ? Math.max(1, Number(raw)) : 1;
         const key = `page:${page.profile.user_id}:${language}:${page.store.publicRevision()}:${JSON.stringify(page.profile)}:${publicBaseUrl(username)}:${authBaseUrl()}:${pageNumber}:${new Date().toDateString()}`;
-        return renderPublicCached(req, reply, key, "text/html; charset=utf-8", async () => {
+        const render = async () => {
             const notesRes = await page.store.fetch(new Request("https://local/public-notes"));
             const notes = await notesRes.json() as any[];
-            return renderPublicPage(page.profile, notes, publicBaseUrl(username), language, authBaseUrl(), pageNumber);
-        });
+            return renderPublicPage(page.profile, notes, publicBaseUrl(username), language, authBaseUrl(), pageNumber, new Date(), filters);
+        };
+        if (filters.q) return reply.header("Cache-Control", "no-store").type("text/html; charset=utf-8").send(await render());
+        return renderPublicCached(req, reply, key + ":" + filters.kind, "text/html; charset=utf-8", render);
     });
 
     app.get("/u/:username/:noteId", async (req, reply) => {

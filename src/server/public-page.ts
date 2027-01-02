@@ -5,7 +5,8 @@ import { lutraAvatar } from "../lib/account-profile";
 import { DARK_NOTE_COLORS_CSS, renderContentHtml, resolvePublicImageSrc } from "../lib/content-html";
 import { mediaThumbnailUrl } from "../lib/media-image";
 import { parseFragment, serialize, type DefaultTreeAdapterMap } from "parse5";
-import { artifactSource, blockedAttributes, blockedElements, staticDocument } from "../lib/artifact";
+import { artifactSource, blockedAttributes, blockedElements, readArtifact, staticDocument } from "../lib/artifact";
+import { artifactSandbox, artifactDocument } from "../lib/artifact-document";
 import { languageLocales, translate, type Language, type TranslationKey, type TranslationParams } from "../i18n/translate";
 
 export function publicNoteTitle(note: { title?: string }): string {
@@ -133,6 +134,11 @@ function buildStyles(font: string, colorMode: string): string {
     .content a { color: ${t.accent}; }
     .back { display: inline-block; margin-top: 2rem; color: ${t.muted}; text-decoration: none; font-size: 0.85rem; }
     .back:hover { color: ${t.ink}; }
+    .work { height: 100vh; height: 100dvh; display: flex; flex-direction: column; font: 0.875rem system-ui, sans-serif; }
+    .work nav { display: flex; align-items: center; gap: 1rem; padding: 0.75rem 1rem; border-bottom: 1px solid ${t.border}; }
+    .work .back, .work strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .work .back { margin: 0; max-width: 45%; }
+    .work iframe { display: block; width: 100%; min-height: 0; flex: 1; border: 0; background: ${THEMES.light.paper}; }
 `;
 }
 
@@ -143,7 +149,7 @@ function fontLinks(font: string): string {
 }
 
 export const PUBLIC_PAGE_SIZE = 30;
-const ACTIVITY_WEEKS = 53;
+const ACTIVITY_WEEKS = 13;
 
 /** CJK characters count one each; other scripts count by word. */
 export { countWords };
@@ -161,24 +167,24 @@ function renderActivity(entries: { at: number; words: number }[], language: Lang
         total += words;
         if (!at) continue;
         const key = dayKey(new Date(at * 1000));
-        days.set(key, (days.get(key) ?? 0) + words);
+        days.set(key, (days.get(key) ?? 0) + 1);
     }
 
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
     const start = new Date(today);
     start.setDate(today.getDate() - today.getDay() - (ACTIVITY_WEEKS - 1) * 7);
-    const cells: { date: Date; words: number }[] = [];
+    const cells: { date: Date; count: number }[] = [];
     for (let i = 0; i < ACTIVITY_WEEKS * 7; i++) {
         const date = new Date(start.getFullYear(), start.getMonth(), start.getDate() + i);
         if (date > today) break;
-        cells.push({ date, words: days.get(dayKey(date)) ?? 0 });
+        cells.push({ date, count: days.get(dayKey(date)) ?? 0 });
     }
-    const peak = Math.max(1, ...cells.map(cell => cell.words));
+    const peak = Math.max(1, ...cells.map(cell => cell.count));
     const dayFormat = new Intl.DateTimeFormat(locale, { year: "numeric", month: "short", day: "numeric" });
     const monthFormat = new Intl.DateTimeFormat(locale, { month: "short" });
-    const dots = cells.map(({ date, words }) => {
-        const level = words ? Math.max(1, Math.ceil((words / peak) * 4)) : 0;
-        const tip = words ? ` title="${t("day", { date: dayFormat.format(date), words: number.format(words) })}"` : "";
+    const dots = cells.map(({ date, count }) => {
+        const level = count ? Math.max(1, Math.ceil((count / peak) * 4)) : 0;
+        const tip = count ? ` title="${t("day", { date: dayFormat.format(date), count: number.format(count) })}"` : "";
         return `<i class="l${level}"${tip}></i>`;
     }).join("");
     const months: string[] = [];
@@ -197,7 +203,7 @@ function renderActivity(entries: { at: number; words: number }[], language: Lang
             <h2 id="activity-title">${t("title")}</h2>
             <dl class="stats">${stat(total, "words")}${stat(entries.length, "notes")}${stat(days.size, "days")}</dl>
         </div>
-        <div class="heatmap" role="img" aria-label="${t("summary", { days: number.format(cells.filter(cell => cell.words).length) })}">
+        <div class="heatmap" role="img" aria-label="${t("summary", { days: number.format(cells.filter(cell => cell.count).length) })}">
             <div class="heatmap-inner">
                 <div class="months" aria-hidden="true">${months.join("")}</div>
                 <div class="dots" aria-hidden="true">${dots}</div>
@@ -209,7 +215,7 @@ function renderActivity(entries: { at: number; words: number }[], language: Lang
 
 function renderPager(baseUrl: string, page: number, pages: number, language: Language): string {
     if (pages <= 1) return "";
-    const href = (n: number) => escapeHtml(n === 1 ? baseUrl : `${baseUrl}?page=${n}`);
+    const href = (n: number) => escapeHtml(n === 1 ? baseUrl : baseUrl + (baseUrl.includes("?") ? "&" : "?") + "page=" + n);
     const link = (n: number, key: "public.pager.previous" | "public.pager.next", rel: string) => n >= 1 && n <= pages
         ? `<a class="chip" rel="${rel}" href="${href(n)}">${escapeHtml(translate(language, key))}</a>`
         : `<span class="chip" aria-disabled="true">${escapeHtml(translate(language, key))}</span>`;
@@ -232,69 +238,83 @@ function indexStyles(font: string, colorMode: string): string {
         --edge: color-mix(in srgb, var(--ink) 12%, transparent); --dot:${dot}; }
     * { margin: 0; padding: 0; box-sizing: border-box; }
     body { background: var(--paper); color: var(--ink); font: 14px/1.5 ${ui}; -webkit-font-smoothing: antialiased; }
-    .page { max-width: 1000px; margin: 0 auto; padding: 48px 24px 64px; }
-    .masthead { display: flex; align-items: center; gap: 14px; margin-bottom: 24px; }
-    .masthead > div { min-width: 0; }
-    .avatar { position: relative; display: grid; place-items: center; flex-shrink: 0; width: 56px; height: 56px; overflow: hidden; border-radius: 50%;
-        background: var(--ink); color: var(--paper); font-size: 22px; font-weight: 600; box-shadow: 0 0 0 1px var(--edge), 0 2px 6px -2px rgb(0 0 0 / .18); }
-    .avatar.emoji { background: var(--card); font-size: 30px; }
-    .avatar img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
-    .masthead h1 { font-family: ${heading}; font-size: 26px; line-height: 1.2; font-weight: ${font === "serif" ? 400 : 650}; letter-spacing: -0.01em; text-wrap: balance; overflow-wrap: anywhere; }
-    .author { margin-top: 2px; font-size: 13.5px; font-weight: 500; overflow-wrap: anywhere; }
-    .bio { margin-top: 4px; max-width: 40rem; color: var(--muted); font-size: 13.5px; text-wrap: pretty; overflow-wrap: anywhere; }
-    .chip { display: inline-flex; flex-shrink: 0; align-items: center; gap: 6px; min-height: 30px; padding: 0 11px; border-radius: 7px; font-size: 12.5px; font-weight: 500;
-        color: var(--ink); background: var(--card); text-decoration: none; border: 1px solid var(--edge); transition: background-color 120ms ease; }
-    .chip[aria-disabled] { opacity: .45; }
-    .activity { margin-bottom: 24px; padding: 16px 18px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); }
-    .activity-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 24px; margin-bottom: 14px; }
-    .activity h2 { font-size: 13px; font-weight: 600; }
-    .stats { display: flex; gap: 24px; }
-    .stats div { display: flex; flex-direction: column-reverse; }
-    .stats dt { font-size: 11.5px; color: var(--muted); }
-    .stats dd { font-size: 18px; line-height: 1.25; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
-    .heatmap { display: flex; justify-content: flex-end; overflow: hidden; }
-    .heatmap-inner { --gap: 4px; flex: none; width: max(100%, 700px); }
-    .months, .dots { display: grid; grid-template-columns: repeat(${ACTIVITY_WEEKS}, minmax(0, 1fr)); gap: var(--gap); }
-    .months { height: 16px; font-size: 10.5px; line-height: 12px; color: var(--muted); }
-    .months span { grid-row: 1; white-space: nowrap; }
-    .dots { grid-template-rows: repeat(7, auto); grid-auto-flow: column; }
-    .scale i { width: 10px; height: 10px; }
-    .dots i, .scale i { display: block; aspect-ratio: 1; border-radius: 50%; background: color-mix(in srgb, var(--ink) 8%, transparent); }
-    .activity i.l1 { background: color-mix(in srgb, var(--dot) 30%, var(--card)); }
-    .activity i.l2 { background: color-mix(in srgb, var(--dot) 52%, var(--card)); }
-    .activity i.l3 { background: color-mix(in srgb, var(--dot) 76%, var(--card)); }
-    .activity i.l4 { background: var(--dot); }
-    .legend { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; margin-top: 12px; font-size: 11px; color: var(--muted); }
-    .scale { display: inline-flex; align-items: center; gap: 3px; }
-    .scale i:first-of-type { margin-left: 3px; } .scale i:last-of-type { margin-right: 3px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 12px; list-style: none; }
-    .card { position: relative; display: flex; flex-direction: column; height: 228px; overflow: hidden; border-radius: 10px; background: var(--card);
-        border: 1px solid var(--line); box-shadow: 0 1px 1px rgb(0 0 0 / ${dark ? ".3" : ".04"}); transition: box-shadow 150ms ease-out, border-color 150ms ease-out, scale 150ms ease-out; }
-    .card h2 { flex-shrink: 0; padding: 14px 14px 0; font-family: ${font === "serif" ? body : heading}; font-size: 13.5px; line-height: 1.4; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-    .card h2 span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-    .card-link { color: inherit; text-decoration: none; }
-    .card-link::after { content: ""; position: absolute; inset: 0; z-index: 1; }
-    .card-link:focus-visible { outline: none; }
-    .card:has(.card-link:focus-visible) { outline: 2px solid var(--ink); outline-offset: 2px; }
-    .preview { flex: 1; min-height: 0; margin: 8px 14px 0; overflow: hidden; font-family: ${body}; font-size: 11.5px; line-height: 1.55; color: var(--muted); overflow-wrap: anywhere;
-        -webkit-mask-image: linear-gradient(to bottom, #000 65%, transparent); mask-image: linear-gradient(to bottom, #000 65%, transparent); }
-    .preview p + p { margin-top: 4px; }
-    .preview .strong { font-weight: 500; color: color-mix(in srgb, var(--ink) 80%, transparent); }
-    .card footer { display: flex; flex-shrink: 0; align-items: center; gap: 6px; height: 32px; margin-top: auto; padding: 0 14px; border-top: 1px solid color-mix(in srgb, var(--line) 70%, transparent); font-size: 11px; color: var(--muted); }
-    .folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .card time { margin-left: auto; flex-shrink: 0; font-variant-numeric: tabular-nums; }
-    .empty { padding: 64px 0; text-align: center; color: var(--muted); }
-    .pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 28px; }
-    .pager-count { font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
-    a.chip:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-    @media (hover: hover) {
-        a.chip:hover { background: var(--soft); }
-        .card:has(.card-link:hover) { border-color: var(--edge); box-shadow: 0 1px 2px rgb(0 0 0 / ${dark ? ".35" : ".05"}), 0 8px 20px -10px rgb(0 0 0 / ${dark ? ".55" : ".14"}); }
+    .page { --small: .875em; --title: 1.35em; --radius: 1rem; --wash: color-mix(in srgb,var(--ink) 5%,transparent);
+        display:grid; grid-template-columns: 16.5rem minmax(0,1fr); gap: clamp(2rem,5vw,4rem); max-width: 67rem; margin:auto; padding: 3rem 2rem 5rem; align-items:start; }
+    body { background:color-mix(in srgb,var(--paper) 50%,var(--card)); }
+    aside,.feed,.masthead > div { min-width:0; }
+    .masthead,.toolbar,.stats,.legend,.filters a,.card footer,.toolbar form,.pager { display:flex; align-items:center; }
+    .masthead { gap:.85rem; overflow-wrap:anywhere; }
+    .avatar { display:grid; place-items:center; position:relative; flex:none; width:3rem; aspect-ratio:1; border-radius:50%; background:var(--ink); color:var(--card); font-size:var(--title); overflow:hidden; }
+    .avatar.emoji { background:var(--card); }
+    .avatar img { position:absolute; width:100%; height:100%; object-fit:cover; }
+    .masthead h1 { font-size:1.5em; letter-spacing:-.025em; }
+    .author,.bio,.legend,.months,.stats dt,.empty,.card footer,.pager-count { color:var(--muted); }
+    .bio { margin-top:.25rem; }
+    .activity { margin:1.75rem 0; }
+    .activity-head { display:flex; flex-direction:column-reverse; gap:1.6rem; }
+    .stats,.legend,.filters a,.toolbar { justify-content:space-between; }
+    .stats div { display:flex; flex-direction:column-reverse; }
+    .stats dd { font-weight:600; font-size:1.65em; letter-spacing:-.025em; font-variant-numeric:tabular-nums; }
+    .stats dt,.months,.legend,.card footer { font-size:var(--small); }
+    .activity h2 { font-size:1em; font-weight:600; }
+    .heatmap-inner { display:flex; flex-direction:column-reverse; gap:.45rem; margin-top:.75rem; }
+    .months,.dots { display:grid; grid-template-columns:repeat(${ACTIVITY_WEEKS},minmax(0,1fr)); gap:.32rem; }
+    .months span { grid-row:1; white-space:nowrap; }
+    .dots { grid-template-rows:repeat(7,auto); grid-auto-flow:column; }
+    .dots i,.scale i { display:block; aspect-ratio:1; border-radius:22%; background:var(--wash); }
+    .activity i.l1 { background:color-mix(in srgb,var(--dot) 30%,var(--card)); }
+    .activity i.l2 { background:color-mix(in srgb,var(--dot) 52%,var(--card)); }
+    .activity i.l3 { background:color-mix(in srgb,var(--dot) 76%,var(--card)); }
+    .activity i.l4 { background:var(--dot); }
+    .legend { margin-top:.75rem; }
+    .scale { display:flex; align-items:center; gap:.25rem; }
+    .scale i { width:.65rem; }
+    .filters { display:grid; gap:.25rem; border-top:1px solid var(--line); padding-top:1.25rem; }
+    .filters a,.chip,.card-link { text-decoration:none; }
+    .filters a,.chip,.card-link,.empty a { color:inherit; }
+    .filters a,.chip { padding:.65rem .9rem; border-radius:.65rem; }
+    .filters a[aria-current] { background:color-mix(in srgb,var(--ink) 9%,transparent); font-weight:650; }
+    .filters small { color:var(--muted); font-variant-numeric:tabular-nums; }
+    .toolbar { min-height:3rem; margin-bottom:1.4rem; gap:.75rem; }
+    .toolbar h2 { font-size:var(--title); }
+    .toolbar form { border-radius:.8rem; background:var(--wash); width:min(52%,16rem); }
+    .toolbar form:focus-within { outline:2px solid var(--dot); }
+    .toolbar input,.toolbar button { border:0; background:none; color:inherit; font:inherit; min-height:2.6rem; }
+    .toolbar input { width:100%; min-width:0; padding-right:.75rem; outline:none; }
+    .toolbar button { display:grid; place-items:center; padding:0 .65rem 0 .85rem; cursor:pointer; color:var(--muted); }
+    .grid { list-style:none; display:grid; gap:1rem; grid-template-columns:minmax(0,1fr); }
+    .card { position:relative; border-radius:var(--radius); border:1px solid var(--line); background:var(--card); padding:1.45rem; transition:border-color 150ms ease; overflow-wrap:anywhere; }
+    .card footer { gap:.75rem; margin-bottom:.75rem; }
+    .folder { color:var(--dot); background:color-mix(in srgb,var(--dot) 9%,transparent); padding:.12rem .5rem; border-radius:.45rem; }
+    .card h2 { font-family:${font === 'serif' ? body : heading}; font-size:var(--title); line-height:1.55; font-weight:600; text-wrap:pretty; }
+    .card-link::after { content:''; position:absolute; inset:0; z-index:1; }
+    .card:focus-within { outline:2px solid var(--dot); }
+    .preview { margin-top:.75rem; font-family:${body}; font-size:1.05em; line-height:1.85; display:-webkit-box; -webkit-line-clamp:5; -webkit-box-orient:vertical; overflow:hidden; color:color-mix(in srgb,var(--ink) 76%,var(--muted)); }
+    .preview .strong { font-weight:600; }
+    .cover { margin-top:1rem; border-radius:.7rem; overflow:hidden; aspect-ratio:3.2; pointer-events:none; background:var(--soft); }
+    .cover iframe { width:200%; height:200%; transform:scale(.5); transform-origin:top left; display:block; border:0; }
+    .empty,.pager { margin:3rem auto; text-align:center; }
+    .pager { justify-content:center; gap:1rem; }
+    .chip { border:1px solid var(--edge); }
+    .chip[aria-disabled] { opacity:.45; }
+    @media (hover:hover) { .card:hover { border-color:color-mix(in srgb,var(--ink) 22%,transparent); } .filters a:not([aria-current]):hover,a.chip:hover { background:var(--wash); } }
+    @media (min-width:761px) {
+        aside { position:sticky; top:2rem; max-height:calc(100dvh - 4rem); overflow-y:auto; }
     }
-    @media (prefers-reduced-motion: no-preference) { .card:active { scale: .985; } }
-    @media (pointer: coarse) { .chip { min-height: 40px; } }
-    @media (max-width: 560px) { .page { padding: 28px 16px 48px; } .masthead h1 { font-size: 22px; } .avatar { width: 48px; height: 48px; font-size: 19px; } .avatar.emoji { font-size: 26px; } .grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); } .stats { gap: 18px; } .heatmap { -webkit-mask-image: linear-gradient(to right, transparent, #000 28px); mask-image: linear-gradient(to right, transparent, #000 28px); } }
-    @media (forced-colors: active) { .dots i, .scale i { forced-color-adjust: none; } }
+    @media (max-width:760px) {
+        .page { display:block; padding:1.5rem 1rem 3rem; --title:1.2em; }
+        .heatmap,.legend,.activity h2 { display:none; }
+        .activity { margin:1rem 0; }
+        .stats { justify-content:start; gap:2rem; }
+        .stats div { flex-direction:row-reverse; align-items:baseline; gap:.3rem; }
+        .stats dd { font-size:1.2em; }
+        .filters { display:flex; flex-wrap:wrap; padding-top:.8rem; }
+        .filters a { gap:.45rem; padding:.55rem .65rem; }
+        .toolbar { margin:1.2rem 0 .65rem; }
+        .card { padding:1rem; }
+        .cover { aspect-ratio:2; }
+    }
+    @media (forced-colors:active) { .dots i,.scale i { forced-color-adjust:none; } .filters a[aria-current] { text-decoration:underline; } }
 `;
 }
 
@@ -320,7 +340,7 @@ export function publicPageSummary(profile: any, notes: any[], language: Language
     return [...(bio ? [bio] : []), ...notes.slice(0, 6).map((note) => publicDisplayTitle(publicNoteTitle(note), language))];
 }
 
-export function renderPublicPage(profile: any, notes: any[], baseUrl: string, language: Language = "en", mediaBaseUrl = "", requestedPage = 1, now = new Date()): string {
+export function renderPublicPage(profile: any, notes: any[], baseUrl: string, language: Language = "en", mediaBaseUrl = "", requestedPage = 1, now = new Date(), { kind, q } = { kind: "all", q: "" }): string {
     const author = String(profile.name || "").trim();
     const heading = publicPageHeading(profile, language);
     const ogImage = profile.user_id ? escapeHtml(`${mediaBaseUrl.replace(/\/$/, "")}/api/public/${profile.user_id}/og-image.png`) : "";
@@ -335,9 +355,22 @@ export function renderPublicPage(profile: any, notes: any[], baseUrl: string, la
         const lines = note.kind === "artifact" ? [] : getEntityBlockTexts(note.content);
         return { note, lines, at: Number(note.published_at) || 0, words: countWords(lines.join("\n")) };
     });
-    const pages = Math.max(1, Math.ceil(entries.length / PUBLIC_PAGE_SIZE));
+    const label = (key: "all" | "note" | "artifact" | "search" | "empty" | "reset") => escapeHtml(translate(language, `public.feed.${key}`));
+    const types = ["all", "note", "artifact"] as const;
+    const active = types.find(type => type === kind) ?? "all";
+    const link = (type: string, query = q) => {
+        const params = new URLSearchParams();
+        if (type !== "all") params.set("kind", type);
+        if (query) params.set("q", query);
+        return baseUrl + (params.size ? "?" + params : "");
+    };
+    const query = q.toLowerCase();
+    const matches = entries.filter(({ note }) => !query || publicDisplayTitle(publicNoteTitle(note), language).toLowerCase().includes(query));
+    const lists = { all: matches, note: matches.filter(({ note }) => note.kind !== "artifact"), artifact: matches.filter(({ note }) => note.kind === "artifact") };
+    const navigation = types.map(type => `<a href="${escapeHtml(link(type))}"${type === active ? ' aria-current="page"' : ""}><span>${label(type)}</span><small>${lists[type].length}</small></a>`).join("");
+    const pages = Math.max(1, Math.ceil(lists[active].length / PUBLIC_PAGE_SIZE));
     const page = Math.min(Math.max(1, Math.trunc(requestedPage) || 1), pages);
-    const cards = entries.slice((page - 1) * PUBLIC_PAGE_SIZE, page * PUBLIC_PAGE_SIZE).map(({ note, lines, at }) => {
+    const cards = lists[active].slice((page - 1) * PUBLIC_PAGE_SIZE, page * PUBLIC_PAGE_SIZE).map(({ note, lines, at }) => {
         const noteTitle = escapeHtml(publicDisplayTitle(publicNoteTitle(note), language));
         let budget = 320;
         const preview: string[] = [];
@@ -351,9 +384,10 @@ export function renderPublicPage(profile: any, notes: any[], baseUrl: string, la
         const date = at ? new Date(at * 1000) : null;
         const time = date ? `<time datetime="${date.toISOString()}" title="${escapeHtml(formatDate(at, language))}">${escapeHtml(date.toLocaleDateString(locale, { month: "short", day: "numeric", ...(date.getFullYear() !== now.getFullYear() && { year: "numeric" }) }))}</time>` : "";
         return `<li><article class="card">
+            <footer>${time}<span class="folder">${note.kind === "artifact" ? label("artifact") : escapeHtml(note.folder_name || label("note"))}</span></footer>
             <h2><a class="card-link" href="${escapeHtml(baseUrl)}/${escapeHtml(String(note.id))}"><span>${noteTitle}</span></a></h2>
             ${preview.length ? `<div class="preview">${preview.join("")}</div>` : ""}
-            <footer>${note.folder_name ? `<span class="folder">${escapeHtml(note.folder_name)}</span>` : ""}${time}</footer>
+            ${note.kind === "artifact" && note.content?.length < 100000 ? renderArtifactCover(note.content, noteTitle) : ""}
         </article></li>`;
     }).join("\n");
 
@@ -383,6 +417,7 @@ export function renderPublicPage(profile: any, notes: any[], baseUrl: string, la
 </head>
 <body>
     <main class="page">
+        <aside>
         <header class="masthead">
             ${author ? renderAvatar(author, profile.image) : ""}
             <div>
@@ -392,14 +427,23 @@ export function renderPublicPage(profile: any, notes: any[], baseUrl: string, la
             </div>
         </header>
         ${entries.length ? renderActivity(entries, language, now) : ""}
-        ${cards ? `<ul class="grid">${cards}</ul>` : `<p class="empty">${escapeHtml(translate(language, "public.noPublishedNotes"))}</p>`}
-        ${renderPager(baseUrl, page, pages, language)}
+        <nav class="filters">${navigation}</nav>
+        </aside>
+        <section class="feed">
+        <div class="toolbar"><h2>${label(active)}</h2><form role="search" action="${escapeHtml(baseUrl)}">
+            ${active === "all" ? "" : `<input type="hidden" name="kind" value="${active}">`}
+            <button aria-label="${label("search")}"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M15 15l6 6"/></svg></button>
+            <input type="search" name="q" maxlength="100" aria-label="${label("search")}" placeholder="${label("search")}" value="${escapeHtml(q)}">
+        </form></div>
+        ${cards ? `<ul class="grid">${cards}</ul>` : `<p class="empty">${entries.length ? `${label("empty")} <a href="${escapeHtml(baseUrl)}">${label("reset")}</a>` : escapeHtml(translate(language, "public.noPublishedNotes"))}</p>`}
+        ${renderPager(link(active), page, pages, language)}
+        </section>
     </main>
 </body>
 </html>`;
 }
 
-function renderArtifact(content: string, escapedTitle: string) {
+function renderArtifactCover(content: string, escapedTitle: string) {
     const source = artifactSource(content);
     if (source === null) return "";
     const fragment = parseFragment(source);
@@ -409,38 +453,13 @@ function renderArtifact(content: string, escapedTitle: string) {
         parent.childNodes = parent.childNodes.filter(node => {
             if (!("tagName" in node)) return true;
             if (blockedElements.includes(node.tagName)) return false;
-            node.attrs = node.attrs.filter(attr => !blockedAttributes.includes(attr.name));
+            node.attrs = node.attrs.filter(attr => !blockedAttributes.includes(attr.name) && !attr.name.startsWith("on"));
             pending.push(node);
             return true;
         });
     }
     const document = staticDocument(serialize(fragment));
-    return `<iframe title="${escapedTitle}" sandbox="allow-same-origin" referrerpolicy="no-referrer" style="display:block;width:100%;height:80vh;border:0" srcdoc="${escapeHtml(document)}"></iframe>
-    <script>
-    (() => {
-        const frame = document.currentScript.previousElementSibling;
-        let pending = false;
-        function fit() {
-            if (pending) return;
-            pending = true;
-            requestAnimationFrame(() => {
-                pending = false;
-                const root = frame.contentDocument?.documentElement;
-                if (!root) return;
-                frame.style.height = '1px';
-                frame.style.height = root.scrollHeight + 'px';
-            });
-        }
-        let width;
-        new ResizeObserver(([entry]) => {
-            if (width === entry.contentRect.width) return;
-            width = entry.contentRect.width;
-            fit();
-        }).observe(frame);
-        frame.addEventListener('load', fit);
-        fit();
-    })();
-    </script>`;
+    return `<div class="cover" inert aria-hidden="true"><iframe loading="lazy" title="${escapedTitle}" sandbox="" referrerpolicy="no-referrer" srcdoc="${escapeHtml(document)}"></iframe></div>`;
 }
 
 export function renderPublicNote(profile: any, note: any, baseUrl: string, language: Language = "en", mediaBaseUrl = ""): string {
@@ -448,7 +467,10 @@ export function renderPublicNote(profile: any, note: any, baseUrl: string, langu
     const noteTitle = escapeHtml(publicDisplayTitle(publicNoteTitle(note), language));
     const date = note.published_at ? formatDate(note.published_at, language) : "";
     const artifact = note.kind === "artifact";
-    const html = artifact ? renderArtifact(note.content, noteTitle) : tiptapToHtml(note.content, profile.user_id || "", mediaBaseUrl);
+    const file = artifact ? readArtifact(note.content) : null;
+    const html = artifact ? file ? `<div class="work-view"><iframe title="${noteTitle}" sandbox="${artifactSandbox}" referrerpolicy="no-referrer" srcdoc="${escapeHtml(artifactDocument(file, baseUrl, language))}"></iframe></div>
+        <script type="application/json" id="artifact-file">${JSON.stringify(file).replaceAll("<", "\\u003c")}</script>
+        <script defer src="/lutra-runtime/public.js"></script>` : "" : tiptapToHtml(note.content, profile.user_id || "", mediaBaseUrl);
     const font = profile.font || "serif";
     const colorMode = profile.color_mode || "light";
 
@@ -479,16 +501,20 @@ export function renderPublicNote(profile: any, note: any, baseUrl: string, langu
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     ${fontLinks(font)}
     <style>${buildStyles(font, colorMode)}</style>
+    ${artifact ? '<link rel="stylesheet" href="/lutra-runtime/public.css">' : ""}
 </head>
 <body>
-    <div class="container">
-        <a href="${baseUrl}" class="back">&larr; ${pageTitle}</a>
+    ${artifact ? `<main class="work">
+        <nav><a href="${escapeHtml(baseUrl)}" class="back">&larr; ${pageTitle}</a><strong>${noteTitle}</strong></nav>
+        ${html}
+    </main>` : `<div class="container">
+        <a href="${escapeHtml(baseUrl)}" class="back">&larr; ${pageTitle}</a>
         <article style="margin-top: 2rem;">
             ${date ? `<div class="date">${date}</div>` : ""}
             <h2>${noteTitle}</h2>
             <div class="content">${html}</div>
         </article>
-    </div>
+    </div>`}
 </body>
 </html>`;
 }

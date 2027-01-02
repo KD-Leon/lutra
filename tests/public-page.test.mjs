@@ -3,6 +3,14 @@ import test from 'node:test';
 import { markdownToNoteContent } from '../src/lib/markdown-note.ts';
 import { countWords, PUBLIC_PAGE_SIZE, renderPublicPage, renderUnavailablePage } from '../src/server/public-page.ts';
 
+test('author search combines type and title before pagination and keeps filters in links', () => {
+    const notes = Array.from({ length: PUBLIC_PAGE_SIZE + 1 }, (_, id) => ({ id, title: 'Cat & Dog', kind: 'artifact' }));
+    notes.unshift({ id: 'other', title: 'Cat & Dog', kind: 'note' }, { id: 'dog', title: 'Dog', kind: 'artifact' });
+    const page = renderPublicPage({}, notes, 'https://e.com/u/me', 'en', '', 1, new Date(), { kind: 'artifact', q: 'cat &' });
+    assert.doesNotMatch(page, /me\/(other|dog)"/);
+    assert.match(page, /kind=artifact&amp;q=cat\+%26&amp;page=2/);
+});
+
 test('the author page shows cards, writing activity and pages', () => {
     assert.equal(countWords('你好 world, again'), 4);
     const now = new Date(2026, 11, 28, 12);

@@ -442,6 +442,26 @@ test('folder search applies its scope before the result limit', async t => {
     assert.deepEqual(result.notes.map(note => note.id), ['inside']);
 });
 
+test('Markdown artifacts preserve nested fences and can be replaced with a React component', async t => {
+    const { guest, connect, tool, send } = await fixture(t);
+    const user = await guest();
+    const { access_token: access } = await connect(user, true);
+    const source = '# Demo\n\n```mermaid\ngraph LR\nA-->B\n```';
+    const work = await tool(access, 'create_artifact', { title: 'Demo', source, format: 'md' });
+    const first = await tool(access, 'get_artifact', { id: work.id });
+    assert.equal(first.source, source);
+    assert.equal(first.format, 'md');
+    const listed = async () => (await send('GET', '/api/notes/list', { cookie: user.cookie })).json().find(n => n.id === work.id);
+    assert.equal((await listed()).artifact_format, 'md');
+    const jsx = 'export default function Demo() { return <h1>Hello</h1> }';
+    await tool(access, 'update_artifact', { id: work.id, revision: first.revision, format: 'jsx', source: jsx });
+    const second = await tool(access, 'get_artifact', { id: work.id });
+    assert.equal(second.source, jsx);
+    assert.equal(second.format, 'jsx');
+    assert.equal((await listed()).artifact_format, 'jsx');
+    assert.equal((await listed()).content, undefined);
+});
+
 test('artifact URLs, listing, revisions and history', async t => {
     const { guest, connect, tool, send } = await fixture(t);
     const user = await guest();

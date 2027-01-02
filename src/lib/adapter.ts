@@ -2,6 +2,7 @@ export type AccessLevel = "view" | "comment" | "edit";
 
 export type Note = {
     kind?: "artifact" | "note";
+    artifact_format?: string | null;
     id: string;
     permission?: "owner" | AccessLevel;
     owner?: ResolvedUser | null;
@@ -197,7 +198,7 @@ export interface KernAdapter {
     searchNotes?(query: string, limit?: number, scope?: "shared"): Promise<Note[]>;
     getNote(id: string, shareToken?: string): Promise<Note | null>;
     getNoteMeta(id: string, shareToken?: string): Promise<Partial<Note> | null>;
-    saveNote(id: string, title: string, content: string, folderId?: string | null): Promise<SaveResult>;
+    saveNote(id: string, title: string, content: string, folderId?: string | null, kind?: Note["kind"]): Promise<SaveResult>;
     flushNote(noteId: string, reason: string): Promise<SaveResult>;
     deleteNote(id: string): Promise<void>;
     getTrash(): Promise<Note[]>;

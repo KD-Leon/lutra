@@ -28,10 +28,11 @@ HTML 保存在笔记的 HTML 代码块中，读取时以 Markdown 代码围栏�
 
 ## 独立作品
 
-- 生成作品集等需要直接展示的静态网页时使用 `create_artifact`，接收 title、html、可选 folder。作品以独立 kind 保存，共用文档版本、回收站和权限。返回的 `/artifact/:id` 是工作区地址。工作区、分享链接、发布预览和公开详情页均使用静态沙箱。公开详情页展示上次发布的快照，个人主页卡片、分享摘要和 RSS 不展示作品源码。
-- 公开详情页由外层页面测量静态作品高度，加载和宽度变化后自动调整，长作品随整页滚动。沙箱允许父页面读取尺寸，作品脚本仍然禁用。
-- `list_artifacts` 支持 folder、cursor、limit，分页语义同 list_notes。用 `get_artifact` 传 id 或作品地址获取完整 HTML 与 revision。用 `update_artifact` 传 id、revision、完整 html 和可选 title。更新保留原链接，沿用笔记创建和编辑授权。
-- 只支持静态页面，建议使用内联 CSS 和 data 图片。隐藏编辑器不等于源码保密。
+- `create_artifact` 接收 title、format、source 和可选 folder。作品只保存在空间根目录，folder 仅可传空间 ID，省略时保存到个人空间（受限授权仍遵守授权范围）。format 可选 `md`、`html`、`svg`、`jsx`、`tsx`，source 传完整单文件源码。HTML 也可以只传 title 和 html。返回的 `/artifact/:id` 是工作区地址。作品共用文档版本、回收站和权限。个人主页卡片保持静态，公开详情页展示上次发布的快照。读者可查看和下载源码，分享前请移除密钥等敏感内容。
+- Markdown 支持 mermaid 围栏、KaTeX 行内和块级公式。演示时用前后留空行的 `---` 分页。JSX 和 TSX 支持默认导出组件或定义 App，可引用 react、react-dom 和 react-dom/client。依赖与资源需自包含。
+- 公开详情页在顶栏下铺满视口，长作品在作品内滚动。新旧作品打开时均会运行内联脚本。沙箱隔离父页面、Cookie 和账号存储，禁用表单提交、弹窗和顶层跳转。
+- `list_artifacts` 支持 folder、cursor、limit，分页语义同 list_notes。`get_artifact` 接收 id 或作品地址，返回 revision 和 format、source（HTML 返回 html）。用 `update_artifact` 传 id、revision、完整 format 和 source 或 html，可选 title。更新保留原链接，沿用笔记创建和编辑授权。
+- 使用内联 CSS、页内锚点和 data 图片。外部脚本、远程图片、外部字体和 API 请求不可用。隐藏编辑器不等于源码保密。
 
 ## AI 管理公开链接
 

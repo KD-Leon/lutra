@@ -20,16 +20,20 @@ import { renderRSS } from '../src/server/rss.ts';
 
 test('published artifacts render in a sandbox while ordinary HTML examples stay code', async t => {
     const { request } = fixture(t);
-    const content = markdownToNoteContent('Gallery', '```html\n<h1>Spring</h1><script>bad()</script><meta http-equiv="refresh" content="0"><a href="/leave">link</a>\n```');
+    const content = markdownToNoteContent('Gallery', '```html\n<h1>Spring</h1><script>document.title="Spring"</script><meta http-equiv="refresh" content="0"><a href="#work">link</a>\n```');
     await request('/notes', { id: 'n', title: 'Gallery', kind: 'artifact', content });
     await request('/notes/n/published', { published: true }, 'PATCH');
     const note = await request('/public-notes/n');
     const url = 'https://example.org/u/me';
     const page = renderPublicNote({}, note, url);
-    assert.ok(page.includes('<iframe') && page.includes('sandbox="allow-same-origin"') && page.includes('&lt;h1&gt;Spring'));
-    assert.doesNotMatch(page, /<pre>|bad\(\)|refresh|\/leave/);
+    assert.match(page, /sandbox="allow-scripts"/);
+    assert.match(page, /&lt;script&gt;document.title=/);
+    assert.match(page, /href=&quot;#work/);
+    assert.doesNotMatch(page, /allow-same-origin|<pre>|<script>document.title/);
+    assert.doesNotMatch(page.match(/srcdoc="([^"]*)"/)[1], /refresh/);
     const notes = await request('/public-notes');
-    assert.doesNotMatch(renderPublicPage({}, notes, url) + renderRSS({}, notes, url), /Spring/);
+    assert.doesNotMatch(renderPublicPage({}, notes, url), /allow-scripts|document.title=|&lt;script&gt;/);
+    assert.doesNotMatch(renderRSS({}, notes, url), /Spring/);
     assert.match(renderPublicNote({}, { ...note, kind: 'note' }, url), /<pre><code>&lt;h1&gt;Spring/);
 });
 

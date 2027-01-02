@@ -36,7 +36,7 @@ export default {
 	agentIntro: "Connect your AI to organize notes, save web pages, and share work with your permission.",
 	agentCloud: "Add the remote MCP address in connector settings and sign in to Lutra. Requires custom connector access and a public HTTPS address.",
 	agentScope: "You can limit access to a folder. Editing and public links require separate consent. Anyone with a view link can read without an account.",
-	agentExample: "Save this week’s progress as a static HTML artifact in Lutra. Send me the private URL first. Wait for my confirmation before creating a seven-day view link.",
+	agentExample: "Save this week’s progress as an interactive HTML artifact in Lutra. Send me the private URL first. Wait for my confirmation before creating a seven-day view link.",
 	agentTry: "Try this after connecting",
 	agentManage: "Manage connections",
 	agents: "Agent setup guide",

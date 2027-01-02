@@ -23,7 +23,8 @@ import { RetryableUploadError, uploadImageFile } from "@/lib/upload-media";
 import { codeLanguageId, syntaxHighlighter } from "./code-block";
 import { handleBlockTab } from "./editor-tab";
 import { CodeLanguagePicker, CodeReader } from "./code-reader";
-import { ArtifactPaper, ArtifactPreview } from "./artifact-preview";
+import { ArtifactPaper, ArtifactPreview, ArtifactViewer } from "./artifact-preview";
+import { formats, type ArtifactFile } from "@/lib/artifact";
 import { createEditorSchema, UNSUPPORTED_FILE_BLOCKS } from "./editor-schema";
 import { SaveIndicator } from "./sync-status";
 import { EditorFind, FindHighlights } from "./editor-find";
@@ -315,7 +316,7 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
     const ownerRef = useRef(isOwner ?? !shared);
     ownerRef.current = isOwner ?? !shared;
     const [saveState, setSaveState] = useState<WriteState>("idle");
-    const [sharedHtml, setSharedHtml] = useState<string | null>(null);
+    const [work, setWork] = useState<ArtifactFile | null>(null);
     const [artifact, setArtifact] = useState<{ source: string; trigger: HTMLElement } | null>(null);
     const [codeView, setCodeView] = useState<{ source: string; trigger: HTMLElement } | null>(null);
     const [languageTrigger, setLanguageTrigger] = useState<HTMLElement | null>(null);
@@ -1086,17 +1087,20 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
         const refresh = () => {
             const blocks = editor.document;
             const first = blocks[0];
-            if (!first || first.type !== "codeBlock" || first.props.language !== "html" || first.children.length ||
+            const format = first?.type === "codeBlock" ? formats.find(value => value === first.props.language) : null;
+            if (!first || first.type !== "codeBlock" || !format || (initialMeta?.kind !== "artifact" && format !== "html") || first.children.length ||
                 blocks.slice(1).some(block => block.type !== "paragraph" || block.content.length || block.children.length)) {
-                setSharedHtml(null);
+                setWork(null);
                 return;
             }
-            setSharedHtml(first.content.map(part => part.type === "text" ? part.text : "").join(""));
+            const source = first.content.map(part => part.type === "text" ? part.text : "").join("");
+            setWork(previous => previous?.format === format && previous.source === source ? previous : { format, source });
         };
         refresh();
         return editor.onChange(refresh);
-    }, [editor, ready, showSharedPaper]);
-    const paperVisible = initialMeta?.kind === "artifact" || (showSharedPaper && sharedHtml !== null);
+    }, [editor, ready, showSharedPaper, initialMeta?.kind]);
+    const isArtifact = initialMeta?.kind === "artifact";
+    const paperVisible = isArtifact || (showSharedPaper && work !== null);
 
     useLayoutEffect(() => {
         if (!ready || !user?.id || shared || focusThread || changedBlocks?.length) return;
@@ -1142,7 +1146,7 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
 
     return (
         <div
-            className={paperVisible ? "relative mx-auto flex w-full flex-1 flex-col p-2 sm:p-3" : "relative mx-auto w-full"}
+            className={paperVisible ? `relative mx-auto flex w-full flex-1 flex-col ${isArtifact ? "" : "p-2 sm:p-3"}` : "relative mx-auto w-full"}
             data-font={editorFont}
             onCompositionStartCapture={event => {
                 const target = event.target;
@@ -1177,9 +1181,11 @@ function EditorComponent({ onLoadingChange, titleSlot, noteId, shareToken, readO
                     }} />, titleSlot)}
             <div className={paperVisible ? "flex flex-1 flex-col gap-3 md:flex-row" : "flex flex-col items-start gap-3 md:flex-row"}>
                 {paperVisible && (
-                    <div className="relative min-h-48 min-w-0 flex-1 overflow-hidden rounded-2xl bg-white">
+                    <div className={`relative min-h-48 min-w-0 flex-1 overflow-hidden bg-white ${isArtifact ? "" : "rounded-2xl"}`}>
                         <div className="absolute inset-0">
-                            <ArtifactPaper title={titleText || t("editor.htmlPreview")} source={sharedHtml ?? ""} />
+                            {work && (isArtifact
+                                ? <ArtifactViewer file={work} shared={!!shareToken} title={titleText || t("editor.htmlPreview")} />
+                                : <ArtifactPaper title={titleText || t("editor.htmlPreview")} source={work.source} />)}
                         </div>
                     </div>
                 )}

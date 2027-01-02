@@ -57,6 +57,7 @@ allow three attempts and are replaced on resend. Missing configuration returns H
 Registration requires the code and a password of 8–128 characters. Subsequent sign-ins use email and password only and do not require mail delivery.
 The previous email-code login endpoint is disabled. Users with verified email addresses can request a password reset or sign in with an existing linked provider or passkey.
 Google and GitHub can be configured independently. Guests can write without signing in.
+Google sign-in uses the Google display name and profile photo as defaults. Later sign-ins fill empty fields while preserving existing names, avatars and public page addresses.
 Before upgrading, users who rely on an LT password must add a passkey in Settings → Account.
 The upgrade disables legacy LT login and recovery while preserving existing accounts and notes.
 

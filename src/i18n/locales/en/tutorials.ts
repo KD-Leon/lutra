@@ -12,5 +12,5 @@ export default {
     publish: "Use Publish to create a public page. Later edits stay private until you update the published version. To save a file, select Export and choose PDF or Markdown.",
     ai: "AI tools and Artifacts",
     connect: "Open Settings → AI tools and follow the guide to configure MCP. Limit access to a folder and grant separate permissions to create, edit or share notes.",
-    artifact: "Ask a connected assistant to organize notes or create a static HTML Artifact. You can preview each Artifact on its own page, share it or restore a previous version.",
+    artifact: "Ask a connected assistant to organize notes or create Markdown, HTML, SVG or React artifacts. You can preview each artifact on its own page, share it or restore a previous version.",
 };

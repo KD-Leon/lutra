@@ -82,7 +82,8 @@ export function LibraryEmpty({ icon: Icon, title, hint }: { icon: LucideIcon; ti
     );
 }
 
-export function LibraryRow({ title, detail, date, icon, unread, metadata, onOpen, children, noteId, index, selected, urgent }: {
+export function LibraryRow({ title, detail, date, icon, unread, metadata, onOpen, children, noteId, index, selected, urgent, draggable = true }: {
+    draggable?: boolean;
     urgent?: boolean;
     title: string;
     detail?: string;
@@ -116,7 +117,7 @@ export function LibraryRow({ title, detail, date, icon, unread, metadata, onOpen
     return (
         <li className="library-row relative" data-note-id={noteId} data-note-index={index} data-selected={selected || undefined} data-urgent={urgent || undefined}>
             {onOpen
-                ? <button type="button" {...(noteId && noteDragProps(noteId))} className={`library-open ${layout} outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-[var(--color-accent)]`} onClick={onOpen}>{content}</button>
+                ? <button type="button" {...(draggable && noteId && noteDragProps(noteId))} className={`library-open ${layout} outline-none after:absolute after:inset-0 after:rounded-md focus-visible:after:outline-2 focus-visible:after:-outline-offset-2 focus-visible:after:outline-[var(--color-accent)]`} onClick={onOpen}>{content}</button>
                 : <div className={layout}>{content}</div>}
             {children && <div className="relative flex items-center gap-1">{children}</div>}
         </li>

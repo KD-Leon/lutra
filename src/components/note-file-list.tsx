@@ -1,7 +1,10 @@
+import { artifactDocument, artifactSandbox } from "@/lib/artifact-document";
+import { readArtifact, artifactFormat, formatLabel, workFormat } from "@/lib/artifact";
+import { folderTree } from "@/lib/folder-tree";
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { noteDragProps } from "@/lib/note-drag";
 import { CARD_WIDTH, COVER_RATIO, GRID_GAP, META_HEIGHT, gridStyle, shelfSlot } from "@/lib/shelf-layout";
-import { ArrowUp, ArrowDown, BookOpen, Folder, FolderMinus, Star, Trash2 } from "lucide-react";
+import { ArrowUp, ArrowDown, BookOpen, Ellipsis, Folder, FolderMinus, Star, Trash2 } from "lucide-react";
 import type { Note } from "@/lib/adapter";
 import { FolderIcon } from "./folder-icon";
 import { LibraryRow, ListAction, RowActions, useLibraryLocation } from "./library-list";
@@ -165,6 +168,58 @@ function VirtualNoteGrid({ notes, renderBook, selectedIndex }: {
     );
 }
 
+const WorkThumbnail = memo(function WorkThumbnail({ id, title }: { id: string; title: string }) {
+    const adapter = useAdapter();
+    const language = useLanguage();
+    const t = useT();
+    const frame = useRef<HTMLSpanElement>(null);
+    const [visible, setVisible] = useState(false);
+    const [html, setHtml] = useState<string | null>();
+    useEffect(() => {
+        const box = frame.current!;
+        const resize = new ResizeObserver(([entry]) => {
+            box.style.setProperty("--preview-scale", String(entry.contentRect.width / 720));
+        });
+        const observer = new IntersectionObserver(([entry]) => setVisible(entry.isIntersecting));
+        resize.observe(box);
+        observer.observe(box);
+        return () => { observer.disconnect(); resize.disconnect(); };
+    }, []);
+    useEffect(() => {
+        if (!visible) return;
+        let live = true;
+        adapter.getNote(id).then(note => {
+            if (!live) return;
+            const file = note?.content && readArtifact(note.content);
+            setHtml(file ? artifactDocument(file, location.origin, language) : null);
+        }).catch(() => { if (live) setHtml(null); });
+        return () => { live = false; setHtml(undefined); };
+    }, [adapter, id, language, visible]);
+    return <span ref={frame} className="work-thumbnail" inert>
+        {visible && html && <iframe title={title} tabIndex={-1} sandbox={artifactSandbox} referrerPolicy="no-referrer" srcDoc={html} />}
+        {visible && !html && (html === null ? t("home.works.unavailable") : t("common.loading"))}
+    </span>;
+});
+
+function WorkList({ notes, selected, open, menu }: {
+    notes: Note[]; selected: number; open: (index: number) => void; menu: (event: React.MouseEvent) => void;
+}) {
+    const t = useT();
+    return <ul className="work-gallery" onContextMenu={menu}>{notes.map((note, index) => {
+            const format = workFormat(note);
+            const name = format && artifactFormat(note.title) === format ? note.title.slice(0, note.title.lastIndexOf(".")) : note.title;
+            return <li className="work-item" key={note.id} data-note-id={note.id} data-note-index={index} data-selected={selected === index || undefined}>
+                <button type="button" className="work-name" onClick={() => open(index)} title={note.title}>
+                    <WorkThumbnail key={note.updated_at} id={note.id} title={note.title} />
+                    <span className="truncate">{name || note.title || t("common.untitled")}</span>
+                    {!!note.favorite && <Star size={14} aria-label={t("sidebar.favorite")} />}
+                    <span className="work-format">{format ? formatLabel(format) : "—"}</span>
+                </button>
+                <button type="button" className="ui-icon-btn" aria-label={t("sidebar.moreActions")} onClick={menu}><Ellipsis size={16} /></button>
+            </li>;
+        })}</ul>;
+}
+
 function NoteFileListComponent({
     notes,
     onOpen,
@@ -172,6 +227,7 @@ function NoteFileListComponent({
     onSelect,
     compact = false,
     favorites = false,
+    artifacts = false,
     onReorder, manual,
 }: {
     notes: Note[];
@@ -180,6 +236,7 @@ function NoteFileListComponent({
     onSelect?: (index: number) => void;
     compact?: boolean;
     favorites?: boolean;
+    artifacts?: boolean;
     onReorder?: (from: number, to: number) => void;
     manual?: boolean;
 }) {
@@ -187,6 +244,7 @@ function NoteFileListComponent({
     const language = useLanguage();
     const { openMenu } = useContextMenu();
     const { folders, space } = useFolders();
+    const tree = useMemo(() => folderTree(folders), [folders]);
     const spaceMoves = useSpaceMoves();
     const { notes: library, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
 
@@ -224,9 +282,9 @@ function NoteFileListComponent({
                 icon: <FolderMinus size={14} />,
                 onSelect: () => moveNoteToFolder(note.id, space?.id ?? null),
             }] : []),
-            ...folders.filter((f) => f.id !== note.folder_id).map((f) => ({
+            ...tree.ordered.filter((f) => note.kind !== "artifact" && f.id !== note.folder_id).map((f) => ({
                 type: "action" as const,
-                label: f.name,
+                label: tree.path(f.id).map(p => p.name).join(" / "),
                 icon: <span className="inline-flex" style={{ color: f.color }}><FolderIcon name={f.icon} size={14} /></span>,
                 onSelect: () => moveNoteToFolder(note.id, f.id),
             })),
@@ -239,7 +297,7 @@ function NoteFileListComponent({
             icon: <Star size={14} fill={isFavorite ? "currentColor" : "none"} />,
             onSelect: () => setNoteFavorite(note.id, !isFavorite),
         });
-        if (!favorites && !compact) items.push({
+        if (!artifacts && !favorites && !compact) items.push({
             type: "action", label: t("home.cover.change"), icon: <BookOpen size={14} />, onSelect: () => setEditingCover(note),
         });
         if (moveTargets.length > 0) items.push({ type: "submenu", label: t("sidebar.moveTo"), icon: <Folder size={14} />, items: moveTargets });
@@ -249,6 +307,9 @@ function NoteFileListComponent({
     }
 
     if (notes.length === 0) return null;
+
+    if (artifacts) return <WorkList notes={notes} selected={selectedIndex} menu={handleCardContextMenu}
+        open={index => { onSelect?.(index); onOpen(notes[index]); }} />;
 
     if (favorites) {
         return (
@@ -314,7 +375,7 @@ function NoteFileListComponent({
         const key = coverKey(owner, note.id);
         return (
             <Book key={key + ":" + (revisions[key] ?? 0)} storageKey={key} note={note} index={index} selected={index === selectedIndex}
-                folder={folder} shared={!!(note.shared || outgoing?.has(note.id) || (space && outgoing?.has("folder:" + space.id)))}
+                folder={note.kind === "artifact" ? undefined : folder} shared={!!(note.shared || outgoing?.has(note.id) || (space && outgoing?.has("folder:" + space.id)))}
                 edition={defaults.get(note.id)} style={style} prefetch={prefetchEditor} onChoose={() => setEditingCover(note)}
                 onOpen={() => { onSelect?.(index); onOpen(note); }} />
         );

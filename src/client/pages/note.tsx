@@ -1,3 +1,4 @@
+import { folderTree } from "@/lib/folder-tree";
 import { documentCacheName } from "@/lib/account-cache";
 import { lazy, Suspense, useState, useEffect, useLayoutEffect, useRef, useCallback } from "react";
 import { useLocation, useParams, useNavigate, useSearchParams } from "react-router";
@@ -45,6 +46,7 @@ function NoteMenu({
     noteId,
     currentFolderId,
     isOwner,
+    artifact,
     showFind,
     onFocusMode,
     onShowHistory,
@@ -54,6 +56,7 @@ function NoteMenu({
     noteId: string;
     currentFolderId?: string | null;
     isOwner: boolean;
+    artifact: boolean;
     showFind: boolean;
     onFocusMode: () => void;
     onShowHistory: () => void;
@@ -65,6 +68,7 @@ function NoteMenu({
     const current = allFolders.find(f => f.id === currentFolderId);
     const root = current?.is_space ? current.id : current?.space_id ?? null;
     const folders = allFolders.filter(f => !f.is_space && (f.space_id ?? null) === root);
+    const tree = folderTree(folders);
     const spaceMoves = useSpaceMoves();
     const { deleteNote, moveNoteToFolder } = useNotes();
     const [showFolders, setShowFolders] = useState(false);
@@ -121,7 +125,7 @@ function NoteMenu({
                         </button>
                         <div className="ui-menu-sep" />
                         {folderRow(root, t("editor.note.noFolder"), <FolderMinus size={14} />)}
-                        {folders.map((f) => folderRow(f.id, f.name,
+                        {!artifact && tree.ordered.map((f) => folderRow(f.id, tree.path(f.id).map(p => p.name).join(" / "),
                             <span className="inline-flex shrink-0" style={{ color: f.color }}><FolderIcon name={f.icon} size={14} /></span>))}
                         {spaceMoves(noteId, currentFolderId).map((item, index) => item.type === "action" && (
                             <button key={index} className="ui-menu-item" onClick={() => { item.onSelect(); onClose(); }}>{item.icon}<span className="truncate">{item.label}</span></button>
@@ -343,7 +347,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
 
     const fromShelf = useLocation().state?.fromShelf === true;
     const handleBack = useCallback(() => {
-        if (from === "recent" || from === "shared-by-me" || from === "published" || from === "shared-with-me") {
+        if (from === "artifacts" || from === "recent" || from === "shared-by-me" || from === "published" || from === "shared-with-me") {
             navigate(`/${from}`, { replace: true });
             return;
         }
@@ -392,7 +396,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
 
     if (!id) return <div className="p-8 text-sm text-[var(--color-ink-muted)]">{t("editor.note.notFound")}</div>;
 
-    const folderName = standalone ? undefined : folders.find((f) => f.id === effectiveFolderId)?.name;
+    const folderName = standalone || noteMeta?.kind === "artifact" ? undefined : folders.find((f) => f.id === effectiveFolderId)?.name;
     const storedTitle = note?.title || noteMeta?.title;
     const noteTitle = liveTitle !== undefined ? liveTitle : storedTitle;
     const permission = noteMeta?.permission ?? (shared ? "view" : "owner");
@@ -627,6 +631,7 @@ export function NoteWorkspace({ id, isNewNote, shared, shareToken, folderId: req
                                     noteId={id}
                                     currentFolderId={effectiveFolderId}
                                     onFocusMode={() => { setShowComments(false); setOutlineOpen(false); setShowAssistant(false); setFocusId(id); }}
+                                    artifact={noteMeta?.kind === "artifact"}
                                     showFind={noteMeta?.kind !== "artifact"}
                                     isOwner={canManage}
                                     onShowHistory={() => setShowHistory(true)}

@@ -38,7 +38,7 @@ export default {
 	agentIntro: "连接你常用的 AI，整理笔记、保存网页作品，或在你授权后生成分享链接。",
 	agentCloud: "在连接器设置中添加远程 MCP 地址，按提示登录 Lutra。需要支持自定义连接器的账号和公网 HTTPS 地址。",
 	agentScope: "授权时可限定文件夹。编辑和管理公开链接需要单独开启。拿到只读链接的人无需注册即可查看。",
-	agentExample: "把本周进展做成一页静态 HTML 作品，保存到 Lutra。先给我私人链接，等我确认后再生成七天有效的只读链接。",
+	agentExample: "把本周进展做成一页交互式 HTML 作品，保存到 Lutra。先给我私人链接，等我确认后再生成七天有效的只读链接。",
 	agentTry: "接好以后，试着说",
 	agentManage: "管理连接",
 	agents: "Agent 接入指南",

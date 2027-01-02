@@ -14,5 +14,5 @@ export default {
     publish: "在「发布」中创建公开页面。后续修改需点击「更新发布」才会对外显示。如需保存文件，在「导出」中选择 PDF 或 Markdown。",
     ai: "AI 接入与 Artifact",
     connect: "打开「设置 → AI 工具」，按照接入指南配置 MCP。授权时可指定文件夹，并分别控制新建、编辑和分享权限。",
-    artifact: "连接后，可让 AI 整理笔记或生成静态 HTML 作品（Artifact）。作品支持独立预览、分享和版本恢复。",
+    artifact: "连接后，可让 AI 整理笔记或生成 Markdown、HTML、SVG 和 React 作品。作品支持独立预览、分享和版本恢复。",
 } satisfies typeof tutorials;

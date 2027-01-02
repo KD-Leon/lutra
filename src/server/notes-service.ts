@@ -1137,6 +1137,7 @@ export class UserNotesService {
                 this.flushPendingSave(id);
                 const existing = this.getNote(id);
                 if (existing?.deleted_at) return new Response("Not found", { status: 404 });
+                if ((existing?.kind ?? body.kind) === "artifact" && body.folder_id && body.folder_id !== existing?.folder_id && !this.isSpace(body.folder_id)) return new Response("Artifacts require a space", { status: 400 });
                 const hasTitle = typeof body.title === "string";
                 const nextTitle = hasTitle ? (normalizeNoteTitle(body.title).slice(0, MAX_NOTE_TITLE) || DEFAULT_NOTE_TITLE) : (existing?.title || DEFAULT_NOTE_TITLE);
                 if (existing) {
@@ -1239,7 +1240,9 @@ export class UserNotesService {
             const { folder_id } = (await request.json()) as { folder_id: string | null };
             if (folder_id !== null && (typeof folder_id !== "string" || !this.getFolder(folder_id))) return new Response("Invalid folder", { status: 400 });
             if (!this.getNoteMeta(id)) return new Response("Not found", { status: 404 });
-            const from = (this.getNote(id)?.folder_id as string | null) ?? null;
+            const note = this.getNote(id);
+            if (note?.kind === "artifact" && folder_id && !this.isSpace(folder_id)) return new Response("Artifacts require a space", { status: 400 });
+            const from = (note?.folder_id as string | null) ?? null;
             this.sql.exec("UPDATE notes SET folder_id = ?, updated_at = unixepoch() WHERE id = ?", folder_id, id);
             if (from !== (folder_id ?? null)) this.hooks.folderMoved?.(id, from, folder_id ?? null);
             return Response.json({ ok: true });
@@ -1798,7 +1801,11 @@ export class UserNotesService {
 
     private getNotesList() {
         return this.sql
-            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, sync_mode, published, published_at, published_title, favorite, favorite_at, created_at, updated_at FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC")
+            .exec(`SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview,
+                CASE WHEN kind = 'artifact' THEN CASE WHEN json_valid(content)
+                    THEN json_extract(content, '$.content[0].content[0].content[0].attrs.language') END END AS artifact_format,
+                folder_id, sync_mode, published, published_at, published_title, favorite, favorite_at, created_at, updated_at
+                FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC`)
             .toArray()
             .map((row: any) => ({ ...row, title: row.title || DEFAULT_NOTE_TITLE }));
     }

@@ -2,6 +2,7 @@ import type publicCopy from "../en/public";
 
 export default {
 	myNotes: "我的笔记",
+	feed: { all: "全部发布", note: "笔记", artifact: "作品", search: "搜索标题", empty: "没有匹配的内容", reset: "查看全部" },
 	noPublishedNotes: "还没有公开的文档。",
 	sharedNote: "共享文档",
 	sharedViaApp: "通过 Lutra 分享",
@@ -11,9 +12,9 @@ export default {
 		words: "字数",
 		notes: "篇数",
 		days: "写作天数",
-		day: "{date}：{words} 字",
-		summary: "过去一年有 {days} 天发布了文档",
-		scope: "按公开发布的日期统计已发布文档",
+		day: "{date}：发布 {count} 篇",
+		summary: "近 13 周有 {days} 天发布了文档",
+		scope: "近 13 周",
 		less: "少",
 		more: "多",
 	},
