@@ -2,6 +2,7 @@ import { contactEmail, guestDomain, validAccountEmail, validDisplayName } from "
 import { AiConnections } from "./ai-connections";
 import { Collaboration } from "./collaboration";
 import { randomInt } from "node:crypto";
+import { AsyncLocalStorage } from "node:async_hooks";
 import { pinyin } from "pinyin-pro";
 import { betterAuth } from "better-auth";
 import { anonymous } from "better-auth/plugins";
@@ -77,6 +78,7 @@ export interface ShareRow {
 }
 
 export class AuthService {
+    private readonly googleDefaults = new AsyncLocalStorage<{ name?: string; image?: string }>();
     private readonly handle_: SqliteHandle;
     readonly connections: AiConnections;
     readonly collaboration: Collaboration;
@@ -200,6 +202,13 @@ export class AuthService {
             socialProviders.google = {
                 clientId: this.v("GOOGLE_CLIENT_ID"),
                 clientSecret: this.v("GOOGLE_CLIENT_SECRET"),
+                mapProfileToUser: (profile: { name?: string; given_name?: string; picture?: string }) => {
+                    const name = profile.name?.trim() || profile.given_name?.trim() || "";
+                    const image = profile.picture?.startsWith("https://") ? profile.picture : undefined;
+                    const defaults = this.googleDefaults.getStore();
+                    if (defaults) Object.assign(defaults, { name, image });
+                    return { name, image };
+                },
             };
         }
         if (this.v("GITHUB_CLIENT_ID") && this.v("GITHUB_CLIENT_SECRET")) {
@@ -274,6 +283,18 @@ export class AuthService {
                 }),
             },
             databaseHooks: {
+                session: { create: { after: async session => {
+                    const defaults = this.googleDefaults.getStore();
+                    if (!defaults?.name && !defaults?.image) return;
+                    this.handle_.db.prepare(
+                        `UPDATE "user" SET
+                            name = CASE WHEN trim(name) = '' THEN COALESCE(@name, name) ELSE name END,
+                            image = CASE WHEN trim(COALESCE(image, '')) = '' THEN COALESCE(@image, image) ELSE image END,
+                            updated_at = unixepoch()
+                         WHERE id = @id AND is_anonymous = 0 AND
+                            ((@name IS NOT NULL AND trim(name) = '') OR (@image IS NOT NULL AND trim(COALESCE(image, '')) = ''))`,
+                    ).run({ name: defaults.name || null, image: defaults.image ?? null, id: session.userId });
+                } } },
                 user: { create: { before: async (user, ctx) => {
                     if (ctx?.path === "/sign-up/email") return { data: { ...user, emailVerified: true } };
                 } } },
@@ -294,6 +315,9 @@ export class AuthService {
 
     async handle(request: Request): Promise<Response> {
         const auth = await this.getAuth();
+        if (new URL(request.url).pathname.endsWith("/callback/google")) {
+            return this.googleDefaults.run({}, () => auth.handler(request));
+        }
         return auth.handler(request);
     }
 

@@ -32,6 +32,44 @@ async function fixture(t) {
     return { request, guest, app };
 }
 
+test('Google sign-in fills missing profile fields and preserves personal choices', async t => {
+    const env = process.env;
+    t.after(() => { process.env = env; });
+    process.env = { ...env, GOOGLE_CLIENT_ID: 'offline-client', GOOGLE_CLIENT_SECRET: 'offline-secret' };
+    const { request } = await fixture(t);
+    const profile = { sub: 'sample', email: 'sample@example.org', email_verified: true, name: 'Su Zai' };
+    t.mock.method(globalThis, 'fetch', async url => {
+        assert.equal(String(url), 'https://oauth2.googleapis.com/token');
+        const payload = Buffer.from(JSON.stringify(profile)).toString('base64url');
+        return Response.json({ access_token: 'offline', token_type: 'Bearer', id_token: `e30.${payload}.offline` });
+    });
+    const cookies = response => response.cookies.map(c => c.name + '=' + c.value).join('; ');
+    async function login() {
+        const start = await request('auth/sign-in/social', { provider: 'google', callbackURL: '/' });
+        const state = new URL(start.json().url).searchParams.get('state');
+        const result = await request('auth/callback/google?' + new URLSearchParams({ state, code: 'offline' }), undefined, cookies(start));
+        const cookie = cookies(result);
+        const { user } = (await request('auth/get-session', undefined, cookie)).json();
+        return { user, cookie };
+    }
+    const first = await login();
+    assert.equal(first.user.name, 'Su Zai');
+    await request('auth/update-user', { name: 'My nickname' }, first.cookie);
+    profile.picture = 'https://lh3.googleusercontent.com/a/example';
+    const next = await login();
+    assert.equal(next.user.image, profile.picture);
+    assert.equal(next.user.name, 'My nickname');
+    await request('auth/update-user', { image: '🦦' }, next.cookie);
+    assert.equal((await login()).user.image, '🦦');
+    profile.sub = 'another';
+    profile.email = 'another@example.org';
+    delete profile.name;
+    const another = await login();
+    assert.equal(another.user.image, profile.picture);
+    profile.name = 'Lin Chen';
+    assert.equal((await login()).user.name, profile.name);
+});
+
 test('guest notes work without issuing login credentials', async t => {
     const { guest, request } = await fixture(t);
     const { cookie, user } = await guest();
