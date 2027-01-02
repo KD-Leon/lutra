@@ -1,3 +1,4 @@
+import { folderTree } from "../lib/folder-tree";
 import { TRASH_RETENTION_DAYS } from "../lib/trash-retention";
 import { tutorialBooks } from "./tutorials";
 import { createHash } from "node:crypto";
@@ -164,6 +165,7 @@ export class UserNotesService {
             migrate("ALTER TABLE folders ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder'");
             migrate("ALTER TABLE folders ADD COLUMN is_space INTEGER NOT NULL DEFAULT 0");
             migrate("ALTER TABLE folders ADD COLUMN space_id TEXT");
+            migrate("ALTER TABLE folders ADD COLUMN parent_id TEXT");
             this.sql.exec("CREATE INDEX IF NOT EXISTS folders_space ON folders(space_id)");
 
             // Version history: checkpoints (full content) + patches (diffs)
@@ -1037,19 +1039,27 @@ export class UserNotesService {
         // Folder routes
         if (request.method === "GET" && path === "/folders") {
             return Response.json(
-                this.sql.exec("SELECT id, name, color, description, icon, sort_order, created_at, updated_at, is_space, space_id FROM folders ORDER BY sort_order, created_at").toArray()
+                this.sql.exec("SELECT id, name, color, description, icon, sort_order, created_at, updated_at, is_space, space_id, parent_id FROM folders ORDER BY sort_order, created_at").toArray()
             );
         }
         if (request.method === "POST" && path === "/folders") {
-            const body = (await request.json()) as { id: string; name: string; color?: string; description?: string; icon?: string; sort_order?: number; is_space?: number; space_id?: string | null };
+            const body = (await request.json()) as { id: string; name: string; color?: string; description?: string; icon?: string; sort_order?: number; is_space?: number; parent_id?: string | null; space_id?: string | null };
             if (typeof body.id !== "string" || !/^[A-Za-z0-9_-]{1,128}$/.test(body.id) || typeof body.name !== "string" || !body.name.trim() || ![undefined, 0, 1].includes(body.is_space)) return new Response("Invalid folder", { status: 400 });
-            const space = body.space_id ?? null;
+            const existing = this.sql.exec("SELECT parent_id, space_id, is_space FROM folders WHERE id = ?", body.id).toArray()[0];
+            const space = existing ? existing.space_id : body.space_id ?? null;
+            if (existing && body.space_id !== undefined && body.space_id !== space) return new Response("Space mismatch", { status: 400 });
+            const parent = body.parent_id === undefined ? existing?.parent_id ?? null : body.parent_id;
+            if (parent !== null) {
+                if (typeof parent !== "string" || body.is_space || existing?.is_space) return new Response("Invalid parent", { status: 400 });
+                const rows = this.sql.exec("SELECT id, parent_id FROM folders WHERE is_space = 0 AND space_id IS ?", space).toArray() as { id: string; parent_id: string | null }[];
+                if (!folderTree(rows).accepts(body.id, parent)) return new Response("Invalid folder hierarchy", { status: 400 });
+            }
             if (space !== null && (typeof space !== "string" || body.is_space || !this.isSpace(space))) return new Response("Invalid space", { status: 400 });
             if (body.is_space && (!body.name?.trim() || body.name.length > 100 || this.getFolder(body.id) && !this.isSpace(body.id))) return new Response("Invalid space", { status: 400 });
             this.sql.exec(
-                `INSERT INTO folders (id, name, color, description, icon, sort_order, updated_at, is_space, space_id) VALUES (?, ?, ?, ?, COALESCE(?, 'folder'), ?, unixepoch(), ?, ?)
-                 ON CONFLICT(id) DO UPDATE SET name = excluded.name, color = excluded.color, description = excluded.description, icon = COALESCE(?, folders.icon), sort_order = excluded.sort_order, updated_at = unixepoch()`,
-                body.id, body.name, body.color || "#8A8F98", body.description || "", body.icon ?? null, body.sort_order ?? 0, body.is_space === 1 ? 1 : 0, space, body.icon ?? null
+                `INSERT INTO folders (id, name, color, description, icon, sort_order, updated_at, is_space, space_id, parent_id) VALUES (?, ?, ?, ?, COALESCE(?, 'folder'), ?, unixepoch(), ?, ?, ?)
+                 ON CONFLICT(id) DO UPDATE SET parent_id = excluded.parent_id, name = excluded.name, color = excluded.color, description = excluded.description, icon = COALESCE(?, folders.icon), sort_order = excluded.sort_order, updated_at = unixepoch()`,
+                body.id, body.name, body.color || "#8A8F98", body.description || "", body.icon ?? null, body.sort_order ?? 0, body.is_space === 1 ? 1 : 0, space, parent, body.icon ?? null
             );
             this.broadcastJson({ type: "folders-changed" });
             this.hooks.folderChanged?.(body.id);
@@ -1067,6 +1077,7 @@ export class UserNotesService {
         if (request.method === "DELETE" && path.startsWith("/folders/")) {
             const id = path.slice("/folders/".length);
             if (this.isSpace(id)) return new Response("Space deletion is not supported", { status: 409 });
+            if (this.sql.exec("SELECT 1 FROM folders WHERE parent_id = ? LIMIT 1", id).toArray().length) return new Response("Move subfolders first", { status: 409 });
             const parent = this.spaceOf(id);
             const members = this.folderNoteIds(id);
             this.sql.exec("UPDATE notes SET folder_id = ? WHERE folder_id = ?", parent, id);

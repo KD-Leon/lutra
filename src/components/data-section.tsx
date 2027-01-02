@@ -45,7 +45,7 @@ export function DataSection() {
         setBusy("import");
         try {
             const { importMarkdownFiles } = await import("@/lib/markdown-import");
-            const byName = new Map(folders.map((folder) => [folder.name, folder.id]));
+            const byName = new Map(folders.filter(folder => !folder.parent_id).map((folder) => [folder.name, folder.id]));
             const folderFor = async (name: string) => {
                 const known = byName.get(name);
                 if (known) return known;

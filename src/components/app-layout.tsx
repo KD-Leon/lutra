@@ -43,15 +43,18 @@ function AppLayoutContent() {
     }, []);
     const [newFolderOpen, setFolderOpen] = useState(false);
     const [editedFolder, setEditedFolder] = useState<Folder | undefined>();
-    const setNewFolderOpen = useCallback((open: boolean) => {
+    const [parentFolder, setParentFolder] = useState<Folder>();
+    const setNewFolderOpen = useCallback((open: boolean, parent?: Folder) => {
+        setParentFolder(parent);
         if (open) setEditedFolder(undefined);
         setFolderOpen(open);
     }, []);
     const editFolder = useCallback((folder: Folder) => {
+        setParentFolder(undefined);
         setEditedFolder(folder);
         setFolderOpen(true);
     }, []);
-    const folderTitle = t(editedFolder ? "sidebar.editFolder" : "sidebar.newFolder");
+    const folderTitle = parentFolder ? t("sidebar.createIn", { name: parentFolder.name }) : t(editedFolder ? "sidebar.editFolder" : "sidebar.newFolder");
 
     useHotkeys([
         { key: "mod+\\", handler: () => setSidebarVisible((v) => !v), allowInInput: true },
@@ -138,7 +141,7 @@ function AppLayoutContent() {
                         <X size={15} strokeWidth={1.7} />
                     </button>
                 </div>
-                <FolderCreateForm key={editedFolder?.id ?? "new"} folder={editedFolder} onClose={() => setNewFolderOpen(false)} />
+                <FolderCreateForm parentId={parentFolder?.id} key={editedFolder?.id ?? "new"} folder={editedFolder} onClose={() => setNewFolderOpen(false)} />
             </Dialog>
         </div>
         </LayoutContext.Provider>

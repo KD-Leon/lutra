@@ -1,3 +1,4 @@
+import { folderTree, folderLimit } from "@/lib/folder-tree";
 import { toast } from "sonner";
 import { Popover } from "radix-ui";
 import { openCommandPalette } from "./command-palette";
@@ -119,12 +120,12 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const t = useT();
     const navigate = useNavigate();
     const location = useLocation();
-    const { folders, space, destination, includesNote, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor, moveFolder } = useFolders();
+    const { folders, space, destination, includesNote, selectedFolderId, selectFolder, deleteFolder, renameFolder, updateFolderColor, moveFolder, editFolder } = useFolders();
     const { notes: library, trash, trashStatus, moveNoteToFolder, deleteNote, setNoteFavorite } = useNotes();
     const adapter = useAdapter();
     const { user } = useAuth();
     const { notes: sharedNotes, folders: sharedFolders, refresh: refreshShared } = useCollaboration();
-    const notes = useMemo(() => library.filter(includesNote), [library, includesNote]);
+    const notes = useMemo(() => library.filter(n => includesNote(n) && n.kind !== "artifact"), [library, includesNote]);
     const spaceMoves = useSpaceMoves();
     const [switching, setSwitching] = useState(false);
     const [sharingFolder, setSharingFolder] = useState<FolderType | null>(null);
@@ -135,7 +136,29 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     const artifactsActive = location.pathname === "/artifacts" || location.pathname.startsWith("/artifact/");
     const trashLabel = trashStatus === "ready" ? t("sidebar.trashCount", { count: trash.length }) : t("sidebar.trash");
     const incomingActive = sharedNoteActive || location.pathname === "/shared-with-me";
-    const [expandedFolders, setExpandedFolders] = useState<Set<string>>(new Set());
+    const tree = useMemo(() => folderTree(folders), [folders]);
+    const positions = useMemo(() => new Map(folders.map((f,i) => [f.id,i])), [folders]);
+    const key = "lutra.openFolders." + user?.id + "." + (space?.id ?? "personal");
+    const [expanded, setExpanded] = useState<{ key: string; ids: Set<string> }>();
+    const expandedFolders = useMemo(() => {
+        if (expanded?.key === key) return expanded.ids;
+        try { return new Set<string>(JSON.parse(localStorage.getItem(key) ?? "[]")); }
+        catch { return new Set<string>(); }
+    }, [key, expanded]);
+    function setExpandedFolders(change: (ids: Set<string>) => Set<string>) {
+        const ids = change(expandedFolders);
+        if (ids === expandedFolders) return;
+        setExpanded({ key, ids });
+        try { localStorage.setItem(key, JSON.stringify([...ids])); } catch {}
+    }
+    const visibleRows = tree.ordered.filter(f => tree.path(f.id).slice(0,-1).every(a => expandedFolders.has(a.id)));
+    const pathLabel = (id: string) => tree.path(id).map(f => f.name).join(" / ");
+    function nest(id: string, parent: string | null) {
+        if (!tree.accepts(id, parent)) return toast.error(t("sidebar.treeLimit"));
+        void editFolder(id, { parent_id: parent }).then(ok => {
+            if (ok && parent) setExpandedFolders(prev => new Set([...prev, ...tree.path(parent).map(f => f.id)]));
+        });
+    }
     const [editingId, setEditingId] = useState<string | null>(null);
     const [editValue, setEditValue] = useState("");
     const [pendingDelete, setPendingDelete] = useState<FolderType | null>(null);
@@ -176,12 +199,14 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
     useEffect(() => {
         if (!selectedFolderId) return;
         setExpandedFolders((prev) => {
-            if (prev.has(selectedFolderId)) return prev;
+            const ancestors = tree.path(selectedFolderId);
+            if (prev.has(selectedFolderId) && ancestors.every(f => prev.has(f.id))) return prev;
             const next = new Set(prev);
+            for (const f of ancestors) next.add(f.id);
             next.add(selectedFolderId);
             return next;
         });
-    }, [selectedFolderId]);
+    }, [selectedFolderId, key, tree]);
 
     const notesByFolder = useMemo(() => {
         const map = new Map<string, typeof notes>();
@@ -243,6 +268,14 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             },
         },
         {
+            type: "action", label: t("sidebar.newChild"), icon: <FolderPlus size={14} />,
+            onSelect: () => {
+                if (tree.path(folder.id).length >= folderLimit) return toast.error(t("sidebar.treeLimit"));
+                setExpandedFolders(prev => new Set(prev).add(folder.id));
+                setNewFolderOpen(true, folder);
+            },
+        },
+        {
             type: "swatches", colors: FOLDER_COLORS, activeColor: folder.color,
             onSelectColor: (c) => { void updateFolderColor(folder.id, c); },
         },
@@ -251,14 +284,20 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
         { type: "action", label: t("sidebar.renameFolder"), icon: <Pencil size={14} />, onSelect: () => startRename(folder.id, folder.name) },
         { type: "action", label: t("sidebar.editFolder"), icon: <Settings2 size={14} />, onSelect: () => layoutControls?.editFolder(folder) },
         ...(() => {
-            const index = folders.findIndex((f) => f.id === folder.id);
+            const siblings = tree.children.get(folder.parent_id ?? null) ?? [];
+            const index = siblings.indexOf(folder);
             const moves: ContextMenuItem[] = [];
-            if (index > 0) moves.push({ type: "action", label: t("sidebar.moveFolderUp"), icon: <ArrowUp size={14} />, onSelect: () => reorderFolder(folder, index - 1) });
-            if (index >= 0 && index < folders.length - 1) moves.push({ type: "action", label: t("sidebar.moveFolderDown"), icon: <ArrowDown size={14} />, onSelect: () => reorderFolder(folder, index + 1) });
+            const targets: ContextMenuItem[] = tree.ordered.filter(f => f.id !== folder.parent_id && tree.accepts(folder.id, f.id)).map(f => ({
+                type: "action", label: pathLabel(f.id), onSelect: () => nest(folder.id, f.id),
+            }));
+            if (folder.parent_id) targets.unshift({ type: "action", label: t("sidebar.rootFolder"), onSelect: () => nest(folder.id, null) });
+            if (targets.length) moves.push({ type: "submenu", label: t("sidebar.moveTo"), icon: <Folder size={14} />, items: targets });
+            if (index > 0) moves.push({ type: "action", label: t("sidebar.moveFolderUp"), icon: <ArrowUp size={14} />, onSelect: () => reorderFolder(folder, positions.get(siblings[index-1].id)!) });
+            if (index + 1 < siblings.length) moves.push({ type: "action", label: t("sidebar.moveFolderDown"), icon: <ArrowDown size={14} />, onSelect: () => reorderFolder(folder, positions.get(siblings[index+1].id)!) });
             return moves;
         })(),
         { type: "separator" },
-        { type: "action", label: t("sidebar.deleteFolder"), icon: <Trash2 size={14} />, danger: true, onSelect: () => { setPendingDelete(folder); setDeleteOpen(true); } },
+        { type: "action", label: t("sidebar.deleteFolder"), icon: <Trash2 size={14} />, danger: true, onSelect: () => { if (tree.children.has(folder.id)) return toast.error(t("sidebar.hasChildren")); setPendingDelete(folder); setDeleteOpen(true); } },
     ];
 
     const noteMenuItems = (noteId: string, noteFolderId?: string | null): ContextMenuItem[] => {
@@ -272,7 +311,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             }] : []),
             ...folders.filter((f) => f.id !== noteFolderId).map((f) => ({
                 type: "action" as const,
-                label: f.name,
+                label: pathLabel(f.id),
                 icon: <span className="inline-flex" style={{ color: f.color }}><FolderIcon name={f.icon} size={14} /></span>,
                 onSelect: () => moveNoteToFolder(noteId, f.id),
             })),
@@ -323,6 +362,12 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
             const note = notes.find((n) => n.id === draggedNoteId());
             return !!note && (note.folder_id || null) !== folderId;
         };
+        const shouldNest = (e: React.DragEvent<HTMLElement>) => {
+            if (!folderId) return true;
+            const rect = e.currentTarget.getBoundingClientRect();
+            const y = (e.clientY - rect.top) / rect.height;
+            return (y > 0.22 && y < 0.78) || folders[positions.get(draggedFolder.current!)!]?.parent_id !== folders[positions.get(folderId)!]?.parent_id;
+        };
         const reorderSlot = (e: React.DragEvent<HTMLElement>) => {
             const from = folders.findIndex((f) => f.id === draggedFolder.current);
             if (folderId === null) return from > 0 ? 0 : null;
@@ -336,7 +381,9 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 if (draggedFolder.current && e.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = "move";
-                    const next = reorderSlot(e);
+                    const nesting = shouldNest(e);
+                    setDropTarget(nesting ? key : null);
+                    const next = nesting ? null : reorderSlot(e);
                     if (reorderAt !== next) setReorderAt(next);
                     return;
                 }
@@ -352,7 +399,9 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                 if (draggedFolder.current && e.dataTransfer.types.includes(FOLDER_DRAG_TYPE)) {
                     e.preventDefault();
                     const from = folders.findIndex((f) => f.id === draggedFolder.current);
-                    const slot = reorderSlot(e);
+                    const nesting = shouldNest(e);
+                    if (nesting) nest(draggedFolder.current, folderId);
+                    const slot = nesting ? null : reorderSlot(e);
                     if (slot !== null) reorderFolder(folders[from]!, slot > from ? slot - 1 : slot);
                     draggedFolder.current = null;
                     setReorderAt(null);
@@ -484,17 +533,16 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                     active={libraryActive && selectedFolderId === FAVORITES_VIEW_ID}
                     onClick={() => browse("/", FAVORITES_VIEW_ID)}
                 />
+                <NavRow icon={<LayoutGrid size={15} strokeWidth={1.7} />} label={t("sidebar.artifacts")}
+                    active={artifactsActive} onClick={() => browse("/artifacts")} />
                 <Popover.Root open={moreOpen} onOpenChange={setMoreOpen}>
                     <NavRow popover icon={<MoreHorizontal size={15} />} label={t("sidebar.more")}
-                        active={moreOpen || artifactsActive || incomingActive || sharingActive}
+                        active={moreOpen || incomingActive || sharingActive}
                         dot={hasUnread ? t("collab.unread") : undefined} />
                     <Popover.Portal>
                         <Popover.Content side={window.innerWidth < 768 ? "bottom" : "right"} align="start" sideOffset={8} collisionPadding={8}
                             aria-label={t("sidebar.more")}
                             className="ui-menu ui-pop z-50 max-h-[var(--radix-popover-content-available-height)] w-56 max-w-[calc(100vw-1rem)] space-y-px overflow-y-auto">
-                            <NavRow icon={<LayoutGrid size={15} strokeWidth={1.7} />} label={t("sidebar.artifacts")}
-                                count={notes.filter(note => note.kind === "artifact").length}
-                                active={artifactsActive} onClick={() => browse("/artifacts")} />
                             {(sharedNotes.length > 0 || sharedFolders.length > 0 || incomingActive) && <>
                                 <NavRow
                                     icon={<Users size={15} strokeWidth={1.7} />}
@@ -590,13 +638,14 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                         );
                     })()}
 
-                    {folders.map((folder, folderIndex) => {
+                    {visibleRows.map(folder => {
+                        const folderIndex = positions.get(folder.id)!;
                         const folderNotes = notesByFolder.get(folder.id) ?? [];
                         const isOpen = expandedFolders.has(folder.id);
                         const isSelected = selectedFolderId === folder.id;
                         const menuOpen = menuActiveId === folder.id;
                         return (
-                            <div key={folder.id} className="relative" {...dropProps(folder.id)}>
+                            <div key={folder.id} style={{ marginInlineStart: (tree.path(folder.id).length - 1) * 12 }} className="relative" {...dropProps(folder.id)}>
                                 {reorderAt === folderIndex && <span aria-hidden className="pointer-events-none absolute inset-x-1 -top-px z-10 h-0.5 rounded-full bg-[var(--color-accent)] forced-colors:bg-[Highlight]" />}
                                 {reorderAt === folders.length && folderIndex === folders.length - 1 && <span aria-hidden className="pointer-events-none absolute inset-x-1 -bottom-px z-10 h-0.5 rounded-full bg-[var(--color-accent)] forced-colors:bg-[Highlight]" />}
                                 <div
@@ -672,7 +721,7 @@ export function Sidebar({ onClose }: { onClose?: () => void }) {
                                         </motion.div>
                                     )}
                                 </AnimatePresence>
-                                {isOpen && folderNotes.length === 0 && emptyFolder}
+                                {isOpen && folderNotes.length === 0 && !tree.children.has(folder.id) && emptyFolder}
                             </div>
                         );
                     })}

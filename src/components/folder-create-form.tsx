@@ -14,9 +14,9 @@ const FolderIconPicker = lazy(() => import("./folder-icon-picker"));
 const labelClassName = "ui-label";
 const inputClassName = "ui-input";
 
-export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose: () => void }) {
+export function FolderCreateForm({ folder, parentId, onClose }: { folder?: Folder; parentId?: string; onClose: () => void }) {
     const t = useT();
-    const { createFolder, editFolder } = useFolders();
+    const { createFolder, editFolder, selectFolder } = useFolders();
     const [touched, setTouched] = useState(false);
     const [name, setName] = useState(folder?.name ?? "");
     const [description, setDescription] = useState(folder?.description ?? "");
@@ -54,7 +54,8 @@ export function FolderCreateForm({ folder, onClose }: { folder?: Folder; onClose
                 const saved = await editFolder(folder.id, { name: name.trim(), color, description: description.trim(), icon });
                 if (!saved) return setBusy(false);
             } else {
-                await createFolder(name.trim(), color, description.trim(), icon);
+                await createFolder(name.trim(), color, description.trim(), icon, parentId);
+                if (parentId) selectFolder(parentId);
             }
             onClose();
         } catch {

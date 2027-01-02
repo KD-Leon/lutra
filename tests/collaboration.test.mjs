@@ -37,6 +37,29 @@ const doc = (...lines) => JSON.stringify({ type: 'doc', content: [{ type: 'block
     type: 'blockContainer', attrs: { id: `b${i}` }, content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
 })) }] });
 
+test('folder trees preserve space, reject cycles and cap whole subtrees at five levels', async t => {
+    const { request } = await fixture(t);
+    const save = (id, parent_id, extra = {}) => request('owner', 'POST', '/api/folders', { id, name: id, parent_id, ...extra });
+    for (let n = 1; n <= 5; n++) assert.equal((await save('d'+n, n === 1 ? null : 'd'+(n-1))).statusCode, 200);
+    assert.equal((await save('d6', 'd5')).statusCode, 400);
+    assert.equal((await save('d1', 'd2')).statusCode, 400);
+    await save('other', null);
+    assert.equal((await save('d1', 'other')).statusCode, 400);
+    await save('space', null, { is_space: 1 });
+    assert.equal((await save('nested', 'd2', { space_id: 'space' })).statusCode, 400);
+    assert.equal((await save('nested', 'missing')).statusCode, 400);
+    assert.equal((await request('owner', 'DELETE', '/api/folders/d1')).statusCode, 409);
+    const work = { id: 'paper', title: 'Diagram', kind: 'artifact', content: doc('diagram') };
+    assert.equal((await request('owner', 'POST', '/api/notes', { ...work, folder_id: 'd2' })).statusCode, 400);
+    assert.equal((await request('owner', 'POST', '/api/notes', { ...work, folder_id: 'space' })).statusCode, 200);
+    assert.equal((await request('owner', 'PATCH', '/api/notes/paper/folder', { folder_id: 'd2' })).statusCode, 400);
+    await save('d3', 'other');
+    await save('d3', undefined);
+    const list = (await request('owner', 'GET', '/api/folders')).json();
+    assert.equal(list.find(f => f.id === 'd3').parent_id, 'other');
+    assert.equal(list.find(f => f.id === 'd4').parent_id, 'd3');
+});
+
 test('space grants cover child folders, exclude personal notes and follow moves', async t => {
     const { request } = await fixture(t);
     await request('owner', 'POST', '/api/folders', { id: 'space', name: 'Plans', is_space: 1 });

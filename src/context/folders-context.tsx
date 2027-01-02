@@ -17,7 +17,7 @@ export function isSystemFolderId(id: string | null | undefined): boolean {
 export const DEFAULT_FOLDER_COLOR = "#8A8F98";
 export const FOLDER_COLORS = [DEFAULT_FOLDER_COLOR, "#EF4444", "#F59E0B", "#10B981", "#3B82F6", "#8B5CF6", "#EC4899", "#F97316", "#06B6D4"];
 
-export type FolderEdit = Partial<Pick<Folder, "name" | "description" | "color" | "icon">>;
+export type FolderEdit = Partial<Pick<Folder, "name" | "description" | "color" | "icon" | "parent_id">>;
 
 type FoldersContextType = {
     folders: Folder[];
@@ -32,7 +32,7 @@ type FoldersContextType = {
     loading: boolean;
     deletedFolderIds: ReadonlySet<string>;
     selectFolder: (id: string | null) => void;
-    createFolder: (name: string, color: string, description?: string, icon?: string) => Promise<Folder>;
+    createFolder: (name: string, color: string, description?: string, icon?: string, parentId?: string) => Promise<Folder>;
     deleteFolder: (id: string) => Promise<void>;
     renameFolder: (id: string, name: string) => Promise<boolean>;
     updateFolderDescription: (id: string, description: string) => Promise<boolean>;
@@ -168,10 +168,10 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
         };
     }, [user, adapter, applyFolders, releaseFolder]);
 
-    const createFolder = useCallback(async (name: string, color: string, description = "", icon = "folder", asSpace = false) => {
+    const createFolder = useCallback(async (name: string, color: string, description = "", icon = "folder", parentId?: string, asSpace = false) => {
         const folder: Folder = {
             id: crypto.randomUUID(),
-            name, color, description, icon,
+            name, color, description, icon, parent_id: parentId ?? null,
             is_space: asSpace ? 1 : 0, space_id: asSpace ? null : root,
             sort_order: foldersRef.current.reduce((max, f) => Math.max(max, (f.sort_order ?? 0) + 1), 0),
             created_at: Date.now(), updated_at: Date.now(),
@@ -205,7 +205,7 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
         const updated: Folder = { ...current, ...changes, updated_at: Date.now() };
         applyFolders(foldersRef.current.map((f) => (f.id === id ? updated : f)));
         try {
-            await track(adapter.saveFolder(updated));
+            await track(adapter.saveFolder({ ...updated, parent_id: changes.parent_id }));
             return true;
         } catch {
             toast.error(t("errors.adapter.saveFolder"));
@@ -240,7 +240,7 @@ export function FoldersProvider({ children }: { children: ReactNode }) {
         <FoldersContext.Provider value={{
             folders: visible, allFolders: folders, spaces, space, switchSpace, includesNote,
             destination: visible.find(f => f.id === selectedFolderId)?.id ?? root,
-            createSpace: name => createFolder(name, DEFAULT_FOLDER_COLOR, "", "folder", true),
+            createSpace: name => createFolder(name, DEFAULT_FOLDER_COLOR, "", "folder", undefined, true),
             selectedFolderId, loading, deletedFolderIds,
             selectFolder,
             createFolder, deleteFolder, renameFolder, updateFolderDescription, updateFolderColor,

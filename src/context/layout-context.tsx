@@ -6,7 +6,7 @@ export interface LayoutControls {
     openSidebar: () => void;
     closeSidebar: () => void;
     newFolderOpen: boolean;
-    setNewFolderOpen: (open: boolean) => void;
+    setNewFolderOpen: (open: boolean, parent?: Folder) => void;
     editFolder: (folder: Folder) => void;
 }
 

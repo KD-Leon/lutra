@@ -135,6 +135,7 @@ export type SessionHandle = {
 
 export type Folder = {
     is_space?: number;
+    parent_id?: string | null;
     space_id?: string | null;
     id: string;
     name: string;
