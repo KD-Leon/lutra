@@ -14,7 +14,7 @@ import { Dialog } from "./dialog";
 import { FolderIcon } from "./folder-icon";
 import { BookVolume, EditionArt } from "./book-volume";
 
-const CoverArt = memo(function CoverArt({ cover }: { cover: Cover }) {
+export const CoverArt = memo(function CoverArt({ cover }: { cover: Cover }) {
     const adapter = useAdapter();
     const [failed, setFailed] = useState(false);
     if (cover.startsWith("media:") && !failed) {

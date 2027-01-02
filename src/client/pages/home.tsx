@@ -1,6 +1,8 @@
 import { useEffect, useState, useRef, useCallback, useMemo } from "react";
 import { useNavigate } from "react-router";
-import { FileText, FolderOpen, Pencil, Plus, Star } from "lucide-react";
+import { FileText, FolderOpen, Pencil, Plus, Star, LayoutGrid, List, ArrowDownWideNarrow } from "lucide-react";
+import { Select } from "@/components/select";
+import { useAuth } from "@/context/auth-context";
 import { FolderIcon } from "@/components/folder-icon";
 import { NoteFileList, NoteGridSkeleton } from "@/components/note-file-list";
 import { LibraryEmpty, LibraryError } from "@/components/library-list";
@@ -15,6 +17,18 @@ import { turnBook } from "@/lib/book-motion";
 import { usePageTitle } from "@/lib/use-page-title";
 
 type SortMode = "recent" | "created";
+type FavoriteSort = SortMode | "name" | "starred" | "manual";
+
+function readFavorites(key: string) {
+    try {
+        const saved = JSON.parse(localStorage.getItem(key) ?? "null");
+        const order: string[] = Array.isArray(saved?.order) && saved.order.every((id: unknown) => typeof id === "string") ? saved.order : [];
+        const sort: FavoriteSort = ["recent", "created", "name", "manual", "starred"].includes(saved?.sort) ? saved.sort : "starred";
+        return { grid: saved?.grid === true, sort, order };
+    } catch {
+        return { grid: false, sort: "starred" as const, order: [] as string[] };
+    }
+}
 
 export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
     const t = useT();
@@ -34,6 +48,15 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
 
     const selectedFolderId = artifacts ? null : activeFolderId;
     const isFavoritesView = selectedFolderId === FAVORITES_VIEW_ID;
+    const { user } = useAuth();
+    const prefKey = "lutra:favorites:" + user?.id + ":" + (space?.id ?? "personal");
+    const [prefs, setPrefs] = useState(() => ({ key: prefKey, ...readFavorites(prefKey) }));
+    const favorite = useMemo(() => prefs.key === prefKey ? prefs : readFavorites(prefKey), [prefs, prefKey]);
+    const updateFavorite = (change: Partial<ReturnType<typeof readFavorites>>) => {
+        const next = { ...favorite, ...change, key: prefKey };
+        setPrefs(next);
+        try { localStorage.setItem(prefKey, JSON.stringify(next)); } catch { /* Keep the session preference. */ }
+    };
     const isUncategorizedView = selectedFolderId === UNCATEGORIZED_FOLDER_ID;
     const selectedFolder = isSystemFolderId(selectedFolderId) ? undefined : folders.find((f) => f.id === selectedFolderId);
 
@@ -45,12 +68,26 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
         return notes;
     }, [artifacts, notes, space, selectedFolderId, isFavoritesView, isUncategorizedView]);
 
-    const sorted = useMemo(() =>
-        [...filtered].sort((a, b) => {
-            if (sortMode === "created") return (b.created_at || 0) - (a.created_at || 0);
+    const sort = isFavoritesView ? favorite.sort : sortMode;
+    const sorted = useMemo(() => {
+        const rank = new Map(sort === "manual" ? favorite.order.map((id, i) => [id, i] as const) : []);
+        const byName = sort === "name" ? new Intl.Collator(undefined, { numeric: true }) : null;
+        return [...filtered].sort((a, b) => {
+            if (sort === "manual") return (rank.get(a.id) ?? rank.size) - (rank.get(b.id) ?? rank.size);
+            if (byName) return byName.compare(a.title, b.title);
+            if (sort === "starred" && (a.favorite_at || 0) !== (b.favorite_at || 0)) return (b.favorite_at || 0) - (a.favorite_at || 0);
+            if (sort === "created") return (b.created_at || 0) - (a.created_at || 0);
             return (b.updated_at || 0) - (a.updated_at || 0);
-        }),
-    [filtered, sortMode]);
+        });
+    }, [filtered, sort, favorite.order]);
+
+    const moveFavorite = (from: number, to: number) => {
+        if (from === to || !sorted[from] || !sorted[to]) return;
+        const order = sorted.map(note => note.id);
+        order.splice(to, 0, ...order.splice(from, 1));
+        updateFavorite({ sort: "manual", order });
+        setSelectedIndex(to);
+    };
 
     useEffect(() => { setSelectedIndex((i) => Math.min(i, sorted.length - 1)); }, [sorted.length]);
 
@@ -76,7 +113,7 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
         { key: "arrowup", handler: () => setSelectedIndex((i) => Math.max(i - 1, 0)) },
         { key: "enter", when: () => !!sorted[selectedIndex] && !isControlFocused(), handler: () => openBook(sorted[selectedIndex].id) },
         { key: "x", when: () => !!sorted[selectedIndex], handler: () => { deleteNote(sorted[selectedIndex].id); setSelectedIndex((i) => Math.max(i - 1, 0)); } },
-        { key: "s", handler: () => setSortMode((m) => m === "recent" ? "created" : "recent") },
+        { key: "s", handler: () => isFavoritesView ? updateFavorite({ sort: sort === "recent" ? "created" : "recent" }) : setSortMode((m) => m === "recent" ? "created" : "recent") },
         { key: "/", handler: openCommandPalette },
         { key: "g", handler: () => { selectFolder(null); navigate("/"); } },
     ].map((hotkey) => ({ ...hotkey, page: true })));
@@ -110,8 +147,8 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
         <>
             <div className="min-h-full">
                 <div className={isFavoritesView ? "ui-page library-page" : "ui-page note-grid-page"}>
-                    <header className="mb-4 flex items-start justify-between gap-3">
-                        <div className="min-w-0 flex-1">
+                    <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                        <div className={isFavoritesView ? "min-w-fit flex-1" : "min-w-0 flex-1"}>
                             <div className="group/title flex min-h-8.5 items-center gap-2">
                                 {selectedFolder && (
                                     <span className="ui-tile size-6 rounded-md" style={{ color: selectedFolder.color, background: `color-mix(in srgb, ${selectedFolder.color} 12%, transparent)` }}>
@@ -165,7 +202,19 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
                             )}
                         </div>
                         <div className="flex shrink-0 items-center gap-2">
-                            {sorted.length > 1 && (
+                            {isFavoritesView && sorted.length > 1 && (
+                                <Select<FavoriteSort> variant="inline" ariaLabel={t("home.favoriteSort")} value={favorite.sort} leftIcon={<ArrowDownWideNarrow size={15} />} menuAlign="end"
+                                    onChange={sort => updateFavorite({ sort })} options={[
+                                        { value: "starred", label: t("home.starredAt") }, { value: "recent", label: t("home.recentlyModified") },
+                                        { value: "created", label: t("home.dateCreated") }, { value: "name", label: t("home.byName") },
+                                        { value: "manual", label: t("home.manualOrder") },
+                                    ]} />
+                            )}
+                            {isFavoritesView && <div role="group" className="ui-segmented ui-segmented-tabs">
+                                <button aria-label={t("home.listView")} aria-pressed={!favorite.grid} onClick={() => updateFavorite({ grid: false })}><List size={16} /></button>
+                                <button aria-label={t("home.gridView")} aria-pressed={favorite.grid} onClick={() => updateFavorite({ grid: true })}><LayoutGrid size={16} /></button>
+                            </div>}
+                            {!isFavoritesView && sorted.length > 1 && (
                                 <div role="group" className="ui-segmented ui-segmented-tabs @max-lg:hidden">
                                     {(["recent", "created"] as const).map((mode) => (
                                         <button key={mode} type="button" aria-pressed={sortMode === mode} onClick={() => setSortMode(mode)}>
@@ -174,7 +223,7 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
                                     ))}
                                 </div>
                             )}
-                            {artifacts ? (
+                            {isFavoritesView ? null : artifacts ? (
                                 <a className="ui-btn ui-btn-primary" href="/agents">{t("sidebar.agentGuide")}</a>
                             ) : (
                                 <button onClick={createAndNavigate} className="ui-btn ui-btn-primary ui-btn-pill">
@@ -185,7 +234,7 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
                         </div>
                     </header>
 
-                    {sorted.length > 1 && (
+                    {!isFavoritesView && sorted.length > 1 && (
                         <div role="group" className="ui-segmented ui-segmented-tabs mb-3 @lg:hidden">
                             {(["recent", "created"] as const).map((mode) => (
                                 <button key={mode} type="button" aria-pressed={sortMode === mode} onClick={() => setSortMode(mode)}>
@@ -217,7 +266,9 @@ export function HomePage({ artifacts = false }: { artifacts?: boolean }) {
                     ) : (
                         <NoteFileList
                             notes={sorted}
-                            favorites={isFavoritesView}
+                            favorites={isFavoritesView && !favorite.grid}
+                            onReorder={isFavoritesView && !favorite.grid ? moveFavorite : undefined}
+                            manual={sort === "manual"}
                             selectedIndex={selectedIndex}
                             onSelect={setSelectedIndex}
                             onOpen={(note) => openBook(note.id)}

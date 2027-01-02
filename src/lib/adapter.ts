@@ -17,6 +17,8 @@ export type Note = {
     published_at?: number | null;
     published_title?: string | null;
     favorite?: boolean | number;
+    favorite_at?: number | null;
+    purge_at?: number | null;
     color?: string | null;
     deleted_at?: number | null;
     yjs_initialized_at?: number | null;

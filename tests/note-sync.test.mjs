@@ -16,6 +16,21 @@ import { renderContentHtml } from '../src/lib/content-html.ts';
 import { buildMarkdown, noteContentToMarkdown } from '../src/lib/note-export.ts';
 import { renderPublicPage, renderPublicNote } from '../src/server/public-page.ts';
 
+test('favoriting records the first star without changing the modification date', async t => {
+    const { request } = fixture(t);
+    const [note] = await request('/notes/initialize', { language: 'zh' });
+    const toggle = favorite => request('/notes/' + note.id + '/favorite', { favorite }, 'PATCH');
+    const read = async () => (await request('/notes/list')).find(row => row.id === note.id);
+    await toggle(true);
+    const starred = await read();
+    assert.ok(starred.favorite_at > 0);
+    assert.equal(starred.updated_at, note.updated_at);
+    await toggle(true);
+    assert.equal((await read()).favorite_at, starred.favorite_at);
+    await toggle(false);
+    assert.equal((await read()).favorite_at, null);
+});
+
 function fixture(t) {
     const dir = mkdtempSync(join(tmpdir(), 'lutra-'));
     const store = new UserNotesService(join(dir, 'notes.db'), 'owner', new LocalDiskStorage(dir), new SocketHub());

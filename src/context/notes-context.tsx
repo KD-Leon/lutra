@@ -18,7 +18,7 @@ type NotesContextType = {
     loadFailed: boolean;
     createNote: (id: string, folderId?: string | null) => Promise<Note>;
     deleteNote: (id: string) => Promise<void>;
-    restoreNote: (id: string) => Promise<void>;
+    restoreNote: (id: string | string[]) => Promise<void>;
     permanentlyDeleteNote: (id: string) => Promise<void>;
     emptyTrash: () => Promise<void>;
     updateNote: (id: string, data: Partial<Pick<Note, "title" | "content">>) => void;
@@ -211,19 +211,27 @@ export function NotesProvider({ children }: { children: ReactNode }) {
         setTrash(prev => prev.filter(n => n.id !== id));
     }, []);
 
-    const restoreNote = useCallback(async (id: string) => {
+    const restoreNote = useCallback(async (target: string | string[]) => {
+        const ids = Array.isArray(target) ? target : [target];
+        const restored = new Map<string, Note>();
         try {
-            const restored = await adapter.restoreNote(id);
-            if (!restored) throw new Error("Missing restored note");
-            setNotes(prev => sortNotesByUpdated([restored, ...prev.filter(n => n.id !== id)]));
-            removeFromTrash(id);
-            toast.success(t("common.noteRestored"));
+            for (const id of ids) {
+                const note = await adapter.restoreNote(id);
+                if (!note) throw new Error("Missing restored note");
+                restored.set(id, note);
+                trashIds.current.delete(id);
+            }
+            toast.success(ids.length === 1 ? t("common.noteRestored") : t("trash.restored", { count: ids.length }));
         } catch {
             toast.error(t("errors.adapter.restoreNote"));
         } finally {
+            if (restored.size) {
+                setNotes(prev => sortNotesByUpdated([...restored.values(), ...prev.filter(n => !restored.has(n.id))]));
+                setTrash(prev => prev.filter(n => !restored.has(n.id)));
+            }
             loadTrash();
         }
-    }, [adapter, loadTrash, removeFromTrash]);
+    }, [adapter, loadTrash]);
 
     const deleteNote = useCallback(async (id: string) => {
         if (pendingDeleteRef.current.has(id)) return;
@@ -363,12 +371,13 @@ export function NotesProvider({ children }: { children: ReactNode }) {
     ) => {
         const before = notesRef.current.find((n) => n.id === id);
         const updatedAt = key === "favorite" ? before?.updated_at : Math.floor(Date.now() / 1000);
-        patchNote(id, { [key]: value, ...(updatedAt !== undefined && { updated_at: updatedAt }) });
+        patchNote(id, { [key]: value, ...(updatedAt !== undefined && { updated_at: updatedAt }),
+            ...(key === "favorite" && { favorite_at: value ? Math.floor(Date.now() / 1000) : null }) });
         save()?.catch(() => {
             toast.error(t(errorKey));
             if (!before) return;
             setNotes((prev) => prev.map((n) => (n.id === id && n[key] === value
-                ? { ...n, [key]: before[key], updated_at: before.updated_at } : n)));
+                ? { ...n, [key]: before[key], updated_at: before.updated_at, ...(key === "favorite" && { favorite_at: before.favorite_at }) } : n)));
         });
     }, [patchNote]);
 

@@ -2,6 +2,12 @@ import type trash from "../en/trash";
 
 export default {
 	title: "回收站",
+	selectAll: "全选",
+	select: "选择《{title}》",
+	restoreSelected: "恢复所选（{count}）",
+	restored: "已恢复 {count} 篇文档",
+	daysLeft: "剩余 {days} 天",
+	soon: "即将永久删除",
 	count: {
 		one: "回收站中有 {count} 篇文档",
 		other: "回收站中有 {count} 篇文档",

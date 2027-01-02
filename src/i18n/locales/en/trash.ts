@@ -1,5 +1,11 @@
 const trash = {
 	title: "Trash",
+	selectAll: "Select all",
+	select: "Select “{title}”",
+	restoreSelected: "Restore selected ({count})",
+	restored: "Restored {count} notes",
+	daysLeft: "{days} days left",
+	soon: "Deletion imminent",
 	count: {
 		one: "{count} note in trash",
 		other: "{count} notes in trash",

@@ -84,6 +84,9 @@ test('trash is purged after the retention period', async t => {
     const now = Math.floor(Date.now() / 1000);
     store.sql.exec("UPDATE notes SET deleted_at = ? WHERE id = 'old'", now - 90 * 86400);
     assert.equal(await store.purgeExpiredTrash(now), 0);
+    const since = store.sql.exec("SELECT value FROM store_meta WHERE key = 'trash_retention_since'").toArray()[0].value;
+    const old = (await request('GET', '/api/notes-trash')).json().find(n => n.id === 'old');
+    assert.equal(old.purge_at, Number(since) + 30 * 86400);
     store.sql.exec("UPDATE notes SET deleted_at = ? WHERE id = 'recent'", now + 10 * 86400);
     assert.equal(await store.purgeExpiredTrash(now + 31 * 86400), 1);
     assert.deepEqual((await request('GET', '/api/notes-trash')).json().map(n => n.id), ['recent']);

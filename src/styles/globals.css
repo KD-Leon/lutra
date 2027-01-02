@@ -9,6 +9,7 @@
     --font-editor: "Noto Sans SC", "Source Han Sans SC", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
     --font-serif: Georgia, "Times New Roman", serif;
     --text-sidebar-row: 0.84375rem;
+    --text-library-name: 0.9375rem;
     --text-account-name: 0.8125rem;
     --text-account-hint: 0.6875rem;
     --color-paper: #F3F4F5;
@@ -39,7 +40,6 @@
     --radius-full: 999px;
     --ease-ui: cubic-bezier(0.23, 1, 0.32, 1);
     --editor-font-size: 1rem;
-    --editor-line-height: 1.65;
     --editor-title-size: 2rem;
     --editor-code-font: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     --editor-mobile-title-size: 1.75rem;
@@ -47,6 +47,7 @@
     --editor-subheading-size: 1.375rem;
     --editor-heading-weight: 650;
     --editor-emphasis-weight: 600;
+    --editor-line-height: 1.65;
     --editor-font-weight: 400;
     --editor-bold-weight: 700;
     --ui-hover: color-mix(in srgb, var(--color-ink) 5%, transparent);
@@ -873,9 +874,9 @@ body {
         box-shadow: var(--shadow-control);
     }
     .ui-btn-ghost { color: var(--color-ink-muted); }
-    .ui-btn-danger {
     .ui-btn-toggle[aria-pressed="true"] { background: var(--ui-hover); color: var(--color-ink); }
     .ui-btn-toggle[aria-pressed="true"]::before { content: "✓"; }
+    .ui-btn-danger {
         background: var(--color-red-600);
         color: #fff;
         box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(127, 29, 29, 0.25);
@@ -1009,7 +1010,6 @@ body {
         background: color-mix(in srgb, var(--color-card) 88%, transparent);
         backdrop-filter: blur(24px) saturate(135%);
     }
-    .ui-menu-item {
     @media (width < 640px) {
         .ui-menu-page-style {
             position: fixed;
@@ -1027,15 +1027,18 @@ body {
             font-size: var(--text-sm);
         }
     }
+    .ui-menu-item {
         display: flex;
         align-items: center;
-        gap: 8px;
+        gap: calc(2.5 * var(--spacing));
         width: 100%;
-        min-height: 30px;
-        padding: 0 8px;
-        border-radius: var(--radius-md);
+        min-height: calc(8.5 * var(--spacing));
+        padding: var(--spacing) calc(2.5 * var(--spacing));
+        border-radius: var(--radius-lg);
         color: var(--color-ink);
-        font-size: var(--text-account-name);
+        font-size: var(--text-sm);
+        line-height: var(--leading-snug);
+        font-weight: var(--font-weight-medium);
         transition: background-color 120ms var(--ease-ui);
         text-align: left;
         cursor: pointer;
@@ -1114,12 +1117,13 @@ body {
         align-items: center;
         justify-content: space-between;
         gap: 8px;
-        min-height: 44px;
-        padding: 0 8px 0 14px;
-        border-bottom: 1px solid var(--color-border-warm);
+        min-height: calc(13 * var(--spacing));
+        padding: var(--spacing) calc(3 * var(--spacing)) var(--spacing) calc(5 * var(--spacing));
+        border-bottom: 1px solid var(--ui-line);
         color: var(--color-ink);
-        font-size: 13.5px;
-        font-weight: 600;
+        font-size: var(--text-base);
+        font-weight: var(--font-weight-semibold);
+        line-height: var(--leading-snug);
     }
     .ui-dialog-foot {
         display: flex;
@@ -1145,28 +1149,63 @@ body {
     }
 
     .ui-page { max-width: 1120px; margin-inline: auto; padding: 20px 16px 40px; }
-    .ui-page.library-page { max-width: 52rem; }
+    .ui-page.library-page { max-width: 62rem; }
     .ui-page:is(.library-page, .note-grid-page) {
         padding-top: clamp(1.5rem, 6vh, 4rem);
         container-type: inline-size;
     }
     :is(.library-page, .note-grid-page) .ui-page-title { font-size: var(--text-2xl); }
-    .library-list { border-top: 1px solid var(--ui-line); margin-top: 1.5rem; }
+    @container (min-width: 34rem) {
+        .library-page .ui-page-title { font-size: var(--editor-mobile-title-size); font-weight: var(--font-weight-semibold); }
+    }
+    .library-list { margin-top: calc(6 * var(--spacing)); }
+    .library-selection { padding: var(--spacing) calc(3 * var(--spacing)); color: var(--color-ink-muted); font-size: var(--text-account-name); }
+    .library-selection label { display: inline-flex; align-items: center; gap: calc(3 * var(--spacing)); cursor: pointer; }
+    .library-list input[type="checkbox"] { width: calc(4 * var(--spacing)); height: calc(4 * var(--spacing)); flex: none; accent-color: var(--color-accent); cursor: pointer; }
+    .library-selection ~ .library-row { min-height: calc(13 * var(--spacing)); padding-block: calc(1.5 * var(--spacing)); }
+    .library-name { font-size: var(--text-library-name); font-weight: var(--font-weight-medium); }
+    .library-group { padding: calc(5 * var(--spacing)) calc(3 * var(--spacing)) var(--spacing); font-size: var(--text-account-name); font-weight: var(--font-weight-semibold); color: var(--color-ink-muted); }
+    .library-group:first-child { padding-top: 0; }
+    .library-cover { position: relative; flex: none; width: calc(9 * var(--spacing)); height: calc(11 * var(--spacing)); border-radius: var(--radius-md); overflow: hidden; background: var(--stock); }
+    .library-cover .book-photo { height: 100%; }
+    .library-cover::after { content: ""; position: absolute; inset: 0; border: 1px solid var(--ui-line); border-left-width: var(--spacing); border-radius: inherit; }
     h2 + .library-list { margin-top: .5rem; }
     .library-row {
         display: flex;
         align-items: center;
-        gap: 1rem;
-        padding: 1rem .25rem;
-        border-bottom: 1px solid var(--ui-hover);
+        gap: calc(3 * var(--spacing));
+        min-height: calc(16 * var(--spacing));
+        padding: calc(2.5 * var(--spacing)) calc(3 * var(--spacing));
+        border-radius: var(--radius-xl);
         color: var(--color-ink);
     }
-    .library-row:has(.library-open:hover), .library-row[data-selected] { background: var(--ui-hover); }
+    @media (prefers-reduced-motion: no-preference) {
+        .library-row { transition: background-color 150ms ease; }
+    }
+    @media (hover: hover) {
+        .library-row:hover { background: var(--ui-hover); }
+    }
+    .library-row[data-selected], .library-row:focus-within { background: var(--ui-hover); }
     .library-row[data-selected] { outline: 1px solid var(--ui-line); }
     .library-open { cursor: pointer; }
-    .library-meta { display: flex; gap: .75rem; align-items: center; }
+    .library-actions { display: flex; gap: var(--spacing); }
+    .library-more { display: none; }
+    @media (hover: hover) and (pointer: fine) {
+        .library-row:not(:hover, :focus-within) .library-actions { opacity: 0; }
+    }
+    .library-meta { display: flex; gap: calc(2 * var(--spacing)); align-items: center; }
+    .library-meta:has(.library-mobile-date:only-child), .library-mobile-date { display: none; }
+    .library-date { max-width: 42%; text-align: end; }
+    .library-row[data-urgent] :is(.library-date, .library-mobile-date) { color: var(--color-danger); font-weight: var(--font-weight-medium); }
     @container (width < 34rem) {
-        .library-meta { flex-direction: column; align-items: stretch; gap: .25rem; }
+        .library-actions { display: none; }
+        .library-more { display: flex; }
+        .library-date { display: none; }
+        .library-meta:has(.library-mobile-date:only-child), .library-mobile-date { display: flex; }
+        .library-meta { flex-wrap: wrap; row-gap: var(--spacing); }
+        .library-row { padding-inline: var(--spacing); }
+        .library-group { padding-inline: var(--spacing); }
+        .library-selection { padding-inline: var(--spacing); }
     }
     .library-sheet {
         flex: none;
@@ -1188,7 +1227,7 @@ body {
     .ui-btn-soft { background: var(--ui-hover); color: var(--color-ink); border-radius: 999px; }
     .ui-btn-soft:hover:not(:disabled) { background: var(--ui-pressed); }
     @container (width < 24rem) {
-        .library-row { gap: .5rem; padding-inline: 0; }
+        .library-row, .library-selection label { gap: calc(2 * var(--spacing)); }
         .library-sheet { display: none; }
     }
     .ui-page-title {

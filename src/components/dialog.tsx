@@ -23,7 +23,7 @@ export function Dialog({
     onClose: () => void;
     onCloseAutoFocus?: () => void;
     panelClassName?: string;
-    align?: "center" | "top";
+    align?: "center" | "top" | "bottom";
     instant?: boolean;
     variant?: "default" | "preview" | "signin";
     title?: string;
@@ -47,7 +47,7 @@ export function Dialog({
                         </RadixDialog.Overlay>
                         <div
                             className={`fixed inset-0 z-50 flex justify-center px-4 pointer-events-none ${
-                                align === "top" ? "items-start pt-[14vh]" : "items-center"
+                                align === "top" ? "items-start pt-[14vh]" : align === "bottom" ? "items-end pb-[max(1rem,env(safe-area-inset-bottom))]" : "items-center"
                             }`}
                         >
                             <RadixDialog.Content asChild forceMount onCloseAutoFocus={onCloseAutoFocus}

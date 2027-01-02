@@ -159,6 +159,7 @@ export class UserNotesService {
             migrate("ALTER TABLE notes ADD COLUMN published INTEGER NOT NULL DEFAULT 0");
             migrate("ALTER TABLE notes ADD COLUMN published_at INTEGER");
             migrate("ALTER TABLE notes ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0");
+            migrate("ALTER TABLE notes ADD COLUMN favorite_at INTEGER");
             migrate("ALTER TABLE folders ADD COLUMN description TEXT NOT NULL DEFAULT ''");
             migrate("ALTER TABLE folders ADD COLUMN icon TEXT NOT NULL DEFAULT 'folder'");
             migrate("ALTER TABLE folders ADD COLUMN is_space INTEGER NOT NULL DEFAULT 0");
@@ -1235,7 +1236,7 @@ export class UserNotesService {
         if (request.method === "PATCH" && path.match(/^\/notes\/[^/]+\/favorite$/)) {
             const id = path.split("/")[2];
             const { favorite } = (await request.json()) as { favorite: boolean };
-            this.sql.exec("UPDATE notes SET favorite = ? WHERE id = ?", favorite ? 1 : 0, id);
+            this.sql.exec("UPDATE notes SET favorite = ?, favorite_at = CASE WHEN ? THEN COALESCE(favorite_at, unixepoch()) END WHERE id = ?", favorite ? 1 : 0, favorite ? 1 : 0, id);
             const note = this.getNote(id);
             if (note) this.broadcastNoteUpdate(note);
             return Response.json({ ok: true, note });
@@ -1786,14 +1787,17 @@ export class UserNotesService {
 
     private getNotesList() {
         return this.sql
-            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, sync_mode, published, published_at, published_title, favorite, created_at, updated_at FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC")
+            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, sync_mode, published, published_at, published_title, favorite, favorite_at, created_at, updated_at FROM notes WHERE deleted_at IS NULL ORDER BY updated_at DESC")
             .toArray()
             .map((row: any) => ({ ...row, title: row.title || DEFAULT_NOTE_TITLE }));
     }
 
     private getTrashNotes() {
         return this.sql
-            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, folder_id, sync_mode, published, published_at, favorite, deleted_at, created_at, updated_at FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC")
+            .exec(`SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview,
+                folder_id, sync_mode, published, published_at, favorite, deleted_at, created_at, updated_at,
+                MAX(deleted_at, (SELECT CAST(value AS INTEGER) FROM store_meta WHERE key = 'trash_retention_since')) + ? AS purge_at
+                FROM notes WHERE deleted_at IS NOT NULL ORDER BY deleted_at DESC`, TRASH_RETENTION_DAYS * 86_400)
             .toArray();
     }
 
@@ -1942,7 +1946,7 @@ export class UserNotesService {
 
     private getNote(id: string) {
         const rows = this.sql
-            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, content, folder_id, sync_mode, published, published_at, published_title, favorite, deleted_at, created_at, updated_at FROM notes WHERE id = ?", id)
+            .exec("SELECT id, kind, title, CASE WHEN kind = 'artifact' THEN '' ELSE preview END AS preview, content, folder_id, sync_mode, published, published_at, published_title, favorite, favorite_at, deleted_at, created_at, updated_at FROM notes WHERE id = ?", id)
             .toArray();
         return rows[0] || null;
     }

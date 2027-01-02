@@ -1,10 +1,10 @@
 import { memo, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { noteDragProps } from "@/lib/note-drag";
 import { CARD_WIDTH, COVER_RATIO, GRID_GAP, META_HEIGHT, gridStyle, shelfSlot } from "@/lib/shelf-layout";
-import { BookOpen, Folder, FolderMinus, Star, Trash2 } from "lucide-react";
+import { ArrowUp, ArrowDown, BookOpen, Folder, FolderMinus, Star, Trash2 } from "lucide-react";
 import type { Note } from "@/lib/adapter";
 import { FolderIcon } from "./folder-icon";
-import { LibraryRow, ListAction } from "./library-list";
+import { LibraryRow, ListAction, RowActions, useLibraryLocation } from "./library-list";
 import { useLanguage, useT } from "@/i18n";
 import { formatShortDate } from "@/lib/date-utils";
 import { isDefaultNoteTitle } from "@/lib/note-preview";
@@ -13,8 +13,8 @@ import { useSpaceMoves } from "./space-picker";
 import { useFolders } from "@/context/folders-context";
 import { useAdapter } from "@/context/adapter-context";
 import { useAuth } from "@/context/auth-context";
-import { coverKey, shelfEditions } from "@/lib/book-cover";
-import { Book, CoverPicker } from "./book";
+import { coverKey, readCover, shelfEditions } from "@/lib/book-cover";
+import { Book, CoverArt, CoverPicker } from "./book";
 import { BookArt } from "./book-art";
 import { useNotes } from "@/context/notes-context";
 
@@ -172,6 +172,7 @@ function NoteFileListComponent({
     onSelect,
     compact = false,
     favorites = false,
+    onReorder, manual,
 }: {
     notes: Note[];
     onOpen: (note: Note) => void;
@@ -179,6 +180,8 @@ function NoteFileListComponent({
     onSelect?: (index: number) => void;
     compact?: boolean;
     favorites?: boolean;
+    onReorder?: (from: number, to: number) => void;
+    manual?: boolean;
 }) {
     const t = useT();
     const language = useLanguage();
@@ -190,7 +193,9 @@ function NoteFileListComponent({
     const { user } = useAuth();
     const adapter = useAdapter();
     const [editingCover, setEditingCover] = useState<Note | null>(null);
-    const defaults = useMemo(() => shelfEditions(compact || favorites ? [] : library), [compact, favorites, library]);
+    const defaults = useMemo(() => shelfEditions(compact ? [] : library), [compact, library]);
+    const location = useLibraryLocation();
+    const dragged = useRef<string | null>(null);
     const [revisions, setRevisions] = useState<Record<string, number>>({});
     const [outgoing, setOutgoing] = useState<Set<string>>();
     const owner = user?.id ?? "";
@@ -247,17 +252,35 @@ function NoteFileListComponent({
 
     if (favorites) {
         return (
-            <ul className="library-list" onContextMenu={handleCardContextMenu}>
-                {notes.map((note, index) => (
+            <><BookArt /><ul className="library-list" onContextMenu={handleCardContextMenu}
+                onDragStart={event => { dragged.current = (event.target as Element).closest<HTMLElement>("[data-note-id]")?.dataset.noteId ?? null; }}
+                onDragEnd={() => { dragged.current = null; }}
+                onDragOver={event => { if (dragged.current && onReorder) event.preventDefault(); }}
+                onDrop={event => {
+                    const target = (event.target as Element).closest<HTMLElement>("[data-note-index]");
+                    if (!dragged.current || !target || !onReorder) return;
+                    event.preventDefault();
+                    onReorder(notes.findIndex(n => n.id === dragged.current), Number(target.dataset.noteIndex));
+                    dragged.current = null;
+                }}>
+                {notes.map((note, index) => {
+                    const cover = readCover(coverKey(owner, note.id)) ?? defaults.get(note.id);
+                    const title = isDefaultNoteTitle(note.title) ? t("common.untitled") : note.title.trim();
+                    return (
                     <LibraryRow key={note.id} noteId={note.id} index={index} selected={selectedIndex === index}
-                        title={isDefaultNoteTitle(note.title) ? t("common.untitled") : note.title.trim()}
+                        icon={cover && <span className="library-cover" data-edition={cover} aria-hidden><CoverArt cover={cover} /></span>}
+                        title={title}
                         date={t("collab.updatedAt", { date: formatShortDate(note.updated_at, language, true) })}
-                        detail={note.preview}
+                        detail={location(note.folder_id)}
                         onOpen={() => { onSelect?.(index); onOpen(note); }}>
+                        {manual && onReorder && <RowActions title={title}>
+                            <ListAction icon={<ArrowUp size={15} />} disabled={!index} label={t("home.moveUp")} onClick={() => onReorder(index, index - 1)} />
+                            <ListAction icon={<ArrowDown size={15} />} disabled={index === notes.length - 1} label={t("home.moveDown")} onClick={() => onReorder(index, index + 1)} />
+                        </RowActions>}
                         <ListAction icon={<Star size={16} fill="currentColor" />} label={t("sidebar.unfavorite")} onClick={() => setNoteFavorite(note.id, false)} />
                     </LibraryRow>
-                ))}
-            </ul>
+                );})}
+            </ul></>
         );
     }
 
