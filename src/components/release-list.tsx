@@ -2,6 +2,10 @@ import { useEffect, useRef, useState } from "react";
 import { useT } from "@/i18n";
 
 const releases = [
+    { date: "2027-01-02", groups: [
+        ["added", ["gallery", "markdownWorks", "folderLevels", "agentWorks"]],
+        ["improved", ["interactiveWorks", "googleProfile", "sidebarSpace", "publicFilters"]],
+    ] },
     { date: "2027-01-01", groups: [["added", ["writing"]], ["improved", ["collections", "inputMethod"]], ["changed", ["spaces"]]] },
     { date: "2026-12-31", groups: [["added", ["workspaceTools", "noteIndex", "fileTools"]], ["improved", ["linkActivity"]]] },
     { date: "2026-12-30", groups: [
