@@ -46,7 +46,6 @@ const settings = {
 	wallpaperFireworks: "Midnight Fireworks",
 	wallpaperOtterStudy: "Otter’s Secret Study",
 	wallpaperCyanotype: "Cyanotype Garden",
-	wallpaperPaperHills: "Papercut Hills",
 	wallpaperPeach: "Peach Clouds",
 	wallpaperSunny: "Sunny Day",
 	wallpaperLatte: "Caramel Latte",

@@ -48,7 +48,6 @@ export default {
 	wallpaperFireworks: "零点烟火",
 	wallpaperOtterStudy: "水獭的秘密书房",
 	wallpaperCyanotype: "蓝晒植物园",
-	wallpaperPaperHills: "剪纸山河",
 	wallpaperPeach: "蜜桃云朵",
 	wallpaperSunny: "晴日",
 	wallpaperLatte: "焦糖拿铁",

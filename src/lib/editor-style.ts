@@ -12,7 +12,6 @@ export const wallpapers = [
     { value: "fireworks", label: "settings.wallpaperFireworks", file: "fireworks" },
     { value: "otter-study", label: "settings.wallpaperOtterStudy", file: "otter-study" },
     { value: "cyanotype", label: "settings.wallpaperCyanotype", file: "cyanotype" },
-    { value: "paper-hills", label: "settings.wallpaperPaperHills", file: "paper-hills" },
     { value: "peach", label: "settings.wallpaperPeach", file: "peach" },
     { value: "sunny", label: "settings.wallpaperSunny", file: "sunny" },
     { value: "latte", label: "settings.wallpaperLatte", file: "latte" },
